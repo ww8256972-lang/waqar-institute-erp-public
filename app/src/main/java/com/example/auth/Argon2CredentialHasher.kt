@@ -26,6 +26,7 @@ object Argon2CredentialHasher {
     private const val HASH_LENGTH_BYTES = 32   // 256-bit output tag
     private const val SALT_LENGTH_BYTES = 16   // 128-bit CSPRNG salt
     private const val LEGACY_PBKDF2_ITERATIONS = 65_536
+    const val HARDENED_PBKDF2_ITERATIONS = 120_000
     const val WEB_PARITY_PBKDF2_ITERATIONS = 12_000
     private const val LEGACY_PBKDF2_BITS = 256
 
@@ -188,32 +189,31 @@ object Argon2CredentialHasher {
                 return matched
             }
 
-            // PBKDF2-HMAC-SHA256 verification path (12,000-iteration Web/Mobile parity + 65,536-iteration legacy)
+            // PBKDF2-HMAC-SHA256 verification path (12,000 Web/Mobile parity + 120,000 server hardened + 65,536 legacy)
             if (legacySaltHex.isNotBlank() && storedEncodedHash.length == 64) {
                 val matched = runCatching {
-                    val saltBytes = legacySaltHex.trim().chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                    val cleanSalt = legacySaltHex.trim()
+                    val saltBytes = if (cleanSalt.length % 2 == 0 && cleanSalt.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                        cleanSalt.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                    } else {
+                        cleanSalt.toByteArray(Charsets.UTF_8)
+                    }
                     if (saltBytes.size < 8) return@runCatching false
                     val skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
                     val targetBytes = storedEncodedHash.lowercase().toByteArray(Charsets.UTF_8)
 
-                    val spec12k = PBEKeySpec(passwordChars, saltBytes, WEB_PARITY_PBKDF2_ITERATIONS, LEGACY_PBKDF2_BITS)
-                    val secret12k = skf.generateSecret(spec12k)
-                    val hash12kBytes = secret12k.encoded
-                    val hash12kHex = hash12kBytes.joinToString("") { "%02x".format(it) }
-                    spec12k.clearPassword()
-                    java.util.Arrays.fill(hash12kBytes, 0.toByte())
-
-                    val match12k = MessageDigest.isEqual(targetBytes, hash12kHex.toByteArray(Charsets.UTF_8))
-                    if (match12k) {
-                        true
-                    } else {
-                        val spec65k = PBEKeySpec(passwordChars, saltBytes, LEGACY_PBKDF2_ITERATIONS, LEGACY_PBKDF2_BITS)
-                        val secret65k = skf.generateSecret(spec65k)
-                        val hash65kBytes = secret65k.encoded
-                        val hash65kHex = hash65kBytes.joinToString("") { "%02x".format(it) }
-                        spec65k.clearPassword()
-                        java.util.Arrays.fill(hash65kBytes, 0.toByte())
-                        MessageDigest.isEqual(targetBytes, hash65kHex.toByteArray(Charsets.UTF_8))
+                    listOf(
+                        WEB_PARITY_PBKDF2_ITERATIONS,
+                        HARDENED_PBKDF2_ITERATIONS,
+                        LEGACY_PBKDF2_ITERATIONS
+                    ).any { iterCount ->
+                        val spec = PBEKeySpec(passwordChars, saltBytes, iterCount, LEGACY_PBKDF2_BITS)
+                        val secret = skf.generateSecret(spec)
+                        val hashBytes = secret.encoded
+                        val hashHex = hashBytes.joinToString("") { "%02x".format(it) }
+                        spec.clearPassword()
+                        java.util.Arrays.fill(hashBytes, 0.toByte())
+                        MessageDigest.isEqual(targetBytes, hashHex.toByteArray(Charsets.UTF_8))
                     }
                 }.getOrDefault(false)
                 verifiedDigestCache[cacheKey] = matched

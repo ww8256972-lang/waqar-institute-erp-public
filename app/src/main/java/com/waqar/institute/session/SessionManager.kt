@@ -98,7 +98,12 @@ object SessionManager {
         inMemoryUsername = null
         if (context != null) {
             runCatching {
-                openEncryptedPrefs(context).edit().clear().apply()
+                openEncryptedPrefs(context).edit()
+                    .remove(KEY_ACTIVE_TOKEN)
+                    .remove(KEY_ACTIVE_USER)
+                    .remove(KEY_ACTIVE_UID)
+                    .remove(KEY_ACTIVE_DEVICE_ID)
+                    .commit()
             }
         }
     }

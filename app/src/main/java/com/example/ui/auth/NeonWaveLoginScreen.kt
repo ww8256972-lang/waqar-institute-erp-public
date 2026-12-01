@@ -79,7 +79,9 @@ fun NeonWaveLoginScreen(
             val isInformationalNotice = externalStatusMessage.startsWith("Signed out", ignoreCase = true) ||
                 externalStatusMessage.startsWith("Session expired", ignoreCase = true) ||
                 externalStatusMessage.startsWith("Signed in", ignoreCase = true) ||
-                externalStatusMessage.startsWith("Language set", ignoreCase = true)
+                externalStatusMessage.startsWith("Language set", ignoreCase = true) ||
+                externalStatusMessage.startsWith("No internet", ignoreCase = true) ||
+                externalStatusMessage.startsWith("Unable to reach", ignoreCase = true)
             if (!isInformationalNotice) {
                 failedAttempts += 1
                 if (failedAttempts >= 5) {

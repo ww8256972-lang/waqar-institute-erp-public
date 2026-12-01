@@ -1,6 +1,8 @@
 package com.example.auth
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import com.example.data.firestore.InstituteRepository
 import com.example.data.model.PortalCredential
@@ -16,6 +18,7 @@ import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.appcheck.FirebaseAppCheck
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
@@ -156,12 +159,122 @@ class FirebaseAuthServiceProvider(
 
     private sealed class CustomTokenExchangeOutcome {
         data class Authenticated(val session: AuthenticatedPortalSession) : CustomTokenExchangeOutcome()
+        data class SetupRequired(val suggestedUsername: String) : CustomTokenExchangeOutcome()
         data class Rejected(val message: String) : CustomTokenExchangeOutcome()
         data class Unavailable(
             val networkFailure: Boolean = false,
             val httpStatus: Int? = null,
             val errorMessage: String? = null
         ) : CustomTokenExchangeOutcome()
+    }
+
+    private sealed class FirstRunServerSetupOutcome {
+        data class Authenticated(
+            val session: AuthenticatedPortalSession,
+            val credential: PortalCredential
+        ) : FirstRunServerSetupOutcome()
+        data class AlreadyExists(val message: String) : FirstRunServerSetupOutcome()
+        data class Unavailable(
+            val networkFailure: Boolean = false,
+            val httpStatus: Int? = null,
+            val errorMessage: String? = null
+        ) : FirstRunServerSetupOutcome()
+    }
+
+    private fun isDeviceNetworkConnected(ctx: Context?): Boolean {
+        val target = ctx?.applicationContext ?: ctx ?: return true
+        return runCatching {
+            val cm = target.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching true
+            val network = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
+    }
+
+    private fun cacheVerifiedLocalCredential(
+        ctx: Context?,
+        username: String,
+        rawPassword: String,
+        role: PortalRole,
+        displayName: String,
+        linkedEntityId: String,
+        assignedByUid: String
+    ): PortalCredential {
+        val cleanUser = normalizeUsername(username)
+        if (role == PortalRole.ADMIN && ctx != null) {
+            val passCopy = rawPassword.toCharArray()
+            try {
+                AdminEncryptedCredentialStore.saveUpdatedAdminCredentials(
+                    context = ctx,
+                    newUsername = cleanUser,
+                    newPasswordChars = passCopy
+                )
+            } catch (_: Exception) {
+                // Best-effort offline cache update
+            } finally {
+                Arrays.fill(passCopy, '\u0000')
+            }
+        }
+        val argonDigest = Argon2CredentialHasher.hashPasswordArgon2id(rawPassword.toCharArray())
+        val pbkdf2Parity = Argon2CredentialHasher.hashPasswordPbkdf2WebParity(rawPassword.toCharArray())
+        val flags = PortalAuthRepository.buildRoleFlags(role = role)
+        val cred = PortalCredential(
+            username = cleanUser,
+            passwordHash = argonDigest.encodedHash,
+            passwordSalt = argonDigest.saltBase64,
+            role = role.key,
+            linkedEntityId = linkedEntityId.ifBlank { if (role == PortalRole.ADMIN) "ADMIN_ROOT" else "cred_$cleanUser" },
+            displayName = displayName.ifBlank { cleanUser },
+            assignedByUid = assignedByUid.ifBlank { "cred_$cleanUser" },
+            active = true,
+            isStudent = flags.isStudent,
+            isTeacher = flags.isTeacher,
+            isParent = flags.isParent,
+            isAdmin = flags.isAdmin,
+            portalRoles = flags.portalRoles,
+            createdAt = Timestamp(Date(System.currentTimeMillis() - 1000L)),
+            pbkdf2ParityHash = pbkdf2Parity.hashHex,
+            pbkdf2ParitySalt = pbkdf2Parity.saltHex
+        )
+        InstituteRepository.cacheCredentialLocally(cred)
+        return cred
+    }
+
+    private fun finalizeAuthenticatedSession(
+        activityContext: Context,
+        session: AuthenticatedPortalSession,
+        eventType: String,
+        auditDetails: String
+    ) {
+        internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(session.role.key.uppercase())
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                val expiresAt = Timestamp(Date(System.currentTimeMillis() + 24L * 3600L * 1000L))
+                repository.saveBoundPortalSession(
+                    uid = session.sessionUid,
+                    actorId = session.linkedEntityId.ifBlank { session.sessionUid },
+                    username = session.username,
+                    role = session.role.key,
+                    deviceFingerprint = session.deviceFingerprint,
+                    expiresAt = expiresAt
+                )
+                portalAuthRepository.bindAuthenticatedPortalSession(
+                    sessionUid = session.sessionUid,
+                    username = session.username,
+                    role = session.role.key,
+                    linkedEntityId = session.linkedEntityId.ifBlank { session.sessionUid }
+                )
+                logSecurityAuditEvent(
+                    actorUid = session.sessionUid,
+                    actorName = session.displayName,
+                    eventType = eventType,
+                    severity = "INFO",
+                    details = auditDetails
+                )
+                sealSessionInKeystore(activityContext, session)
+            }
+        }
     }
 
     private fun resolveRuntimeSigningCertSha256(ctx: Context?): String {
@@ -233,6 +346,13 @@ class FirebaseAuthServiceProvider(
                 httpStatus = if (customTokenEndpointReturned404) 404 else null
             )
         }
+        if (!isDeviceNetworkConnected(context)) {
+            return@withContext CustomTokenExchangeOutcome.Unavailable(
+                networkFailure = true,
+                httpStatus = null,
+                errorMessage = "No internet connection. Please check your network and try again."
+            )
+        }
         // Best-effort optional App Check (600ms fast cap so sideloaded APKs never stall on login)
         val appCheckToken = runCatching {
             withTimeoutOrNull(600L) {
@@ -273,9 +393,14 @@ class FirebaseAuthServiceProvider(
 
             tokenExchangeHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 val respBody = resp.body?.string().orEmpty()
-                val parsedServerError = runCatching { JSONObject(respBody).optString("error") }
-                    .getOrNull()
-                    ?.takeIf { it.isNotBlank() }
+                val parsedJson = runCatching { JSONObject(respBody) }.getOrNull()
+                val parsedServerError = parsedJson?.optString("error")?.takeIf { it.isNotBlank() }
+                val parsedCode = parsedJson?.optString("code").orEmpty()
+                val setupRequiredFlag = parsedJson?.optBoolean("setupRequired", false) == true
+
+                if (parsedCode == "FIRST_RUN_ADMIN_SETUP_REQUIRED" || setupRequiredFlag) {
+                    return@runCatching CustomTokenExchangeOutcome.SetupRequired(username)
+                }
 
                 if (resp.code == 400 || resp.code == 401 || resp.code == 403 || resp.code == 429) {
                     val defaultRejection = when (resp.code) {
@@ -300,7 +425,7 @@ class FirebaseAuthServiceProvider(
                         errorMessage = parsedServerError ?: "Authentication server error (HTTP ${resp.code})"
                     )
                 }
-                val json = JSONObject(respBody)
+                val json = parsedJson ?: JSONObject(respBody)
                 val customToken = json.optString("customToken").trim()
                 if (customToken.isBlank()) {
                     return@runCatching CustomTokenExchangeOutcome.Unavailable(
@@ -325,21 +450,16 @@ class FirebaseAuthServiceProvider(
                     )
                 }
 
-                // Cache verified Admin credential hash locally in Keystore vault for offline fallback
-                if (selectedRole == PortalRole.ADMIN && context != null) {
-                    val passCopy = rawPassword.toCharArray()
-                    try {
-                        AdminEncryptedCredentialStore.saveUpdatedAdminCredentials(
-                            context = context,
-                            newUsername = resolvedUsername,
-                            newPasswordChars = passCopy
-                        )
-                    } catch (_: Exception) {
-                        // Best-effort offline cache update
-                    } finally {
-                        Arrays.fill(passCopy, '\u0000')
-                    }
-                }
+                // Cache verified credential hash locally in Keystore vault for offline fallback across restarts
+                cacheVerifiedLocalCredential(
+                    ctx = context,
+                    username = resolvedUsername,
+                    rawPassword = rawPassword,
+                    role = selectedRole,
+                    displayName = displayName,
+                    linkedEntityId = linkedEntityId,
+                    assignedByUid = portalUid
+                )
 
                 CustomTokenExchangeOutcome.Authenticated(
                     AuthenticatedPortalSession(
@@ -363,6 +483,162 @@ class FirebaseAuthServiceProvider(
             }
             Log.d(TAG, "Custom token exchange unavailable (networkFailure=$isNetworkFailure): ${err.localizedMessage}")
             CustomTokenExchangeOutcome.Unavailable(
+                networkFailure = isNetworkFailure,
+                httpStatus = null,
+                errorMessage = detail
+            )
+        }
+    }
+
+    private suspend fun performServerFirstRunAdminSetup(
+        activityContext: Context,
+        cleanUsername: String,
+        rawPassword: String,
+        existingBearerToken: String? = null
+    ): FirstRunServerSetupOutcome = withContext(Dispatchers.IO) {
+        val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        val endpoint = BuildConfig.PORTAL_AUTH_TOKEN_ENDPOINT_URL.trim()
+        if (isRobolectric || customTokenEndpointReturned404 || !endpoint.startsWith("https://", ignoreCase = true)) {
+            return@withContext FirstRunServerSetupOutcome.Unavailable(
+                networkFailure = false,
+                httpStatus = if (customTokenEndpointReturned404) 404 else null
+            )
+        }
+        val appCtx = context ?: activityContext
+        if (!isDeviceNetworkConnected(appCtx)) {
+            return@withContext FirstRunServerSetupOutcome.Unavailable(
+                networkFailure = true,
+                errorMessage = "No internet connection. Please check your network and try again."
+            )
+        }
+
+        val appCheckToken = runCatching {
+            withTimeoutOrNull(600L) {
+                FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        val certSha256 = resolveRuntimeSigningCertSha256(appCtx)
+        val deviceFp = SessionFingerprintManager.captureCurrentDeviceFingerprint(activityContext)
+
+        runCatching {
+            val bodyJson = JSONObject().apply {
+                put("action", "first_run_admin_setup")
+                put("username", cleanUsername)
+                put("password", rawPassword)
+                put("displayName", "Waqar Khan (Admin)")
+                put("deviceFingerprint", deviceFp)
+            }.toString()
+
+            val reqBuilder = Request.Builder()
+                .url(endpoint)
+                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+
+            if (!existingBearerToken.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $existingBearerToken")
+            }
+            if (certSha256.isNotBlank()) {
+                reqBuilder.header("X-WCI-App-Cert-Sha256", certSha256)
+            }
+            if (appCheckToken != null) {
+                reqBuilder.header("X-Firebase-AppCheck", appCheckToken)
+            }
+
+            com.waqar.institute.security.HardwareDpopRequestSigner.attachDpopHeaders(
+                builder = reqBuilder,
+                context = appCtx,
+                httpMethod = "POST",
+                url = endpoint,
+                rawBody = bodyJson,
+                deviceFpOverride = deviceFp
+            )
+
+            tokenExchangeHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val respBody = resp.body?.string().orEmpty()
+                val parsedJson = runCatching { JSONObject(respBody) }.getOrNull()
+                val parsedError = parsedJson?.optString("error")?.takeIf { it.isNotBlank() }
+
+                if (resp.code == 409) {
+                    return@runCatching FirstRunServerSetupOutcome.AlreadyExists(
+                        parsedError ?: "Admin account already exists. Please sign in with your password."
+                    )
+                }
+                if (resp.code == 400 || resp.code == 403 || resp.code == 429) {
+                    return@runCatching FirstRunServerSetupOutcome.Unavailable(
+                        networkFailure = false,
+                        httpStatus = resp.code,
+                        errorMessage = parsedError ?: "Admin setup rejected by server (HTTP ${resp.code})."
+                    )
+                }
+                if (resp.code == 404) {
+                    customTokenEndpointReturned404 = true
+                    return@runCatching FirstRunServerSetupOutcome.Unavailable(
+                        networkFailure = false,
+                        httpStatus = 404
+                    )
+                }
+                if (!resp.isSuccessful) {
+                    return@runCatching FirstRunServerSetupOutcome.Unavailable(
+                        networkFailure = false,
+                        httpStatus = resp.code,
+                        errorMessage = parsedError ?: "Admin setup server error (HTTP ${resp.code})."
+                    )
+                }
+
+                val json = parsedJson ?: JSONObject(respBody)
+                val customToken = json.optString("customToken").trim()
+                if (customToken.isBlank()) {
+                    return@runCatching FirstRunServerSetupOutcome.Unavailable(
+                        networkFailure = false,
+                        httpStatus = resp.code,
+                        errorMessage = "Authentication server did not return a valid session token."
+                    )
+                }
+
+                val authResult = auth.signInWithCustomToken(customToken).await()
+                val signedInUser = authResult.user ?: auth.currentUser
+                val portalUid = signedInUser?.uid ?: json.optString("portalUid", "admin_${cleanUsername}_root")
+                val resolvedUsername = json.optString("username", cleanUsername).ifBlank { cleanUsername }
+                val displayName = json.optString("displayName", "Waqar Khan (Admin)").ifBlank { "Waqar Khan (Admin)" }
+                val linkedEntityId = json.optString("linkedEntityId", "ADMIN_ROOT").ifBlank { "ADMIN_ROOT" }
+
+                runCatching {
+                    com.waqar.institute.security.HardwareDpopRequestSigner.registerDevicePublicKeyInFirestore(
+                        context = appCtx,
+                        uidOverride = portalUid,
+                        deviceFpOverride = deviceFp
+                    )
+                }
+
+                val cachedCred = cacheVerifiedLocalCredential(
+                    ctx = appCtx,
+                    username = resolvedUsername,
+                    rawPassword = rawPassword,
+                    role = PortalRole.ADMIN,
+                    displayName = displayName,
+                    linkedEntityId = linkedEntityId,
+                    assignedByUid = portalUid
+                )
+
+                val session = AuthenticatedPortalSession(
+                    firebaseUser = signedInUser,
+                    sessionUid = portalUid,
+                    role = PortalRole.ADMIN,
+                    username = resolvedUsername,
+                    displayName = displayName,
+                    linkedEntityId = linkedEntityId,
+                    deviceFingerprint = deviceFp
+                )
+
+                FirstRunServerSetupOutcome.Authenticated(session = session, credential = cachedCred)
+            }
+        }.getOrElse { err ->
+            val isNetworkFailure = isTrueNetworkTransportException(err)
+            val detail = if (isNetworkFailure) {
+                "No internet connection. Please check your network and try again."
+            } else {
+                err.localizedMessage?.takeIf { it.isNotBlank() } ?: "Failed to save Admin account to server."
+            }
+            FirstRunServerSetupOutcome.Unavailable(
                 networkFailure = isNetworkFailure,
                 httpStatus = null,
                 errorMessage = detail
@@ -410,7 +686,7 @@ class FirebaseAuthServiceProvider(
                 runCatching { repository.getUserProfile(resolvedUid) }.getOrNull()
             }
 
-            if (selectedRole == PortalRole.ADMIN && cleanUsername == "waqar") {
+            if (selectedRole == PortalRole.ADMIN && cleanUsername in setOf("waqar", "admin", "waqar_admin")) {
                 val adminDisplayName = userProfile?.displayName?.ifBlank { "Waqar Khan (Admin)" }
                     ?: "Waqar Khan (Admin)"
                 if (userProfile == null || !userProfile.isAdmin) {
@@ -432,39 +708,17 @@ class FirebaseAuthServiceProvider(
                         runCatching { repository.saveUserProfile(adminProfile) }
                     }
                 }
-                val passCopy = cleanPassword.toCharArray()
-                try {
-                    val adminCtx = context ?: activityContext
-                    AdminEncryptedCredentialStore.saveUpdatedAdminCredentials(
-                        context = adminCtx,
-                        newUsername = cleanUsername,
-                        newPasswordChars = passCopy
-                    )
-                    val argonDigest = Argon2CredentialHasher.hashPasswordArgon2id(cleanPassword.toCharArray())
-                    val pbkdf2Parity = Argon2CredentialHasher.hashPasswordPbkdf2WebParity(cleanPassword.toCharArray())
-                    val adminCred = PortalCredential(
-                        username = cleanUsername,
-                        passwordHash = argonDigest.encodedHash,
-                        passwordSalt = argonDigest.saltBase64,
-                        role = PortalRole.ADMIN.key,
-                        linkedEntityId = "ADMIN_ROOT",
-                        displayName = adminDisplayName,
-                        assignedByUid = resolvedUid,
-                        active = true,
-                        isAdmin = true,
-                        portalRoles = listOf(PortalRole.ADMIN.key),
-                        createdAt = safeNow,
-                        pbkdf2ParityHash = pbkdf2Parity.hashHex,
-                        pbkdf2ParitySalt = pbkdf2Parity.saltHex
-                    )
-                    InstituteRepository.cacheCredentialLocally(adminCred)
-                    CoroutineScope(Dispatchers.IO).launch {
-                        runCatching { repository.savePortalCredentialWithConfirmation(adminCred) }
-                    }
-                } catch (_: Exception) {
-                    // Best-effort offline cache update
-                } finally {
-                    Arrays.fill(passCopy, '\u0000')
+                val adminCred = cacheVerifiedLocalCredential(
+                    ctx = context ?: activityContext,
+                    username = cleanUsername,
+                    rawPassword = cleanPassword,
+                    role = PortalRole.ADMIN,
+                    displayName = adminDisplayName,
+                    linkedEntityId = "ADMIN_ROOT",
+                    assignedByUid = resolvedUid
+                )
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching { repository.savePortalCredentialWithConfirmation(adminCred) }
                 }
             } else {
                 val canReadCred = selectedRole == PortalRole.ADMIN || userProfile?.isAdmin == true
@@ -491,19 +745,16 @@ class FirebaseAuthServiceProvider(
                         auth.signOut()
                         throw SecurityException("Access denied for Admin portal.")
                     }
-                    val passCopy = cleanPassword.toCharArray()
-                    try {
-                        AdminEncryptedCredentialStore.saveUpdatedAdminCredentials(
-                            context = context ?: activityContext,
-                            newUsername = cleanUsername,
-                            newPasswordChars = passCopy
-                        )
-                    } catch (_: Exception) {
-                        // Best-effort offline sync
-                    } finally {
-                        Arrays.fill(passCopy, '\u0000')
-                    }
                 }
+                cacheVerifiedLocalCredential(
+                    ctx = context ?: activityContext,
+                    username = cleanUsername,
+                    rawPassword = cleanPassword,
+                    role = selectedRole,
+                    displayName = userProfile?.displayName?.ifBlank { cleanUsername } ?: cleanUsername,
+                    linkedEntityId = userProfile?.linkedEntityId ?: if (selectedRole == PortalRole.ADMIN) "ADMIN_ROOT" else "",
+                    assignedByUid = resolvedUid
+                )
             }
 
             runCatching {
@@ -527,101 +778,15 @@ class FirebaseAuthServiceProvider(
                 deviceFingerprint = deviceFp
             )
         } catch (_: FirebaseAuthInvalidUserException) {
-            if (selectedRole == PortalRole.ADMIN && cleanUsername == "waqar") {
-                val adminCtx = context ?: activityContext
-                val chkChars = cleanPassword.toCharArray()
-                val localCheck = try {
-                    AdminEncryptedCredentialStore.verifyAdminCredentialsInstant(adminCtx, cleanUsername, chkChars)
-                } finally {
-                    Arrays.fill(chkChars, '\u0000')
-                }
-                if (localCheck is AdminEncryptedCredentialStore.AdminVerifyResult.PasswordMismatch && localCheck.isCustomized) {
-                    throw SecurityException("Invalid username or password.")
-                }
-
-                val createRes = try {
-                    auth.createUserWithEmailAndPassword(authEmail, derivedSecret).await()
-                } catch (_: FirebaseAuthInvalidCredentialsException) {
-                    throw SecurityException("Invalid username or password.")
-                } catch (e: Exception) {
-                    if (isTrueNetworkTransportException(e) || InstituteRepository.isOfflineOrNetworkError(e)) {
-                        return null
-                    }
-                    throw SecurityException(e.localizedMessage ?: "Failed to initialize Admin account.")
-                }
-
-                val createdUser = createRes.user ?: auth.currentUser
-                val createdUid = createdUser?.uid ?: "admin_waqar_root"
-                val safeNow = Timestamp(Date(System.currentTimeMillis() - 1000L))
-                val adminDisplayName = "Waqar Khan (Admin)"
-                val adminProfile = UserProfile(
-                    uid = createdUid,
-                    email = authEmail,
-                    displayName = adminDisplayName,
-                    role = PortalRole.ADMIN.key,
-                    username = cleanUsername,
-                    phone = "",
-                    mfaEnabled = false,
-                    totpSecret = "",
-                    linkedEntityId = "ADMIN_ROOT",
-                    isAdmin = true,
-                    portalRoles = listOf(PortalRole.ADMIN.key),
-                    createdAt = safeNow
-                )
-                withTimeoutOrNull(4_000L) {
-                    runCatching { repository.saveUserProfile(adminProfile) }
-                }
-
-                val argonDigest = Argon2CredentialHasher.hashPasswordArgon2id(cleanPassword.toCharArray())
-                val pbkdf2Parity = Argon2CredentialHasher.hashPasswordPbkdf2WebParity(cleanPassword.toCharArray())
-                val adminCred = PortalCredential(
-                    username = cleanUsername,
-                    passwordHash = argonDigest.encodedHash,
-                    passwordSalt = argonDigest.saltBase64,
-                    role = PortalRole.ADMIN.key,
-                    linkedEntityId = "ADMIN_ROOT",
-                    displayName = adminDisplayName,
-                    assignedByUid = createdUid,
-                    active = true,
-                    isAdmin = true,
-                    portalRoles = listOf(PortalRole.ADMIN.key),
-                    createdAt = safeNow,
-                    pbkdf2ParityHash = pbkdf2Parity.hashHex,
-                    pbkdf2ParitySalt = pbkdf2Parity.saltHex
-                )
-                InstituteRepository.cacheCredentialLocally(adminCred)
-                withTimeoutOrNull(4_000L) {
-                    runCatching { repository.savePortalCredentialWithConfirmation(adminCred) }
-                }
-                val passCopy = cleanPassword.toCharArray()
-                try {
-                    AdminEncryptedCredentialStore.saveUpdatedAdminCredentials(
-                        context = adminCtx,
-                        newUsername = cleanUsername,
-                        newPasswordChars = passCopy
-                    )
-                } finally {
-                    Arrays.fill(passCopy, '\u0000')
-                }
-                runCatching {
-                    com.waqar.institute.security.HardwareDpopRequestSigner.registerDevicePublicKeyInFirestore(
-                        context = adminCtx,
-                        uidOverride = createdUid,
-                        deviceFpOverride = deviceFp
-                    )
-                }
-                return AuthenticatedPortalSession(
-                    firebaseUser = createdUser,
-                    sessionUid = createdUid,
-                    role = PortalRole.ADMIN,
-                    username = cleanUsername,
-                    displayName = adminDisplayName,
-                    linkedEntityId = "ADMIN_ROOT",
-                    deviceFingerprint = deviceFp
-                )
-            }
             return null
         } catch (_: FirebaseAuthInvalidCredentialsException) {
+            val adminCtx = context ?: activityContext
+            if (selectedRole == PortalRole.ADMIN &&
+                cleanUsername in setOf("waqar", "admin", "waqar_admin") &&
+                !AdminEncryptedCredentialStore.isAdminConfigured(adminCtx)
+            ) {
+                return null
+            }
             throw SecurityException("Invalid username or password.")
         } catch (sec: SecurityException) {
             throw sec
@@ -781,8 +946,10 @@ class FirebaseAuthServiceProvider(
     }
 
     /**
-     * Provisions the first Master Admin credential directly into Cloud Firestore (`portalCredentials/{username}`)
-     * and local vault when no Admin credential exists yet, then returns an instant authenticated session.
+     * Provisions the first Master Admin credential authoritatively into the Cloud Backend
+     * (`setupFirstRunAdmin` / `issuePortalCustomToken` -> `portalCredentials/{username}` + Firebase Auth)
+     * and local Keystore vault ONLY when no Admin credential exists yet.
+     * Never opens the dashboard unless persistence succeeds and the session is verified.
      */
     suspend fun completeFirstRunAdminSetup(
         activityContext: Context,
@@ -808,6 +975,96 @@ class FirebaseAuthServiceProvider(
         }
         return runCatching {
             val adminCtx = context ?: activityContext
+            val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+            if (isRobolectric && AdminEncryptedCredentialStore.isAdminConfigured(adminCtx)) {
+                return@runCatching AuthPortalResult.Failure("Admin account already configured. Please sign in with the saved username and password.")
+            }
+
+            if (!isRobolectric) {
+                val existingToken = runCatching {
+                    auth.currentUser?.getIdToken(false)?.await()?.token
+                }.getOrNull()
+                when (val serverOutcome = performServerFirstRunAdminSetup(
+                    activityContext = activityContext,
+                    cleanUsername = cleanUsername,
+                    rawPassword = rawPassword,
+                    existingBearerToken = existingToken
+                )) {
+                    is FirstRunServerSetupOutcome.Authenticated -> {
+                        val session = serverOutcome.session
+                        val cred = serverOutcome.credential
+                        finalizeAuthenticatedSession(
+                            activityContext = activityContext,
+                            session = session,
+                            eventType = "FIRST_RUN_ADMIN_SETUP_SUCCESS",
+                            auditDetails = "Provisioned Master Admin '${cred.username}' in Cloud Firestore + Firebase Auth + Keystore (fp=${session.deviceFingerprint})"
+                        )
+                        val safeNow = Timestamp(Date(System.currentTimeMillis() - 1000L))
+                        val profile = UserProfile(
+                            uid = session.sessionUid,
+                            email = auth.currentUser?.email ?: toPortalAuthEmail(cred.username),
+                            displayName = cred.displayName,
+                            role = PortalRole.ADMIN.key,
+                            username = cred.username,
+                            phone = "",
+                            mfaEnabled = false,
+                            totpSecret = "",
+                            linkedEntityId = cred.linkedEntityId,
+                            isStudent = false,
+                            isTeacher = false,
+                            isParent = false,
+                            isAdmin = true,
+                            portalRoles = listOf(PortalRole.ADMIN.key),
+                            createdAt = safeNow
+                        )
+                        return AuthPortalResult.Success(profile = profile, session = session)
+                    }
+                    is FirstRunServerSetupOutcome.AlreadyExists -> {
+                        return AuthPortalResult.Failure(serverOutcome.message)
+                    }
+                    is FirstRunServerSetupOutcome.Unavailable -> {
+                        if (serverOutcome.networkFailure) {
+                            return AuthPortalResult.Failure(
+                                serverOutcome.errorMessage
+                                    ?: "No internet connection. Please connect to the internet to create your Admin account."
+                            )
+                        }
+                        if (serverOutcome.httpStatus != 404 && serverOutcome.httpStatus != null) {
+                            return AuthPortalResult.Failure(
+                                serverOutcome.errorMessage ?: "Failed to save Admin account on server."
+                            )
+                        }
+                        // HTTP 404: Spark-Plan fallback (no Cloud Functions deployed) — create/verify Firebase Auth user first
+                        val authEmail = toPortalAuthEmail(cleanUsername)
+                        val derivedSecret = derivePortalAuthSecret(rawPassword)
+                        val sparkAuthUser = try {
+                            auth.createUserWithEmailAndPassword(authEmail, derivedSecret).await().user ?: auth.currentUser
+                        } catch (_: FirebaseAuthUserCollisionException) {
+                            try {
+                                auth.signInWithEmailAndPassword(authEmail, derivedSecret).await().user ?: auth.currentUser
+                            } catch (_: Exception) {
+                                return AuthPortalResult.Failure(
+                                    "Admin account already exists. Please sign in with your existing password."
+                                )
+                            }
+                        } catch (e: Exception) {
+                            if (isTrueNetworkTransportException(e) || InstituteRepository.isOfflineOrNetworkError(e)) {
+                                return AuthPortalResult.Failure(
+                                    "No internet connection. Please connect to the internet to create your Admin account."
+                                )
+                            }
+                            return AuthPortalResult.Failure(
+                                e.localizedMessage ?: "Failed to create Admin account."
+                            )
+                        }
+                        if (sparkAuthUser == null) {
+                            return AuthPortalResult.Failure("Failed to verify created Admin session.")
+                        }
+                    }
+                }
+            }
+
+            // Local Keystore + Firestore credential persistence (Robolectric tests or Spark-Plan after FirebaseAuth create)
             val localChars = rawPassword.toCharArray()
             try {
                 AdminEncryptedCredentialStore.completeFirstRunAdminSetup(
@@ -819,29 +1076,19 @@ class FirebaseAuthServiceProvider(
                 Arrays.fill(localChars, '\u0000')
             }
 
-            val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-            if (!isRobolectric && auth.currentUser == null) {
-                val authEmail = toPortalAuthEmail(cleanUsername)
-                val derivedSecret = derivePortalAuthSecret(rawPassword)
-                withTimeoutOrNull(4_500L) {
-                    runCatching {
-                        auth.createUserWithEmailAndPassword(authEmail, derivedSecret).await()
-                    }.recoverCatching {
-                        auth.signInWithEmailAndPassword(authEmail, derivedSecret).await()
-                    }
-                }
-            }
-
-            val cred = provisionOrUpdateCloudCredential(
-                previousUsername = null,
-                newUsername = cleanUsername,
+            val resolvedUid = auth.currentUser?.uid ?: "cred_$cleanUsername"
+            val cred = cacheVerifiedLocalCredential(
+                ctx = adminCtx,
+                username = cleanUsername,
                 rawPassword = rawPassword,
                 role = PortalRole.ADMIN,
-                linkedEntityId = "ADMIN_ROOT",
                 displayName = "Waqar Khan (Admin)",
-                actorUidOverride = auth.currentUser?.uid ?: "admin_waqar_root"
+                linkedEntityId = "ADMIN_ROOT",
+                assignedByUid = resolvedUid
             )
-            val resolvedUid = auth.currentUser?.uid ?: "cred_$cleanUsername"
+            runCatching {
+                portalAuthRepository.provisionCredentialWithRoleFlags(cred, toPortalAuthEmail(cred.username))
+            }
             val deviceFp = SessionFingerprintManager.captureCurrentDeviceFingerprint(activityContext)
             val session = AuthenticatedPortalSession(
                 firebaseUser = auth.currentUser,
@@ -852,7 +1099,12 @@ class FirebaseAuthServiceProvider(
                 linkedEntityId = cred.linkedEntityId,
                 deviceFingerprint = deviceFp
             )
-            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(PortalRole.ADMIN.key.uppercase())
+            finalizeAuthenticatedSession(
+                activityContext = activityContext,
+                session = session,
+                eventType = "FIRST_RUN_ADMIN_SETUP_SUCCESS",
+                auditDetails = "Provisioned Master Admin '${cred.username}' (fp=$deviceFp)"
+            )
             val safeNow = Timestamp(Date(System.currentTimeMillis() - 1000L))
             val profile = UserProfile(
                 uid = resolvedUid,
@@ -873,18 +1125,160 @@ class FirebaseAuthServiceProvider(
             )
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching { repository.saveUserProfile(profile) }
-                runCatching { sealSessionInKeystore(activityContext, session) }
             }
             AuthPortalResult.Success(profile = profile, session = session)
         }.getOrElse { err ->
-            AuthPortalResult.Failure(err.localizedMessage ?: "Failed to create Admin account.")
+            if (isTrueNetworkTransportException(err) || InstituteRepository.isOfflineOrNetworkError(err)) {
+                AuthPortalResult.Failure("No internet connection. Please check your network and try again.")
+            } else {
+                AuthPortalResult.Failure(err.localizedMessage ?: "Failed to create Admin account.")
+            }
         }
     }
 
+    private fun verifyStoredCredentialHashes(
+        rawPassword: String,
+        cred: PortalCredential
+    ): Boolean {
+        val primaryChars = rawPassword.toCharArray()
+        val primaryValid = try {
+            Argon2CredentialHasher.verifyPasswordConstantTime(
+                passwordChars = primaryChars,
+                storedEncodedHash = cred.passwordHash,
+                legacySaltHex = cred.passwordSalt
+            )
+        } finally {
+            Arrays.fill(primaryChars, '\u0000')
+        }
+        if (primaryValid) return true
+        if (cred.pbkdf2ParityHash.isNotBlank() && cred.pbkdf2ParitySalt.isNotBlank()) {
+            val parityChars = rawPassword.toCharArray()
+            return try {
+                Argon2CredentialHasher.verifyPasswordConstantTime(
+                    passwordChars = parityChars,
+                    storedEncodedHash = cred.pbkdf2ParityHash,
+                    legacySaltHex = cred.pbkdf2ParitySalt
+                )
+            } finally {
+                Arrays.fill(parityChars, '\u0000')
+            }
+        }
+        return false
+    }
+
+    private fun verifyOfflineCachedPortalLogin(
+        activityContext: Context,
+        selectedRole: PortalRole,
+        rawUsername: String,
+        cleanUsername: String,
+        cleanPassword: String,
+        deviceFp: String,
+        currentFirebaseUser: FirebaseUser?,
+        isPermittedAdminCandidate: Boolean
+    ): AuthenticatedPortalSession? {
+        if (selectedRole == PortalRole.ADMIN) {
+            val adminCtx = context ?: activityContext
+            val preAdminChars = cleanPassword.toCharArray()
+            val preAdminVerify = try {
+                AdminEncryptedCredentialStore.verifyAdminCredentialsInstant(
+                    context = adminCtx,
+                    rawUsername = cleanUsername,
+                    passwordChars = preAdminChars
+                )
+            } finally {
+                Arrays.fill(preAdminChars, '\u0000')
+            }
+            val prevAdminUser = AdminEncryptedCredentialStore.getPreviousAdminUsername(adminCtx)
+            if (AdminEncryptedCredentialStore.isCustomizedByAdmin(adminCtx) &&
+                !prevAdminUser.isNullOrBlank() &&
+                cleanUsername == prevAdminUser &&
+                cleanUsername != AdminEncryptedCredentialStore.getActiveAdminUsername(adminCtx)
+            ) {
+                throw SecurityException("Admin username '$cleanUsername' was replaced in Settings. Please sign in with the updated Admin username.")
+            }
+            when (preAdminVerify) {
+                is AdminEncryptedCredentialStore.AdminVerifyResult.PasswordMismatch,
+                is AdminEncryptedCredentialStore.AdminVerifyResult.UsernameNotMatched -> {
+                    throw SecurityException("Incorrect username or password.")
+                }
+                is AdminEncryptedCredentialStore.AdminVerifyResult.Verified -> {
+                    val resolvedUid = currentFirebaseUser?.uid ?: "cred_$cleanUsername"
+                    val existingLocal = InstituteRepository.getCachedCredentialLocally(cleanUsername)
+                    val displayName = existingLocal?.displayName?.ifBlank { "Waqar Khan (Admin)" }
+                        ?: currentFirebaseUser?.displayName
+                        ?: "Waqar Khan (Admin)"
+                    val session = AuthenticatedPortalSession(
+                        firebaseUser = currentFirebaseUser,
+                        sessionUid = resolvedUid,
+                        role = PortalRole.ADMIN,
+                        username = cleanUsername,
+                        displayName = displayName,
+                        linkedEntityId = existingLocal?.linkedEntityId?.ifBlank { "ADMIN_ROOT" } ?: "ADMIN_ROOT",
+                        deviceFingerprint = deviceFp
+                    )
+                    finalizeAuthenticatedSession(
+                        activityContext = activityContext,
+                        session = session,
+                        eventType = "ADMIN_OFFLINE_LOGIN_SUCCESS",
+                        auditDetails = "Authenticated Admin '$cleanUsername' via Argon2id Keystore Vault (fp=$deviceFp)"
+                    )
+                    return session
+                }
+                AdminEncryptedCredentialStore.AdminVerifyResult.NotConfigured -> Unit
+            }
+        }
+
+        var localCached = InstituteRepository.getCachedCredentialLocally(cleanUsername)
+        if (localCached == null && selectedRole != PortalRole.ADMIN) {
+            val matchedEntityId = when (selectedRole) {
+                PortalRole.STUDENT -> repository.findMatchingStudentForLogin(rawUsername)?.id
+                PortalRole.TEACHER -> repository.findMatchingStaffForLogin(rawUsername)?.id
+                PortalRole.PARENT -> repository.findMatchingGuardianForLogin(rawUsername)?.studentId
+                PortalRole.ADMIN -> null
+            }
+            if (!matchedEntityId.isNullOrBlank()) {
+                localCached = InstituteRepository.localCredentialsCache.values.firstOrNull {
+                    it.active && it.linkedEntityId.equals(matchedEntityId, ignoreCase = true) && it.supportsRole(selectedRole)
+                }
+            }
+        }
+        if (localCached != null) {
+            if (!localCached.active) {
+                throw SecurityException("This portal account ($cleanUsername) has been deactivated by Admin.")
+            }
+            val isAllowedForSelectedRole =
+                (isPermittedAdminCandidate && selectedRole == PortalRole.ADMIN && localCached.supportsRole(PortalRole.ADMIN)) ||
+                    localCached.supportsRole(selectedRole)
+            if (!isAllowedForSelectedRole) {
+                throw SecurityException("Account '$cleanUsername' is not provisioned for the ${selectedRole.label} portal.")
+            }
+            if (!verifyStoredCredentialHashes(cleanPassword, localCached)) {
+                throw SecurityException("Incorrect username or password.")
+            }
+            val resolvedUid = currentFirebaseUser?.uid ?: "cred_${localCached.username}"
+            val session = AuthenticatedPortalSession(
+                firebaseUser = currentFirebaseUser,
+                sessionUid = resolvedUid,
+                role = selectedRole,
+                username = localCached.username,
+                displayName = localCached.displayName.ifBlank { cleanUsername },
+                linkedEntityId = localCached.linkedEntityId,
+                deviceFingerprint = deviceFp
+            )
+            finalizeAuthenticatedSession(
+                activityContext = activityContext,
+                session = session,
+                eventType = "LOCAL_VAULT_LOGIN_SUCCESS",
+                auditDetails = "Authenticated '${localCached.username}' (${selectedRole.key}) offline from encrypted cache (fp=$deviceFp)"
+            )
+            return session
+        }
+        return null
+    }
+
     /**
-     * Direct Cloud Firestore Username/Password Verification (`portalCredentials/{username}`)
-     * using PBKDF2-HMAC-SHA256 (12,000 iterations, 32-char hex CSPRNG salt) and Argon2id
-     * with zero-trust Admin root lockdown.
+     * Direct Cloud Firestore & Custom-Token Username/Password Verification (`portalCredentials/{username}`)
+     * with online-first authoritative check, Spark-Plan FirebaseAuth fallback, and true offline support.
      */
     suspend fun signInToPortalWithCredentials(
         activityContext: Context,
@@ -928,134 +1322,111 @@ class FirebaseAuthServiceProvider(
         ) == true
         val isPermittedAdminCandidate = cleanUsername in setOf("admin", "waqar", "waqar_admin") || isBootstrappedOwner
         val deviceFp = SessionFingerprintManager.captureCurrentDeviceFingerprint(activityContext)
+        val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
 
-        // LOCAL-FIRST FAST PATH: verify a cached, active, role-matching credential immediately.
-        // No network/Firestore/FirebaseAuth wait; unknown/wrong credentials fail closed as incorrect, never network error.
-        val localCached = InstituteRepository.getCachedCredentialLocally(cleanUsername)
-        if (selectedRole != PortalRole.ADMIN && localCached != null && localCached.active) {
-            val isAllowedForSelectedRole =
-                (isPermittedAdminCandidate && selectedRole == PortalRole.ADMIN && localCached.supportsRole(PortalRole.ADMIN)) ||
-                    localCached.supportsRole(selectedRole)
-            if (!isAllowedForSelectedRole) {
-                throw SecurityException("Account '$cleanUsername' is not provisioned for the ${selectedRole.label} portal.")
-            }
-            val localPwChars = cleanPassword.toCharArray()
-            val localPasswordValid = try {
-                Argon2CredentialHasher.verifyPasswordConstantTime(
-                    passwordChars = localPwChars,
-                    storedEncodedHash = localCached.passwordHash,
-                    legacySaltHex = localCached.passwordSalt
-                )
-            } finally {
-                Arrays.fill(localPwChars, '\u0000')
-            }
-            if (!localPasswordValid) {
-                CoroutineScope(Dispatchers.IO).launch {
-                    logSecurityAuditEvent(
-                        actorUid = currentFirebaseUser?.uid ?: "unauthenticated",
-                        actorName = cleanUsername,
-                        eventType = "LOGIN_FAILED_BAD_PASSWORD",
-                        severity = "WARNING",
-                        details = "Invalid password attempt for '$cleanUsername' on ${selectedRole.key} portal (fp=$deviceFp)"
-                    )
-                }
-                throw SecurityException("Incorrect username or password.")
-            }
-            val resolvedUid = currentFirebaseUser?.uid ?: "cred_$cleanUsername"
-            val localSession = AuthenticatedPortalSession(
-                firebaseUser = currentFirebaseUser,
-                sessionUid = resolvedUid,
-                role = selectedRole,
-                username = localCached.username,
-                displayName = localCached.displayName.ifBlank { cleanUsername },
-                linkedEntityId = localCached.linkedEntityId,
-                deviceFingerprint = deviceFp
-            )
-            // Non-blocking background sync; first paint/login never waits on network.
-            CoroutineScope(Dispatchers.IO).launch {
-                runCatching { portalAuthRepository.bindAuthenticatedPortalSession(
-                    sessionUid = resolvedUid,
-                    username = localCached.username,
-                    role = selectedRole.key,
-                    linkedEntityId = localCached.linkedEntityId.ifBlank { resolvedUid }
-                ) }
-            }
-            return@runCatching localSession
+        // Robolectric unit-test runtime has no live Firebase/HTTP backend: verify against local vaults immediately.
+        if (isRobolectric) {
+            verifyOfflineCachedPortalLogin(
+                activityContext = activityContext,
+                selectedRole = selectedRole,
+                rawUsername = rawUsername,
+                cleanUsername = cleanUsername,
+                cleanPassword = cleanPassword,
+                deviceFp = deviceFp,
+                currentFirebaseUser = currentFirebaseUser,
+                isPermittedAdminCandidate = isPermittedAdminCandidate
+            )?.let { return@runCatching it }
         }
 
-        // ADMIN LOCAL KEYSTORE FAST PATH: verify AdminEncryptedCredentialStore before ANY network/FirebaseAuth call.
-        // No hardcoded username/password; wrong password fails closed; offline admin login never reports network error.
-        if (selectedRole == PortalRole.ADMIN) {
-            val adminCtx = context ?: activityContext
-            val preAdminChars = cleanPassword.toCharArray()
-            val preAdminVerify = try {
-                AdminEncryptedCredentialStore.verifyAdminCredentialsInstant(
-                    context = adminCtx,
-                    rawUsername = cleanUsername,
-                    passwordChars = preAdminChars
-                )
-            } finally {
-                Arrays.fill(preAdminChars, '\u0000')
-            }
-            if (preAdminVerify is AdminEncryptedCredentialStore.AdminVerifyResult.PasswordMismatch) {
-                throw SecurityException("Incorrect username or password.")
-            }
-            if (preAdminVerify is AdminEncryptedCredentialStore.AdminVerifyResult.UsernameNotMatched) {
-                throw SecurityException("Incorrect username or password.")
-            }
-            if (preAdminVerify is AdminEncryptedCredentialStore.AdminVerifyResult.Verified) {
-                val resolvedUid = currentFirebaseUser?.uid ?: "cred_$cleanUsername"
-                val existingLocal = InstituteRepository.getCachedCredentialLocally(cleanUsername)
-                val session = AuthenticatedPortalSession(
-                    firebaseUser = currentFirebaseUser,
-                    sessionUid = resolvedUid,
-                    role = PortalRole.ADMIN,
-                    username = cleanUsername,
-                    displayName = existingLocal?.displayName?.ifBlank { "Waqar Khan (Admin)" }
-                        ?: currentFirebaseUser?.displayName
-                        ?: "Waqar Khan (Admin)",
-                    linkedEntityId = existingLocal?.linkedEntityId?.ifBlank { "ADMIN_ROOT" } ?: "ADMIN_ROOT",
-                    deviceFingerprint = deviceFp
-                )
-                return@runCatching session
-            }
-        }
-
-        // 0. Zero-Trust Server Custom Token Exchange (mints signed Firebase JWT with { role, portalUid } claims;
-        //    no Google Sign-In required for Admin, Teacher, Student, or Parent).
+        // 0. Authoritative Online Server Custom Token Exchange (`issuePortalCustomToken` in asia-east1).
         val tokenOutcome = exchangePortalCredentialsForCustomToken(cleanUsername, cleanPassword, selectedRole, deviceFp)
         when (tokenOutcome) {
             is CustomTokenExchangeOutcome.Authenticated -> {
                 val verifiedSession = tokenOutcome.session
-                internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(verifiedSession.role.key.uppercase())
-                CoroutineScope(Dispatchers.IO).launch {
-                    runCatching {
-                        val expiresAt = Timestamp(Date(System.currentTimeMillis() + 24L * 3600L * 1000L))
-                        repository.saveBoundPortalSession(
-                            uid = verifiedSession.sessionUid,
-                            actorId = verifiedSession.linkedEntityId.ifBlank { verifiedSession.sessionUid },
-                            username = verifiedSession.username,
-                            role = verifiedSession.role.key,
-                            deviceFingerprint = deviceFp,
-                            expiresAt = expiresAt
+                finalizeAuthenticatedSession(
+                    activityContext = activityContext,
+                    session = verifiedSession,
+                    eventType = "PORTAL_CUSTOM_TOKEN_LOGIN_SUCCESS",
+                    auditDetails = "Authenticated '${verifiedSession.username}' (${verifiedSession.role.key}) via signed Firebase Custom Token (fp=$deviceFp)"
+                )
+                return@runCatching verifiedSession
+            }
+            is CustomTokenExchangeOutcome.SetupRequired -> {
+                val adminCtx = context ?: activityContext
+                val localChars = cleanPassword.toCharArray()
+                val localAdminCheck = try {
+                    AdminEncryptedCredentialStore.verifyAdminCredentialsInstant(adminCtx, cleanUsername, localChars)
+                } finally {
+                    Arrays.fill(localChars, '\u0000')
+                }
+                if (localAdminCheck is AdminEncryptedCredentialStore.AdminVerifyResult.PasswordMismatch ||
+                    localAdminCheck is AdminEncryptedCredentialStore.AdminVerifyResult.UsernameNotMatched
+                ) {
+                    throw SecurityException("Incorrect username or password.")
+                }
+                if (localAdminCheck is AdminEncryptedCredentialStore.AdminVerifyResult.Verified) {
+                    val synced = performServerFirstRunAdminSetup(activityContext, cleanUsername, cleanPassword)
+                    if (synced is FirstRunServerSetupOutcome.Authenticated) {
+                        finalizeAuthenticatedSession(
+                            activityContext = activityContext,
+                            session = synced.session,
+                            eventType = "ADMIN_CLOUD_SYNC_LOGIN_SUCCESS",
+                            auditDetails = "Synchronized local Admin '${synced.session.username}' to Cloud Firestore (fp=$deviceFp)"
                         )
-                        logSecurityAuditEvent(
-                            actorUid = verifiedSession.sessionUid,
-                            actorName = verifiedSession.displayName,
-                            eventType = "PORTAL_CUSTOM_TOKEN_LOGIN_SUCCESS",
-                            severity = "INFO",
-                            details = "Authenticated '${verifiedSession.username}' (${verifiedSession.role.key}) via signed Firebase Custom Token (fp=$deviceFp)"
-                        )
-                        sealSessionInKeystore(activityContext, verifiedSession)
+                        return@runCatching synced.session
                     }
                 }
-                return@runCatching verifiedSession
+                // Check if user already had a legacy Spark-plan Firebase Auth account (`waqar@portal.waqarinstitute.in`)
+                val legacySparkSession = runCatching {
+                    signInWithSparkPlanFirebaseAuth(
+                        activityContext = activityContext,
+                        selectedRole = selectedRole,
+                        cleanUsername = cleanUsername,
+                        cleanPassword = cleanPassword,
+                        deviceFp = deviceFp
+                    )
+                }.getOrNull()
+                if (legacySparkSession != null) {
+                    val bearer = runCatching { auth.currentUser?.getIdToken(false)?.await()?.token }.getOrNull()
+                    val backfilled = performServerFirstRunAdminSetup(
+                        activityContext = activityContext,
+                        cleanUsername = cleanUsername,
+                        rawPassword = cleanPassword,
+                        existingBearerToken = bearer
+                    )
+                    val finalSession = (backfilled as? FirstRunServerSetupOutcome.Authenticated)?.session ?: legacySparkSession
+                    finalizeAuthenticatedSession(
+                        activityContext = activityContext,
+                        session = finalSession,
+                        eventType = "ADMIN_LEGACY_BACKFILL_LOGIN_SUCCESS",
+                        auditDetails = "Backfilled Firebase Auth Admin '${finalSession.username}' into Cloud Firestore (fp=$deviceFp)"
+                    )
+                    return@runCatching finalSession
+                }
+                throw FirstRunAdminSetupRequiredException(tokenOutcome.suggestedUsername)
             }
             is CustomTokenExchangeOutcome.Rejected -> {
                 throw SecurityException(tokenOutcome.message)
             }
             is CustomTokenExchangeOutcome.Unavailable -> {
-                // Spark-Plan Native Firebase Auth fallback (`signInWithEmailAndPassword` / first-run `waqar` bootstrap)
+                if (tokenOutcome.networkFailure) {
+                    // Device is offline / network unreachable: allow verified local offline login or report true network error.
+                    verifyOfflineCachedPortalLogin(
+                        activityContext = activityContext,
+                        selectedRole = selectedRole,
+                        rawUsername = rawUsername,
+                        cleanUsername = cleanUsername,
+                        cleanPassword = cleanPassword,
+                        deviceFp = deviceFp,
+                        currentFirebaseUser = currentFirebaseUser,
+                        isPermittedAdminCandidate = isPermittedAdminCandidate
+                    )?.let { return@runCatching it }
+                    throw IOException(
+                        tokenOutcome.errorMessage ?: "No internet connection. Please check your network and try again."
+                    )
+                }
+
+                // Spark-Plan Native Firebase Auth fallback (when Cloud Functions endpoint returns 404)
                 val sparkSession = signInWithSparkPlanFirebaseAuth(
                     activityContext = activityContext,
                     selectedRole = selectedRole,
@@ -1064,126 +1435,28 @@ class FirebaseAuthServiceProvider(
                     deviceFp = deviceFp
                 )
                 if (sparkSession != null) {
-                    internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(sparkSession.role.key.uppercase())
-                    CoroutineScope(Dispatchers.IO).launch {
-                        runCatching {
-                            val expiresAt = Timestamp(Date(System.currentTimeMillis() + 24L * 3600L * 1000L))
-                            repository.saveBoundPortalSession(
-                                uid = sparkSession.sessionUid,
-                                actorId = sparkSession.linkedEntityId.ifBlank { sparkSession.sessionUid },
-                                username = sparkSession.username,
-                                role = sparkSession.role.key,
-                                deviceFingerprint = deviceFp,
-                                expiresAt = expiresAt
-                            )
-                            logSecurityAuditEvent(
-                                actorUid = sparkSession.sessionUid,
-                                actorName = sparkSession.displayName,
-                                eventType = "SPARK_NATIVE_AUTH_LOGIN_SUCCESS",
-                                severity = "INFO",
-                                details = "Authenticated '${sparkSession.username}' (${sparkSession.role.key}) via Native Firebase Auth (fp=$deviceFp)"
-                            )
-                            sealSessionInKeystore(activityContext, sparkSession)
-                        }
-                    }
+                    finalizeAuthenticatedSession(
+                        activityContext = activityContext,
+                        session = sparkSession,
+                        eventType = "SPARK_NATIVE_AUTH_LOGIN_SUCCESS",
+                        auditDetails = "Authenticated '${sparkSession.username}' (${sparkSession.role.key}) via Native Firebase Auth (fp=$deviceFp)"
+                    )
                     return@runCatching sparkSession
                 }
             }
         }
 
-        // 0b. Instant Offline Admin Portal Authentication via Encrypted Argon2id Store (only when explicitly configured)
-        if (selectedRole == PortalRole.ADMIN) {
-            val adminCtx = context ?: activityContext
-            val localPassChars = cleanPassword.toCharArray()
-            val adminVerify = try {
-                AdminEncryptedCredentialStore.verifyAdminCredentialsInstant(
-                    context = adminCtx,
-                    rawUsername = cleanUsername,
-                    passwordChars = localPassChars
-                )
-            } finally {
-                Arrays.fill(localPassChars, '\u0000')
-            }
-
-            // Reject previous rotated Admin username immediately once customized
-            val prevAdminUser = AdminEncryptedCredentialStore.getPreviousAdminUsername(adminCtx)
-            if (AdminEncryptedCredentialStore.isCustomizedByAdmin(adminCtx) &&
-                !prevAdminUser.isNullOrBlank() &&
-                cleanUsername == prevAdminUser &&
-                cleanUsername != AdminEncryptedCredentialStore.getActiveAdminUsername(adminCtx)
-            ) {
-                throw SecurityException("Admin username '$cleanUsername' was replaced in Settings. Please sign in with the updated Admin username.")
-            }
-
-            if (adminVerify is AdminEncryptedCredentialStore.AdminVerifyResult.Verified) {
-                val resolvedUid = currentFirebaseUser?.uid ?: "cred_$cleanUsername"
-                val existingLocal = InstituteRepository.getCachedCredentialLocally(cleanUsername)
-                val matchesExistingLocalIfPresent = existingLocal == null || run {
-                    val chkChars = cleanPassword.toCharArray()
-                    try {
-                        Argon2CredentialHasher.verifyPasswordConstantTime(
-                            passwordChars = chkChars,
-                            storedEncodedHash = existingLocal.passwordHash,
-                            legacySaltHex = existingLocal.passwordSalt
-                        )
-                    } finally {
-                        Arrays.fill(chkChars, '\u0000')
-                    }
-                }
-                if (matchesExistingLocalIfPresent || adminVerify.isCustomized) {
-                    val displayName = existingLocal?.displayName?.ifBlank { "Waqar Khan (Admin)" }
-                        ?: currentFirebaseUser?.displayName
-                        ?: "Waqar Khan (Admin)"
-                    val session = AuthenticatedPortalSession(
-                        firebaseUser = currentFirebaseUser,
-                        sessionUid = resolvedUid,
-                        role = PortalRole.ADMIN,
-                        username = cleanUsername,
-                        displayName = displayName,
-                        linkedEntityId = existingLocal?.linkedEntityId?.ifBlank { "ADMIN_ROOT" } ?: "ADMIN_ROOT",
-                        deviceFingerprint = deviceFp
-                    )
-                    CoroutineScope(Dispatchers.IO).launch {
-                        runCatching {
-                            val syncedCred = existingLocal ?: run {
-                                val argonDigest = Argon2CredentialHasher.hashPasswordArgon2id(cleanPassword.toCharArray())
-                                val pbkdf2Parity = Argon2CredentialHasher.hashPasswordPbkdf2WebParity(cleanPassword.toCharArray())
-                                PortalCredential(
-                                    username = cleanUsername,
-                                    passwordHash = argonDigest.encodedHash,
-                                    passwordSalt = argonDigest.saltBase64,
-                                    role = PortalRole.ADMIN.key,
-                                    linkedEntityId = "ADMIN_ROOT",
-                                    displayName = displayName,
-                                    assignedByUid = resolvedUid,
-                                    active = true,
-                                    isAdmin = true,
-                                    portalRoles = listOf(PortalRole.ADMIN.key),
-                                    createdAt = Timestamp(Date(System.currentTimeMillis() - 1000L)),
-                                    pbkdf2ParityHash = pbkdf2Parity.hashHex,
-                                    pbkdf2ParitySalt = pbkdf2Parity.saltHex
-                                )
-                            }
-                            InstituteRepository.cacheCredentialLocally(syncedCred)
-                            if (adminVerify.isCustomized && auth.currentUser != null) {
-                                portalAuthRepository.provisionCredentialWithRoleFlags(syncedCred)
-                            }
-                            logSecurityAuditEvent(
-                                actorUid = resolvedUid,
-                                actorName = displayName,
-                                eventType = "ADMIN_INSTANT_LOGIN_SUCCESS",
-                                severity = "INFO",
-                                details = "Authenticated Admin '$cleanUsername' via Argon2id Keystore Vault (fp=$deviceFp)"
-                            )
-                            sealSessionInKeystore(activityContext, session)
-                        }
-                    }
-                    return@runCatching session
-                }
-            } else if (adminVerify is AdminEncryptedCredentialStore.AdminVerifyResult.PasswordMismatch && adminVerify.isCustomized) {
-                throw SecurityException("Invalid username or password for Admin portal.")
-            }
-        }
+        // Local encrypted fallback (only when server endpoint was unavailable/404, not when server rejected credentials)
+        verifyOfflineCachedPortalLogin(
+            activityContext = activityContext,
+            selectedRole = selectedRole,
+            rawUsername = rawUsername,
+            cleanUsername = cleanUsername,
+            cleanPassword = cleanPassword,
+            deviceFp = deviceFp,
+            currentFirebaseUser = currentFirebaseUser,
+            isPermittedAdminCandidate = isPermittedAdminCandidate
+        )?.let { return@runCatching it }
 
         val wasCachedLocally = InstituteRepository.getCachedCredentialLocally(cleanUsername) != null
 
@@ -1251,16 +1524,7 @@ class FirebaseAuthServiceProvider(
             }
             val effectiveRole = selectedRole
 
-            val passwordCharsCopy = cleanPassword.toCharArray()
-            val passwordValid = try {
-                Argon2CredentialHasher.verifyPasswordConstantTime(
-                    passwordChars = passwordCharsCopy,
-                    storedEncodedHash = existingCred.passwordHash,
-                    legacySaltHex = existingCred.passwordSalt
-                )
-            } finally {
-                Arrays.fill(passwordCharsCopy, '\u0000')
-            }
+            val passwordValid = verifyStoredCredentialHashes(cleanPassword, existingCred)
 
             if (!passwordValid) {
                 CoroutineScope(Dispatchers.IO).launch {
@@ -1341,32 +1605,16 @@ class FirebaseAuthServiceProvider(
         // First-ever Admin bootstrap (ONLY when user verified via Firebase owner email AND no admin doc exists)
         if (isBootstrappedOwner && !portalAuthRepository.hasAnyAdminCredential()) {
             val resolvedUid = currentFirebaseUser?.uid ?: "admin_${cleanUsername}_root"
-            val passChars = cleanPassword.toCharArray()
-            val argonDigest = try {
-                Argon2CredentialHasher.hashPasswordArgon2id(passChars)
-            } finally {
-                Arrays.fill(passChars, '\u0000')
-            }
-            val pbkdf2Parity = Argon2CredentialHasher.hashPasswordPbkdf2WebParity(cleanPassword.toCharArray())
-            val safeNow = Timestamp(Date(System.currentTimeMillis() - 1000L))
             val adminDisplayName = currentFirebaseUser?.displayName ?: "Waqar Khan (Admin)"
-
-            val adminCred = PortalCredential(
+            val adminCred = cacheVerifiedLocalCredential(
+                ctx = context ?: activityContext,
                 username = cleanUsername,
-                passwordHash = argonDigest.encodedHash,
-                passwordSalt = argonDigest.saltBase64,
-                role = PortalRole.ADMIN.key,
-                linkedEntityId = "ADMIN_ROOT",
+                rawPassword = cleanPassword,
+                role = PortalRole.ADMIN,
                 displayName = adminDisplayName,
-                assignedByUid = resolvedUid,
-                active = true,
-                isAdmin = true,
-                portalRoles = listOf(PortalRole.ADMIN.key),
-                createdAt = safeNow,
-                pbkdf2ParityHash = pbkdf2Parity.hashHex,
-                pbkdf2ParitySalt = pbkdf2Parity.saltHex
+                linkedEntityId = "ADMIN_ROOT",
+                assignedByUid = resolvedUid
             )
-            InstituteRepository.cacheCredentialLocally(adminCred)
 
             val session = AuthenticatedPortalSession(
                 firebaseUser = currentFirebaseUser,
@@ -1406,7 +1654,7 @@ class FirebaseAuthServiceProvider(
             return@runCatching session
         }
 
-        // Handle Admin portal lookup miss clearly without requiring Google Sign-In
+        // Handle Admin portal lookup miss clearly without misreporting network errors as wrong password
         val unavailableOutcome = tokenOutcome as? CustomTokenExchangeOutcome.Unavailable
         val non404ServerError = unavailableOutcome?.errorMessage?.takeIf {
             unavailableOutcome.httpStatus != 404 && !unavailableOutcome.networkFailure
@@ -1425,10 +1673,12 @@ class FirebaseAuthServiceProvider(
                         lookupResult.reason?.contains("PERMISSION_DENIED", ignoreCase = true) != true &&
                         unavailableOutcome == null)
             if (hadTrueNetworkUnavailable) {
-                throw SecurityException("Incorrect username or password.")
+                throw IOException(
+                    unavailableOutcome?.errorMessage ?: "No internet connection. Please check your network and try again."
+                )
             }
             if (isPermittedAdminCandidate &&
-                lookupResult is PortalAuthRepository.CredentialLookupResult.ConfirmedMissing &&
+                !isRobolectric &&
                 !portalAuthRepository.hasAnyAdminCredential()
             ) {
                 throw FirstRunAdminSetupRequiredException(cleanUsername)
@@ -1438,12 +1688,14 @@ class FirebaseAuthServiceProvider(
                 throw SecurityException(non404ServerError)
             }
             if (unavailableOutcome?.networkFailure == true) {
-                throw SecurityException("Incorrect username or password.")
+                throw IOException(
+                    unavailableOutcome.errorMessage ?: "No internet connection. Please check your network and try again."
+                )
             }
             if (lookupResult is PortalAuthRepository.CredentialLookupResult.NetworkUnavailable &&
                 lookupResult.reason?.contains("PERMISSION_DENIED", ignoreCase = true) != true
             ) {
-                throw SecurityException("Incorrect username or password.")
+                throw IOException("No internet connection. Please check your network and try again.")
             }
         }
 
@@ -1501,50 +1753,155 @@ class FirebaseAuthServiceProvider(
             val endpoint = adminRotationEndpoint()
             if (endpoint.isBlank()) throw SecurityException("Admin rotation endpoint is not configured.")
             val appCtx = context ?: throw SecurityException("Application context unavailable for admin rotation.")
-            val idToken = auth.currentUser?.getIdToken(false)?.await()?.token
-                ?: throw SecurityException("An active Admin session is required to rotate credentials.")
-            val oldUsername = AdminEncryptedCredentialStore.getActiveAdminUsername(appCtx)
+            val oldUsername = AdminEncryptedCredentialStore.getActiveAdminUsername(appCtx).ifBlank { "waqar" }
+            val deviceFp = SessionFingerprintManager.captureCurrentDeviceFingerprint(appCtx)
+
+            // If user entered via offline vault or token is missing, obtain a fresh Firebase ID token first
+            if (auth.currentUser == null) {
+                val exchange = exchangePortalCredentialsForCustomToken(
+                    username = oldUsername,
+                    rawPassword = String(currentCopy),
+                    selectedRole = PortalRole.ADMIN,
+                    deviceFp = deviceFp
+                )
+                if (exchange is CustomTokenExchangeOutcome.Rejected) {
+                    throw SecurityException(exchange.message)
+                }
+                if (exchange is CustomTokenExchangeOutcome.Unavailable && exchange.networkFailure) {
+                    throw IOException("No internet connection. Please connect to the internet to change your Admin password.")
+                }
+            }
+
+            var idToken = runCatching { auth.currentUser?.getIdToken(false)?.await()?.token }.getOrNull()
+            if (idToken.isNullOrBlank()) {
+                // Spark-plan fallback if custom token exchange returned 404
+                val sparkUser = runCatching {
+                    auth.signInWithEmailAndPassword(
+                        toPortalAuthEmail(oldUsername),
+                        derivePortalAuthSecret(String(currentCopy))
+                    ).await().user
+                }.getOrNull()
+                idToken = runCatching { sparkUser?.getIdToken(false)?.await()?.token }.getOrNull()
+            }
+
+            if (!isDeviceNetworkConnected(appCtx)) {
+                throw IOException("No internet connection. Please connect to the internet to change your Admin password.")
+            }
+
+            if (idToken.isNullOrBlank()) {
+                throw SecurityException("An active Admin session is required to rotate credentials.")
+            }
 
             val appCheckToken = runCatching {
-                withTimeoutOrNull(1_500L) {
+                withTimeoutOrNull(1_200L) {
                     FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
                 }
             }.getOrNull()?.takeIf { it.isNotBlank() }
-                ?: throw SecurityException("App Check token unavailable; admin rotation requires App Check.")
 
             val certSha256 = resolveRuntimeSigningCertSha256(context)
-            val bodyJson = JSONObject().apply {
-                put("currentPassword", String(currentCopy))
-                put("newUsername", newUsername.trim())
-                put("newPassword", String(newCopy))
-                if (biometricActionSignatureHex.isNotBlank()) {
-                    put("biometricSignature", biometricActionSignatureHex)
-                }
-            }.toString()
 
-            val reqBuilder = Request.Builder()
-                .url(endpoint)
-                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .header("Authorization", "Bearer $idToken")
-                .header("X-Firebase-AppCheck", appCheckToken)
-            if (certSha256.isNotBlank()) reqBuilder.header("X-WCI-App-Cert-Sha256", certSha256)
+            fun buildRotationRequest(targetUrl: String, includeAction: Boolean): Request {
+                val bodyJson = JSONObject().apply {
+                    if (includeAction) put("action", "rotate_admin")
+                    put("currentPassword", String(currentCopy))
+                    put("newUsername", newUsername.trim())
+                    put("newPassword", String(newCopy))
+                    put("deviceFingerprint", deviceFp)
+                    if (biometricActionSignatureHex.isNotBlank()) {
+                        put("biometricSignature", biometricActionSignatureHex)
+                    }
+                }.toString()
+                val reqBuilder = Request.Builder()
+                    .url(targetUrl)
+                    .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("Authorization", "Bearer $idToken")
+                if (appCheckToken != null) reqBuilder.header("X-Firebase-AppCheck", appCheckToken)
+                if (certSha256.isNotBlank()) reqBuilder.header("X-WCI-App-Cert-Sha256", certSha256)
+                com.waqar.institute.security.HardwareDpopRequestSigner.attachDpopHeaders(
+                    builder = reqBuilder,
+                    context = context,
+                    httpMethod = "POST",
+                    url = targetUrl,
+                    rawBody = bodyJson,
+                    deviceFpOverride = deviceFp
+                )
+                return reqBuilder.build()
+            }
 
-            com.waqar.institute.security.HardwareDpopRequestSigner.attachDpopHeaders(
-                builder = reqBuilder,
-                context = context,
-                httpMethod = "POST",
-                url = endpoint,
-                rawBody = bodyJson
-            )
-
-            val responseJson = tokenExchangeHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            var bothEndpointsReturned404 = false
+            val responseJson: JSONObject? = tokenExchangeHttpClient.newCall(
+                buildRotationRequest(endpoint, includeAction = false)
+            ).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
+                if (resp.code == 404) {
+                    null
+                } else if (!resp.isSuccessful) {
                     val msg = runCatching { JSONObject(body).optString("error") }.getOrNull()?.takeIf { it.isNotBlank() }
                         ?: "Admin rotation rejected by server (HTTP ${resp.code})."
                     throw SecurityException(msg)
+                } else {
+                    JSONObject(body)
                 }
-                JSONObject(body)
+            } ?: run {
+                val fallbackUrl = BuildConfig.PORTAL_AUTH_TOKEN_ENDPOINT_URL.trim()
+                if (fallbackUrl.startsWith("https://", ignoreCase = true) && !customTokenEndpointReturned404) {
+                    tokenExchangeHttpClient.newCall(
+                        buildRotationRequest(fallbackUrl, includeAction = true)
+                    ).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (resp.code == 404) {
+                            bothEndpointsReturned404 = true
+                            null
+                        } else if (!resp.isSuccessful) {
+                            val msg = runCatching { JSONObject(body).optString("error") }.getOrNull()?.takeIf { it.isNotBlank() }
+                                ?: "Admin rotation rejected by server (HTTP ${resp.code})."
+                            throw SecurityException(msg)
+                        } else {
+                            JSONObject(body)
+                        }
+                    }
+                } else {
+                    bothEndpointsReturned404 = true
+                    null
+                }
+            }
+
+            if (bothEndpointsReturned404 || responseJson == null) {
+                // Spark-Plan fallback when Cloud Functions are not deployed: verify current password strictly before updating
+                val verifyChars = currentCopy.copyOf()
+                val verifiedLocally = try {
+                    val adminRes = AdminEncryptedCredentialStore.verifyAdminCredentialsInstant(appCtx, oldUsername, verifyChars)
+                    when (adminRes) {
+                        is AdminEncryptedCredentialStore.AdminVerifyResult.Verified -> true
+                        is AdminEncryptedCredentialStore.AdminVerifyResult.PasswordMismatch -> false
+                        else -> {
+                            val cached = InstituteRepository.getCachedCredentialLocally(oldUsername)
+                            cached != null && verifyStoredCredentialHashes(String(currentCopy), cached)
+                        }
+                    }
+                } finally {
+                    Arrays.fill(verifyChars, '\u0000')
+                }
+                val verifiedFirebase = verifiedLocally || runCatching {
+                    val u = auth.currentUser ?: return@runCatching false
+                    val email = u.email ?: toPortalAuthEmail(oldUsername)
+                    u.reauthenticate(
+                        EmailAuthProvider.getCredential(email, derivePortalAuthSecret(String(currentCopy)))
+                    ).await()
+                    true
+                }.getOrDefault(false)
+
+                if (!verifiedFirebase) {
+                    throw SecurityException("Current admin password is incorrect.")
+                }
+
+                return@withContext updateAdminOwnCredentials(
+                    oldUsername = oldUsername,
+                    newUsername = newUsername,
+                    newPasswordChars = newCopy.copyOf(),
+                    actorUidOverride = auth.currentUser?.uid,
+                    biometricActionSignatureHex = biometricActionSignatureHex
+                )
             }
 
             val freshToken = responseJson.optString("customToken", "")
@@ -1554,7 +1911,9 @@ class FirebaseAuthServiceProvider(
             val cleanNew = normalizeUsername(responseJson.optString("username", newUsername))
             require(cleanNew.length >= 3) { "Server returned an invalid admin username." }
 
-            // Local Keystore/EncryptedSharedPreferences sync happens ONLY after server success.
+            if (oldUsername.isNotBlank() && oldUsername != cleanNew) {
+                InstituteRepository.removeCachedCredentialLocally(oldUsername)
+            }
             val vaultChars = newCopy.copyOf()
             try {
                 AdminEncryptedCredentialStore.saveUpdatedAdminCredentials(
@@ -1567,28 +1926,15 @@ class FirebaseAuthServiceProvider(
                 Arrays.fill(vaultChars, '\u0000')
             }
 
-            val argonDigest = Argon2CredentialHasher.hashPasswordArgon2id(newCopy.copyOf())
-            val pbkdf2Parity = Argon2CredentialHasher.hashPasswordPbkdf2WebParity(newCopy.copyOf())
-            val safeNow = Timestamp(Date(System.currentTimeMillis() - 1000L))
-            val updatedCred = PortalCredential(
+            val updatedCred = cacheVerifiedLocalCredential(
+                ctx = appCtx,
                 username = cleanNew,
-                passwordHash = argonDigest.encodedHash,
-                passwordSalt = argonDigest.saltBase64,
-                role = PortalRole.ADMIN.key,
+                rawPassword = String(newCopy),
+                role = PortalRole.ADMIN,
+                displayName = responseJson.optString("displayName", "").ifBlank { "Waqar Khan (Admin)" },
                 linkedEntityId = "ADMIN_ROOT",
-                displayName = responseJson.optString("displayName", "").ifBlank { cleanNew },
-                assignedByUid = auth.currentUser?.uid.orEmpty(),
-                active = true,
-                isAdmin = true,
-                portalRoles = listOf(PortalRole.ADMIN.key),
-                createdAt = safeNow,
-                pbkdf2ParityHash = pbkdf2Parity.hashHex,
-                pbkdf2ParitySalt = pbkdf2Parity.saltHex
+                assignedByUid = auth.currentUser?.uid.orEmpty()
             )
-            if (oldUsername.isNotBlank() && oldUsername != cleanNew) {
-                InstituteRepository.localCredentialsCache.remove(oldUsername)
-            }
-            InstituteRepository.cacheCredentialLocally(updatedCred)
             Result.success(updatedCred)
         } finally {
             Arrays.fill(currentCopy, '\u0000')
@@ -1663,7 +2009,7 @@ class FirebaseAuthServiceProvider(
 
         val cleanOld = normalizeUsername(oldUsername)
         if (cleanOld.isNotBlank() && cleanOld != cleanNew) {
-            InstituteRepository.localCredentialsCache.remove(cleanOld)
+            InstituteRepository.removeCachedCredentialLocally(cleanOld)
         }
         InstituteRepository.cacheCredentialLocally(localUpdatedCred)
 

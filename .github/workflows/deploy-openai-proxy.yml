@@ -105,9 +105,9 @@ jobs:
           } > functions/.env
           chmod 600 functions/.env
 
-          # Deploy all six production Cloud Functions in asia-east1 without requiring Secret Manager API
+          # Deploy production Cloud Functions in asia-east1 without requiring Secret Manager API
           npx --yes firebase-tools@latest deploy \
-            --only functions:streamInstituteAiTutor,functions:gradeExamSubmission,functions:issuePortalCustomToken,functions:startExamSession,functions:sealAuditChainEvent,functions:verifyAuditHashChain \
+            --only functions:streamInstituteAiTutor,functions:gradeExamSubmission,functions:issuePortalCustomToken,functions:rotateAdminPortalCredentials,functions:setupFirstRunAdmin,functions:startExamSession,functions:sealAuditChainEvent,functions:verifyAuditHashChain \
             --project gen-lang-client-0309263247 \
             --force \
             --non-interactive

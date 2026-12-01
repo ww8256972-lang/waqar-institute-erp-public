@@ -119,8 +119,26 @@ class InstituteRepository(
                     put("isParent", normalized.isParent)
                     put("isAdmin", normalized.isAdmin)
                     put("portalRoles", rolesArr)
+                    if (normalized.pbkdf2ParityHash.isNotBlank()) {
+                        put("pbkdf2ParityHash", normalized.pbkdf2ParityHash)
+                    }
+                    if (normalized.pbkdf2ParitySalt.isNotBlank()) {
+                        put("pbkdf2ParitySalt", normalized.pbkdf2ParitySalt)
+                    }
                 }
-                prefs.edit().putString("cred_$key", obj.toString()).apply()
+                prefs.edit().putString("cred_$key", obj.toString()).commit()
+            }
+        }
+
+        fun removeCachedCredentialLocally(username: String) {
+            val key = username.trim().lowercase()
+            if (key.isBlank()) return
+            localCredentialsCache.remove(key)
+            val ctx = appContext ?: return
+            runCatching {
+                openSecureVaultPrefs(ctx).edit().remove("cred_$key").commit()
+                ctx.getSharedPreferences(LOCAL_VAULT_PREFS, Context.MODE_PRIVATE)
+                    .edit().remove("cred_$key").commit()
             }
         }
 
@@ -149,7 +167,9 @@ class InstituteRepository(
                 isTeacher = obj.optBoolean("isTeacher", "teacher" in parsedRoles),
                 isParent = obj.optBoolean("isParent", "parent" in parsedRoles),
                 isAdmin = obj.optBoolean("isAdmin", "admin" in parsedRoles),
-                portalRoles = parsedRoles
+                portalRoles = parsedRoles,
+                pbkdf2ParityHash = obj.optString("pbkdf2ParityHash", ""),
+                pbkdf2ParitySalt = obj.optString("pbkdf2ParitySalt", "")
             )
         }
 
@@ -446,8 +466,14 @@ class InstituteRepository(
             }
             normalized
         } catch (e: Exception) {
-            Log.w("InstituteRepository", "Deferred cloud sync for portalCredential at $path: ${e.message}")
-            normalized
+            if (isOfflineOrNetworkError(e)) {
+                Log.w("InstituteRepository", "Deferred cloud sync for portalCredential at $path: ${e.message}")
+                normalized
+            } else {
+                removeCachedCredentialLocally(cleanKey)
+                handleFirestoreError(e, OperationType.WRITE, path, auth)
+                normalized
+            }
         }
     }
 

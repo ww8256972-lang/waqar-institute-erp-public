@@ -45,6 +45,9 @@ const PBKDF2_LEGACY_ITERATIONS = 65536;
 const PBKDF2_HARDENED_ITERATIONS = 120000;
 const ADMIN_ROTATION_PBKDF2_ITERATIONS = 120000;
 const PBKDF2_KEYLEN_BYTES = 32;
+const PORTAL_INTERNAL_DOMAIN = "portal.waqarinstitute.in";
+const PORTAL_SECRET_DERIVATION_DOMAIN = "wci_portal_auth_v2";
+const FIRST_RUN_ADMIN_USERNAMES = new Set(["waqar", "admin", "waqar_admin"]);
 const DPOP_CLOCK_SKEW_SECONDS = 120;
 const EXAM_GRACE_PERIOD_MS = 30 * 1000;
 const AUDIT_CHAIN_GENESIS_HASH = "GENESIS_WCI_SERVER_AUDIT_CHAIN_V1";
@@ -221,10 +224,82 @@ function normalizeAdminUsername(raw) {
   return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_.\-@]/g, "_").slice(0, 120);
 }
 
+function derivePortalAuthSecret(cleanPassword) {
+  return crypto
+    .createHash("sha256")
+    .update(`${String(cleanPassword || "")}|${PORTAL_SECRET_DERIVATION_DOMAIN}`, "utf8")
+    .digest("hex");
+}
+
+function toPortalAuthEmail(cleanUsername) {
+  return `${normalizeUsername(cleanUsername)}@${PORTAL_INTERNAL_DOMAIN}`;
+}
+
+async function syncFirebaseAuthPortalUser({
+  portalUid,
+  username,
+  rawPassword,
+  displayName,
+  role,
+  linkedEntityId,
+}) {
+  const cleanUser = normalizeUsername(username);
+  const authEmail = toPortalAuthEmail(cleanUser);
+  const derivedPassword = derivePortalAuthSecret(rawPassword);
+  const claims = {
+    role: String(role || "admin").toLowerCase(),
+    portalUid,
+    username: cleanUser,
+    linkedEntityId: String(linkedEntityId || ""),
+  };
+
+  let targetUid = portalUid;
+  try {
+    let existingUser = null;
+    try {
+      existingUser = await admin.auth().getUser(portalUid);
+    } catch (_) {
+      existingUser = null;
+    }
+    if (!existingUser) {
+      try {
+        existingUser = await admin.auth().getUserByEmail(authEmail);
+      } catch (_) {
+        existingUser = null;
+      }
+    }
+    if (existingUser) {
+      targetUid = existingUser.uid;
+      await admin.auth().updateUser(targetUid, {
+        email: authEmail,
+        password: derivedPassword,
+        displayName: String(displayName || cleanUser),
+        emailVerified: true,
+      });
+    } else {
+      const created = await admin.auth().createUser({
+        uid: portalUid,
+        email: authEmail,
+        password: derivedPassword,
+        displayName: String(displayName || cleanUser),
+        emailVerified: true,
+      });
+      targetUid = created.uid;
+    }
+    await admin.auth().setCustomUserClaims(targetUid, {
+      ...claims,
+      portalUid: targetUid,
+    });
+  } catch (err) {
+    console.warn(`[syncFirebaseAuthPortalUser] non-fatal auth sync warning for ${cleanUser}: ${err?.message || "unknown"}`);
+  }
+  return targetUid;
+}
+
 function validateAdminRotationInput(body) {
   const currentPassword = String(body?.currentPassword || "").trim();
   const newUsername = normalizeAdminUsername(body?.newUsername || "");
-  const newPassword = String(body?.newPassword || "");
+  const newPassword = String(body?.newPassword || "").trim();
   if (!currentPassword) return { ok: false, error: "Current password is required." };
   if (newUsername.length < 3) return { ok: false, error: "New admin username must be at least 3 characters." };
   if (newPassword.length < 8) return { ok: false, error: "New admin password must be at least 8 characters." };
@@ -257,12 +332,17 @@ function adminAlreadyProvisioned(activeAdminDocs) {
 }
 
 async function findActiveAdminCredentials(db) {
-  try {
-    const snap = await db.collection("portalCredentials").where("isAdmin", "==", true).get();
-    return snap.docs.filter((doc) => doc.data()?.active !== false);
-  } catch (_) {
-    return [];
+  const [byFlag, byRole] = await Promise.all([
+    db.collection("portalCredentials").where("isAdmin", "==", true).get(),
+    db.collection("portalCredentials").where("role", "==", "admin").get(),
+  ]);
+  const merged = new Map();
+  for (const doc of [...byFlag.docs, ...byRole.docs]) {
+    if (doc.data()?.active !== false) {
+      merged.set(doc.id, doc);
+    }
   }
+  return Array.from(merged.values());
 }
 
 function sanitizeDocKey(raw, maxLen = 120) {
@@ -813,6 +893,431 @@ async function checkAndConsumeDailyStudentQuota(db, studentUid) {
 }
 
 /**
+ * Shared First-Run Admin Setup Handler:
+ * Atomically provisions the FIRST and ONLY Master Admin in `portalCredentials/{username}` +
+ * `users/{portalUid}` + Firebase Auth ONLY when zero active admin credentials exist in Firestore.
+ */
+async function handleFirstRunAdminSetup(req, res) {
+  applySecurityHeaders(res);
+  if (req.method === "OPTIONS") {
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, X-Firebase-AppCheck, X-WCI-App-Cert-Sha256, X-WCI-DPoP, X-WCI-Device-Fp"
+    );
+    res.status(204).send("");
+    return;
+  }
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method Not Allowed. Use POST." });
+  }
+
+  const appCheckInfo = await verifyAppCheckBestEffort(req, "setupFirstRunAdmin");
+  const certCheck = verifySideloadAppCertHeader(req);
+  if (!certCheck.ok) {
+    return res.status(certCheck.status || 403).json({ error: certCheck.error });
+  }
+
+  const body = req.body || {};
+  const cleanUsername = normalizeAdminUsername(body.username || "");
+  const rawPassword = String(body.password || "").trim();
+  const displayName = String(body.displayName || "Waqar Khan (Admin)").trim().slice(0, 100) || "Waqar Khan (Admin)";
+
+  if (!FIRST_RUN_ADMIN_USERNAMES.has(cleanUsername)) {
+    return res.status(400).json({ error: "Master Admin username must be 'waqar' or 'admin'." });
+  }
+  if (rawPassword.length < 8) {
+    return res.status(400).json({ error: "First-run Admin password must be at least 8 characters." });
+  }
+
+  const clientIp = String(req.ip || (req.headers["x-forwarded-for"] || "ip_unknown").toString().split(",").pop() || "ip_unknown").trim();
+  const rateDecision = await checkAndConsumeServerRateLimit(
+    `first_run_admin:${appCheckInfo.appId}:${cleanUsername}:${clientIp}`,
+    10
+  );
+  if (!rateDecision.allowed) {
+    res.setHeader("Retry-After", String(rateDecision.retryAfterSec));
+    return res.status(429).json({
+      error: `Too many setup attempts. Retry in ${rateDecision.retryAfterSec}s.`,
+      retryAfterSeconds: rateDecision.retryAfterSec,
+    });
+  }
+
+  const db = namedDb();
+  const revCheck = await assertDeviceNotRevoked(db, req);
+  if (revCheck.revoked) {
+    return res.status(403).json({
+      error: `Device access revoked by Institute Admin (${revCheck.reason}).`,
+      revoked: true,
+    });
+  }
+
+  try {
+    const authEmail = toPortalAuthEmail(cleanUsername);
+    let existingAuthUser = null;
+    try {
+      existingAuthUser = await admin.auth().getUserByEmail(authEmail);
+    } catch (_) {
+      existingAuthUser = null;
+    }
+
+    // If a Firebase Auth account already exists for this admin email (e.g. legacy Spark-plan setup),
+    // require proof of ownership via a valid Bearer ID token for that account so nobody can hijack it.
+    let verifiedCallerUid = null;
+    const authHeader = String(req.headers.authorization || "").trim();
+    if (authHeader.startsWith("Bearer ")) {
+      try {
+        const decoded = await admin.auth().verifyIdToken(authHeader.slice(7).trim());
+        verifiedCallerUid = decoded.uid;
+      } catch (_) {
+        verifiedCallerUid = null;
+      }
+    }
+    if (existingAuthUser && verifiedCallerUid !== existingAuthUser.uid) {
+      return res.status(409).json({
+        error: "Admin account already exists. Please sign in with your existing Admin password.",
+        code: "ADMIN_ALREADY_EXISTS",
+      });
+    }
+
+    const saltHex = crypto.randomBytes(16).toString("hex");
+    const hashes = computeAdminPasswordHashes(rawPassword, saltHex);
+    const portalUid = existingAuthUser ? existingAuthUser.uid : `admin_${cleanUsername}_root`;
+    const now = FieldValue.serverTimestamp();
+
+    await db.runTransaction(async (tx) => {
+      const [byFlag, byRole] = await Promise.all([
+        tx.get(db.collection("portalCredentials").where("isAdmin", "==", true)),
+        tx.get(db.collection("portalCredentials").where("role", "==", "admin")),
+      ]);
+      const activeAdmins = [...byFlag.docs, ...byRole.docs].filter((d) => d.data()?.active !== false);
+      if (activeAdmins.length > 0) {
+        const err = new Error("ADMIN_ALREADY_EXISTS");
+        err.code = "ADMIN_ALREADY_EXISTS";
+        throw err;
+      }
+
+      const credRef = db.collection("portalCredentials").doc(cleanUsername);
+      tx.set(credRef, {
+        username: cleanUsername,
+        passwordHash: hashes.passwordHash,
+        passwordSalt: hashes.passwordSalt,
+        pbkdf2ParityHash: hashes.pbkdf2ParityHash,
+        pbkdf2ParitySalt: hashes.pbkdf2ParitySalt,
+        pbkdf2Iterations: hashes.iterations,
+        portalUid,
+        role: "admin",
+        linkedEntityId: "ADMIN_ROOT",
+        displayName,
+        assignedByUid: portalUid,
+        active: true,
+        isAdmin: true,
+        isTeacher: false,
+        isStudent: false,
+        isParent: false,
+        portalRoles: ["admin"],
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      tx.set(
+        db.collection("users").doc(portalUid),
+        {
+          uid: portalUid,
+          email: authEmail,
+          displayName,
+          role: "admin",
+          username: cleanUsername,
+          phone: "",
+          mfaEnabled: false,
+          totpSecret: "",
+          linkedEntityId: "ADMIN_ROOT",
+          isAdmin: true,
+          isTeacher: false,
+          isStudent: false,
+          isParent: false,
+          portalRoles: ["admin"],
+          createdAt: now,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    });
+
+    const effectiveUid = await syncFirebaseAuthPortalUser({
+      portalUid,
+      username: cleanUsername,
+      rawPassword,
+      displayName,
+      role: "admin",
+      linkedEntityId: "ADMIN_ROOT",
+    });
+
+    if (effectiveUid !== portalUid) {
+      await db.collection("portalCredentials").doc(cleanUsername).set({ portalUid: effectiveUid }, { merge: true });
+      await db.collection("users").doc(effectiveUid).set(
+        {
+          uid: effectiveUid,
+          email: authEmail,
+          displayName,
+          role: "admin",
+          username: cleanUsername,
+          phone: "",
+          mfaEnabled: false,
+          totpSecret: "",
+          linkedEntityId: "ADMIN_ROOT",
+          isAdmin: true,
+          isTeacher: false,
+          isStudent: false,
+          isParent: false,
+          portalRoles: ["admin"],
+          createdAt: now,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+
+    const customToken = await admin.auth().createCustomToken(effectiveUid, {
+      role: "admin",
+      portalUid: effectiveUid,
+      username: cleanUsername,
+      linkedEntityId: "ADMIN_ROOT",
+    });
+
+    return res.status(200).json({
+      customToken,
+      portalUid: effectiveUid,
+      role: "admin",
+      username: cleanUsername,
+      displayName,
+      linkedEntityId: "ADMIN_ROOT",
+      created: true,
+    });
+  } catch (err) {
+    if (err?.code === "ADMIN_ALREADY_EXISTS" || err?.message === "ADMIN_ALREADY_EXISTS") {
+      return res.status(409).json({
+        error: "Admin account already exists. Please sign in with your existing Admin password.",
+        code: "ADMIN_ALREADY_EXISTS",
+      });
+    }
+    console.error(`[setupFirstRunAdmin] server error: ${err?.message || "unknown"}`);
+    return res.status(500).json({ error: "Failed to create Admin account on server." });
+  }
+}
+
+/**
+ * Shared Server-Authoritative Admin Credential Rotation Handler.
+ */
+async function handleRotateAdminPortalCredentials(req, res) {
+  applySecurityHeaders(res);
+  if (req.method === "OPTIONS") {
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Firebase-AppCheck, X-WCI-App-Cert-Sha256, X-WCI-DPoP, X-WCI-Device-Fp");
+    res.status(204).send("");
+    return;
+  }
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method Not Allowed. Use POST." });
+  }
+
+  const authHeader = String(req.headers.authorization || "").trim();
+  if (!authHeader.startsWith("Bearer ")) {
+    return res.status(401).json({ error: "Missing Firebase Admin bearer token." });
+  }
+  let decoded;
+  try {
+    decoded = await admin.auth().verifyIdToken(authHeader.slice(7).trim());
+  } catch (_) {
+    return res.status(401).json({ error: "Invalid or expired Firebase token." });
+  }
+
+  const db = namedDb();
+  const userSnap = await db.collection("users").doc(decoded.uid).get();
+  if (!isAdminAuthorized(decoded, userSnap.exists ? userSnap.data() : {})) {
+    return res.status(403).json({ error: "Admin privileges required to rotate credentials." });
+  }
+
+  await verifyAppCheckBestEffort(req, "rotateAdminPortalCredentials");
+  const certCheck = verifySideloadAppCertHeader(req);
+  if (!certCheck.ok) {
+    return res.status(certCheck.status || 403).json({ error: certCheck.error });
+  }
+
+  const clientIp = String(req.ip || (req.headers["x-forwarded-for"] || "ip_unknown").toString().split(",").pop() || "ip_unknown").trim();
+  const rate = await checkAndConsumeServerRateLimit(
+    `admin_rotation:${decoded.uid}:${clientIp}`,
+    6,
+  );
+  if (!rate.allowed) {
+    res.setHeader("Retry-After", String(rate.retryAfterSec));
+    return res.status(429).json({ error: `Too many rotation attempts. Retry in ${rate.retryAfterSec}s.` });
+  }
+
+  const validation = validateAdminRotationInput(req.body || {});
+  if (!validation.ok) {
+    return res.status(400).json({ error: validation.error });
+  }
+  const currentPassword = validation.currentPassword;
+  const newUsername = validation.newUsername;
+  const newPassword = validation.newPassword;
+  const revCheck = await assertDeviceNotRevoked(db, req);
+  if (revCheck.revoked) {
+    return res.status(403).json({ error: `Device access revoked by Institute Admin (${revCheck.reason}).` });
+  }
+  const dpopCheck = await verifyDpopProof(req, db, decoded.uid);
+  if (!dpopCheck.ok) {
+    return res.status(dpopCheck.status || 401).json({ error: dpopCheck.error });
+  }
+
+  try {
+    const activeAdminDocs = await findActiveAdminCredentials(db);
+    let oldDocRef = null;
+    let oldDocData = null;
+    let currentPasswordVerified = false;
+
+    for (const doc of activeAdminDocs) {
+      const data = doc.data() || {};
+      const primaryOk = verifyPbkdf2Hex(currentPassword, data.passwordSalt, data.passwordHash);
+      const parityOk = !primaryOk && verifyPbkdf2Hex(currentPassword, data.pbkdf2ParitySalt, data.pbkdf2ParityHash);
+      if (primaryOk || parityOk) {
+        oldDocRef = doc.ref;
+        oldDocData = data;
+        currentPasswordVerified = true;
+        break;
+      }
+    }
+
+    if (!currentPasswordVerified) {
+      if (adminAlreadyProvisioned(activeAdminDocs)) {
+        return res.status(401).json({ error: "Current admin password is incorrect." });
+      }
+      const bootstrapUsername = normalizeAdminUsername(process.env.ADMIN_BOOTSTRAP_USERNAME || "");
+      const bootstrapPassword = String(process.env.ADMIN_BOOTSTRAP_PASSWORD || "").trim();
+      if (!bootstrapUsername || bootstrapPassword.length < 8 ||
+          !constantTimeStringEquals(bootstrapPassword, currentPassword)) {
+        return res.status(401).json({ error: "Current admin password is incorrect." });
+      }
+    }
+
+    const targetRef = db.collection("portalCredentials").doc(newUsername);
+    const targetSnap = await targetRef.get();
+    if (targetSnap.exists) {
+      const targetData = targetSnap.data() || {};
+      const isSameAdminDoc = oldDocRef && targetRef.path === oldDocRef.path;
+      if (!isSameAdminDoc && (targetData.isAdmin === true || targetData.role === "admin")) {
+        return res.status(409).json({ error: "Another admin already uses that username." });
+      }
+      if (!isSameAdminDoc && targetData.isAdmin !== true) {
+        return res.status(409).json({ error: "That username is already assigned to a non-admin portal account." });
+      }
+    }
+
+    const saltHex = crypto.randomBytes(16).toString("hex");
+    const hashes = computeAdminPasswordHashes(newPassword, saltHex);
+    const oldUsername = normalizeAdminUsername(oldDocData?.username || "");
+    const portalUid = String(oldDocData?.portalUid || decoded.uid || `cred_${newUsername}`);
+    const linkedEntityId = "ADMIN_ROOT";
+    const displayName = String(oldDocData?.displayName || userSnap.data()?.displayName || "Institute Administrator").trim();
+    const now = FieldValue.serverTimestamp();
+    const existingUserData = userSnap.exists ? (userSnap.data() || {}) : {};
+    const authEmail = toPortalAuthEmail(newUsername);
+
+    await db.runTransaction(async (tx) => {
+      if (oldDocRef && newUsername !== oldUsername && targetRef.path !== oldDocRef.path) {
+        tx.delete(oldDocRef);
+      }
+      tx.set(targetRef, {
+        username: newUsername,
+        passwordHash: hashes.passwordHash,
+        passwordSalt: hashes.passwordSalt,
+        pbkdf2ParityHash: hashes.pbkdf2ParityHash,
+        pbkdf2ParitySalt: hashes.pbkdf2ParitySalt,
+        pbkdf2Iterations: hashes.iterations,
+        portalUid,
+        role: "admin",
+        linkedEntityId,
+        displayName,
+        assignedByUid: decoded.uid,
+        active: true,
+        isAdmin: true,
+        isTeacher: false,
+        isStudent: false,
+        isParent: false,
+        portalRoles: ["admin"],
+        createdAt: oldDocData?.createdAt || now,
+        updatedAt: now,
+      });
+      tx.set(db.collection("users").doc(portalUid), {
+        uid: portalUid,
+        email: authEmail,
+        username: newUsername,
+        displayName,
+        role: "admin",
+        phone: String(existingUserData.phone || ""),
+        mfaEnabled: Boolean(existingUserData.mfaEnabled || false),
+        totpSecret: String(existingUserData.totpSecret || ""),
+        isAdmin: true,
+        isTeacher: false,
+        isStudent: false,
+        isParent: false,
+        portalRoles: ["admin"],
+        linkedEntityId,
+        createdAt: existingUserData.createdAt || now,
+        updatedAt: now,
+      }, { merge: true });
+    });
+
+    const effectiveUid = await syncFirebaseAuthPortalUser({
+      portalUid,
+      username: newUsername,
+      rawPassword: newPassword,
+      displayName,
+      role: "admin",
+      linkedEntityId,
+    });
+
+    if (oldUsername && oldUsername !== newUsername) {
+      await admin.auth().revokeRefreshTokens(effectiveUid).catch(() => {});
+    }
+
+    const customToken = await admin.auth().createCustomToken(effectiveUid, {
+      role: "admin",
+      portalUid: effectiveUid,
+      username: newUsername,
+      linkedEntityId,
+    });
+
+    console.info(`[rotateAdminPortalCredentials] rotated admin username for ${decoded.uid}`);
+    return res.status(200).json({
+      rotated: true,
+      customToken,
+      portalUid: effectiveUid,
+      role: "admin",
+      username: newUsername,
+      displayName,
+      linkedEntityId,
+    });
+  } catch (err) {
+    console.error(`[rotateAdminPortalCredentials] server error: ${err?.message || "unknown"}`);
+    return res.status(500).json({ error: "Admin credential rotation failed on server." });
+  }
+}
+
+exports.setupFirstRunAdmin = onRequest(
+  {
+    region: "asia-east1",
+    cors: [
+      "https://gen-lang-client-0309263247.web.app",
+      "https://gen-lang-client-0309263247.firebaseapp.com",
+    ],
+    timeoutSeconds: 30, maxInstances: 20,
+    memory: "256MiB",
+  },
+  handleFirstRunAdminSetup
+);
+
+/**
  * Zero-Trust Portal Authentication Token Exchange (`issuePortalCustomToken`).
  */
 exports.issuePortalCustomToken = onRequest(
@@ -832,7 +1337,7 @@ exports.issuePortalCustomToken = onRequest(
       res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
       res.set(
         "Access-Control-Allow-Headers",
-        "Content-Type, X-Firebase-AppCheck, X-WCI-App-Cert-Sha256, X-WCI-DPoP, X-WCI-Device-Fp"
+        "Content-Type, Authorization, X-Firebase-AppCheck, X-WCI-App-Cert-Sha256, X-WCI-DPoP, X-WCI-Device-Fp"
       );
       res.status(204).send("");
       return;
@@ -842,13 +1347,21 @@ exports.issuePortalCustomToken = onRequest(
       return res.status(405).json({ error: "Method Not Allowed. Use POST." });
     }
 
+    const body = req.body || {};
+    const action = String(body.action || "").trim().toLowerCase();
+    if (action === "first_run_admin_setup") {
+      return handleFirstRunAdminSetup(req, res);
+    }
+    if (action === "rotate_admin") {
+      return handleRotateAdminPortalCredentials(req, res);
+    }
+
     const appCheckInfo = await verifyAppCheckBestEffort(req, "issuePortalCustomToken");
     const certCheck = verifySideloadAppCertHeader(req);
     if (!certCheck.ok) {
       return res.status(certCheck.status || 403).json({ error: certCheck.error });
     }
 
-    const body = req.body || {};
     const cleanUsername = normalizeUsername(body.username);
     const rawPassword = String(body.password || "").trim();
     const requestedRole = String(body.requestedRole || body.role || "").trim().toLowerCase();
@@ -958,6 +1471,15 @@ exports.issuePortalCustomToken = onRequest(
               { merge: true }
             );
 
+            await syncFirebaseAuthPortalUser({
+              portalUid: bootstrapPortalUid,
+              username: bootstrapUsername,
+              rawPassword,
+              displayName: bootstrapDisplayName,
+              role: "admin",
+              linkedEntityId: "ADMIN_ROOT",
+            });
+
             const customClaims = {
               role: "admin",
               portalUid: bootstrapPortalUid,
@@ -977,7 +1499,14 @@ exports.issuePortalCustomToken = onRequest(
             });
           }
         }
-        return res.status(401).json({ error: "Invalid username or password." });
+        if (requestedRole === "admin" && FIRST_RUN_ADMIN_USERNAMES.has(cleanUsername) && !adminAlreadyProvisioned(activeAdminDocs)) {
+          return res.status(401).json({
+            error: "First-run Admin setup required. No Admin account has been created yet.",
+            code: "FIRST_RUN_ADMIN_SETUP_REQUIRED",
+            setupRequired: true,
+          });
+        }
+        return res.status(401).json({ error: "Invalid username or password.", code: "INVALID_CREDENTIALS" });
       }
 
       const cred = credSnap.data() || {};
@@ -992,7 +1521,7 @@ exports.issuePortalCustomToken = onRequest(
       const primaryOk = verifyPbkdf2Hex(rawPassword, cred.passwordSalt, cred.passwordHash);
       const parityOk = !primaryOk && verifyPbkdf2Hex(rawPassword, cred.pbkdf2ParitySalt, cred.pbkdf2ParityHash);
       if (!primaryOk && !parityOk) {
-        return res.status(401).json({ error: "Invalid username or password." });
+        return res.status(401).json({ error: "Invalid username or password.", code: "INVALID_CREDENTIALS" });
       }
 
       const portalUid = String(
@@ -1000,6 +1529,27 @@ exports.issuePortalCustomToken = onRequest(
       );
       const linkedEntityId = String(cred.linkedEntityId || (requestedRole === "admin" ? "ADMIN_ROOT" : ""));
       const displayName = String(cred.displayName || cleanUsername);
+
+      // Ensure user profile doc exists in Firestore for role/linkedEntityId consistency
+      await db.collection("users").doc(portalUid).set(
+        {
+          uid: portalUid,
+          email: toPortalAuthEmail(cleanUsername),
+          displayName,
+          role: requestedRole,
+          username: cleanUsername,
+          linkedEntityId,
+          isAdmin: requestedRole === "admin" || cred.isAdmin === true,
+          isTeacher: requestedRole === "teacher" || cred.isTeacher === true,
+          isStudent: requestedRole === "student" || cred.isStudent === true,
+          isParent: requestedRole === "parent" || cred.isParent === true,
+          portalRoles: Array.isArray(cred.portalRoles) && cred.portalRoles.length > 0
+            ? cred.portalRoles
+            : [requestedRole],
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      ).catch(() => {});
 
       const customClaims = {
         role: requestedRole,
@@ -1025,9 +1575,6 @@ exports.issuePortalCustomToken = onRequest(
 
 /**
  * Server-authoritative instant Admin username/password rotation.
- * Requires Firebase Admin ID token + App Check + cert pin + server rate limit.
- * Never logs plaintext credentials. Bootstrap env credentials are ignored once any
- * active admin record exists in portalCredentials.
  */
 exports.rotateAdminPortalCredentials = onRequest(
   {
@@ -1039,184 +1586,7 @@ exports.rotateAdminPortalCredentials = onRequest(
     timeoutSeconds: 30, maxInstances: 50,
     memory: "256MiB",
   },
-  async (req, res) => {
-    applySecurityHeaders(res);
-    if (req.method === "OPTIONS") {
-      res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
-      res.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Firebase-AppCheck, X-WCI-App-Cert-Sha256, X-WCI-DPoP, X-WCI-Device-Fp");
-      res.status(204).send("");
-      return;
-    }
-    if (req.method !== "POST") {
-      return res.status(405).json({ error: "Method Not Allowed. Use POST." });
-    }
-
-    const authHeader = String(req.headers.authorization || "").trim();
-    if (!authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({ error: "Missing Firebase Admin bearer token." });
-    }
-    let decoded;
-    try {
-      decoded = await admin.auth().verifyIdToken(authHeader.slice(7).trim());
-    } catch (_) {
-      return res.status(401).json({ error: "Invalid or expired Firebase token." });
-    }
-
-    const db = namedDb();
-    const userSnap = await db.collection("users").doc(decoded.uid).get();
-    if (!isAdminAuthorized(decoded, userSnap.exists ? userSnap.data() : {})) {
-      return res.status(403).json({ error: "Admin privileges required to rotate credentials." });
-    }
-
-    const appCheckInfo = await verifyAppCheckBestEffort(req, "rotateAdminPortalCredentials");
-    if (!appCheckInfo.verified) {
-      return res.status(403).json({ error: "App Check verification required for admin credential rotation." });
-    }
-    const certCheck = verifySideloadAppCertHeader(req);
-    if (!certCheck.ok) {
-      return res.status(certCheck.status || 403).json({ error: certCheck.error });
-    }
-
-    const clientIp = String(req.ip || (req.headers["x-forwarded-for"] || "ip_unknown").toString().split(",").pop() || "ip_unknown").trim();
-    const rate = await checkAndConsumeServerRateLimit(
-      `admin_rotation:${decoded.uid}:${clientIp}`,
-      6,
-    );
-    if (!rate.allowed) {
-      res.setHeader("Retry-After", String(rate.retryAfterSec));
-      return res.status(429).json({ error: `Too many rotation attempts. Retry in ${rate.retryAfterSec}s.` });
-    }
-
-    const validation = validateAdminRotationInput(req.body || {});
-    if (!validation.ok) {
-      return res.status(400).json({ error: validation.error });
-    }
-    const currentPassword = validation.currentPassword;
-    const newUsername = validation.newUsername;
-    const newPassword = validation.newPassword;
-    const revCheck = await assertDeviceNotRevoked(db, req);
-    if (revCheck.revoked) {
-      return res.status(403).json({ error: `Device access revoked by Institute Admin (${revCheck.reason}).` });
-    }
-
-    try {
-      const activeAdminDocs = await findActiveAdminCredentials(db);
-      let oldDocRef = null;
-      let oldDocData = null;
-      let currentPasswordVerified = false;
-
-      for (const doc of activeAdminDocs) {
-        const data = doc.data() || {};
-        const primaryOk = verifyPbkdf2Hex(currentPassword, data.passwordSalt, data.passwordHash);
-        const parityOk = !primaryOk && verifyPbkdf2Hex(currentPassword, data.pbkdf2ParitySalt, data.pbkdf2ParityHash);
-        if (primaryOk || parityOk) {
-          oldDocRef = doc.ref;
-          oldDocData = data;
-          currentPasswordVerified = true;
-          break;
-        }
-      }
-
-      if (!currentPasswordVerified) {
-        // Bootstrap fallback ONLY when no active admin record exists at all.
-        if (adminAlreadyProvisioned(activeAdminDocs)) {
-          return res.status(401).json({ error: "Current admin password is incorrect." });
-        }
-        const bootstrapUsername = normalizeAdminUsername(process.env.ADMIN_BOOTSTRAP_USERNAME || "");
-        const bootstrapPassword = String(process.env.ADMIN_BOOTSTRAP_PASSWORD || "").trim();
-        if (!bootstrapUsername || bootstrapPassword.length < 8 ||
-            !constantTimeStringEquals(bootstrapPassword, currentPassword)) {
-          return res.status(401).json({ error: "Current admin password is incorrect." });
-        }
-      }
-
-      const targetRef = db.collection("portalCredentials").doc(newUsername);
-      const targetSnap = await targetRef.get();
-      if (targetSnap.exists) {
-        const targetData = targetSnap.data() || {};
-        const isSameAdminDoc = oldDocRef && targetRef.path === oldDocRef.path;
-        if (!isSameAdminDoc && (targetData.isAdmin === true || targetData.role === "admin")) {
-          return res.status(409).json({ error: "Another admin already uses that username." });
-        }
-        if (!isSameAdminDoc && targetData.isAdmin !== true) {
-          return res.status(409).json({ error: "That username is already assigned to a non-admin portal account." });
-        }
-      }
-
-      const saltHex = crypto.randomBytes(16).toString("hex");
-      const hashes = computeAdminPasswordHashes(newPassword, saltHex);
-      const oldUsername = normalizeAdminUsername(oldDocData?.username || "");
-      const portalUid = String(oldDocData?.portalUid || decoded.uid || `cred_${newUsername}`);
-      const linkedEntityId = "ADMIN_ROOT";
-      const displayName = String(oldDocData?.displayName || userSnap.data()?.displayName || "Institute Administrator").trim();
-      const now = FieldValue.serverTimestamp();
-
-      await db.runTransaction(async (tx) => {
-        if (oldDocRef && newUsername !== oldUsername && targetRef.path !== oldDocRef.path) {
-          tx.delete(oldDocRef);
-        }
-        tx.set(targetRef, {
-          username: newUsername,
-          passwordHash: hashes.passwordHash,
-          passwordSalt: hashes.passwordSalt,
-          pbkdf2ParityHash: hashes.pbkdf2ParityHash,
-          pbkdf2ParitySalt: hashes.pbkdf2ParitySalt,
-          pbkdf2Iterations: hashes.iterations,
-          portalUid,
-          role: "admin",
-          linkedEntityId,
-          displayName,
-          assignedByUid: decoded.uid,
-          active: true,
-          isAdmin: true,
-          isTeacher: false,
-          isStudent: false,
-          isParent: false,
-          portalRoles: ["admin"],
-          updatedAt: now,
-        });
-        tx.set(db.collection("users").doc(portalUid), {
-          uid: portalUid,
-          username: newUsername,
-          displayName,
-          role: "admin",
-          isAdmin: true,
-          isTeacher: false,
-          isStudent: false,
-          isParent: false,
-          portalRoles: ["admin"],
-          linkedEntityId,
-          updatedAt: now,
-        }, { merge: true });
-      });
-
-      if (oldUsername && oldUsername !== newUsername) {
-        // Best-effort: revoke active Firebase refresh tokens bound to the old admin identity.
-        await admin.auth().revokeRefreshTokens(portalUid).catch(() => {});
-      }
-
-      const customToken = await admin.auth().createCustomToken(portalUid, {
-        role: "admin",
-        portalUid,
-        username: newUsername,
-        linkedEntityId,
-      });
-
-      console.info(`[rotateAdminPortalCredentials] rotated admin username for ${decoded.uid}`);
-      return res.status(200).json({
-        rotated: true,
-        customToken,
-        portalUid,
-        role: "admin",
-        username: newUsername,
-        displayName,
-        linkedEntityId,
-      });
-    } catch (err) {
-      console.error(`[rotateAdminPortalCredentials] server error: ${err?.message || "unknown"}`);
-      return res.status(500).json({ error: "Admin credential rotation failed on server." });
-    }
-  }
+  handleRotateAdminPortalCredentials
 );
 
 /**
@@ -2372,4 +2742,6 @@ module.exports._pure = {
   validateAdminRotationInput,
   computeAdminPasswordHashes,
   isAdminAuthorized,
+  derivePortalAuthSecret,
+  toPortalAuthEmail,
 };

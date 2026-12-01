@@ -327,3 +327,12 @@ test('normalizeAdminUsername: rotation username normalized to safe Firestore doc
   assert.equal(P.normalizeAdminUsername('  Admin/New  '), 'admin_new');
   assert.equal(P.normalizeAdminUsername(''), '');
 });
+
+test('derivePortalAuthSecret and toPortalAuthEmail match Android client derivation', () => {
+  assert.equal(P.toPortalAuthEmail(' Waqar '), 'waqar@portal.waqarinstitute.in');
+  const secret1 = P.derivePortalAuthSecret('StrongAdmin@2026');
+  const secret2 = P.derivePortalAuthSecret('StrongAdmin@2026');
+  assert.equal(secret1.length, 64);
+  assert.equal(secret1, secret2);
+  assert.notEqual(secret1, P.derivePortalAuthSecret('WrongPass@2026'));
+});

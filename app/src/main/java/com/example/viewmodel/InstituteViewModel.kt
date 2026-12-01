@@ -619,7 +619,7 @@ class InstituteViewModel(
                     return@launch
                 }
 
-                val result = withTimeoutOrNull(10_000L) {
+                val result = withTimeoutOrNull(15_000L) {
                     authServiceProvider.signInToPortalWithCredentials(
                         activityContext = activityContext,
                         role = role,
@@ -695,13 +695,20 @@ class InstituteViewModel(
                             }
                         }
                         is AuthPortalResult.Failure -> {
-                            failedAuthAttempts += 1
-                            val lockoutMs = computeAuthLockoutDurationMs(failedAuthAttempts)
-                            if (lockoutMs > 0L) {
-                                authLockoutUntilEpochMs = System.currentTimeMillis() + lockoutMs
-                                postMessage("Too many failed attempts. Portal login locked for ${lockoutMs / 1000L}s.")
-                            } else {
+                            val isNetworkIssue = result.message.contains("internet", ignoreCase = true) ||
+                                result.message.contains("network", ignoreCase = true) ||
+                                result.message.contains("reach server", ignoreCase = true)
+                            if (isNetworkIssue) {
                                 postMessage(result.message)
+                            } else {
+                                failedAuthAttempts += 1
+                                val lockoutMs = computeAuthLockoutDurationMs(failedAuthAttempts)
+                                if (lockoutMs > 0L) {
+                                    authLockoutUntilEpochMs = System.currentTimeMillis() + lockoutMs
+                                    postMessage("Too many failed attempts. Portal login locked for ${lockoutMs / 1000L}s.")
+                                } else {
+                                    postMessage(result.message)
+                                }
                             }
                         }
                     }
