@@ -1166,7 +1166,7 @@ class FirebaseAuthServiceProvider(
         return false
     }
 
-    private fun verifyOfflineCachedPortalLogin(
+    private suspend fun verifyOfflineCachedPortalLogin(
         activityContext: Context,
         selectedRole: PortalRole,
         rawUsername: String,
@@ -1180,11 +1180,13 @@ class FirebaseAuthServiceProvider(
             val adminCtx = context ?: activityContext
             val preAdminChars = cleanPassword.toCharArray()
             val preAdminVerify = try {
-                AdminEncryptedCredentialStore.verifyAdminCredentialsInstant(
-                    context = adminCtx,
-                    rawUsername = cleanUsername,
-                    passwordChars = preAdminChars
-                )
+                runCatching {
+                    AdminEncryptedCredentialStore.verifyAdminCredentialsInstant(
+                        context = adminCtx,
+                        rawUsername = cleanUsername,
+                        passwordChars = preAdminChars
+                    )
+                }.getOrElse { AdminEncryptedCredentialStore.AdminVerifyResult.NotConfigured }
             } finally {
                 Arrays.fill(preAdminChars, '\u0000')
             }
