@@ -134,6 +134,33 @@ object EnterpriseInputUploadValidator {
         return null
     }
 
+    private fun hasCompleteImageBounds(data: ByteArray, type: String): Boolean = when (type) {
+        "image/jpeg" -> data.size >= 10 && data[data.size - 2] == 0xFF.toByte() &&
+            data[data.size - 1] == 0xD9.toByte()
+        "image/png" -> {
+            if (data.size < 33) false
+            else {
+                val ihdr = data.copyOfRange(12, 16).contentEquals(byteArrayOf(0x49, 0x48, 0x44, 0x52))
+                val iendIndex = data.size - 8
+                ihdr && iendIndex >= 33 &&
+                    data.copyOfRange(iendIndex, iendIndex + 4).contentEquals(
+                        byteArrayOf(0x49, 0x45, 0x4E, 0x44)
+                    )
+            }
+        }
+        "image/webp" -> {
+            if (data.size < 20) false
+            else {
+                val riffSize = ((data[4].toInt() and 0xFF)) or
+                    ((data[5].toInt() and 0xFF) shl 8) or
+                    ((data[6].toInt() and 0xFF) shl 16) or
+                    ((data[7].toInt() and 0xFF) shl 24)
+                riffSize >= 12 && riffSize <= data.size - 8
+            }
+        }
+        else -> false
+    }
+
     /**
      * Validates a portrait photo URI (`data:image/...;base64,...`, `content://...`, `https://...`, or empty).
      */
@@ -165,7 +192,8 @@ object EnterpriseInputUploadValidator {
             )
         }
         if (lower.startsWith("data:")) {
-            val mimeHeader = lower.substringAfter("data:").substringBefore(";").substringBefore(",")
+            val header = lower.substringAfter("data:").substringBefore(",")
+            val mimeHeader = header.substringBefore(";")
             if (mimeHeader !in ALLOWED_IMAGE_MIMES) {
                 return UploadValidationResult(
                     valid = false,
@@ -175,26 +203,45 @@ object EnterpriseInputUploadValidator {
             }
             if (lower.contains(";base64,")) {
                 val base64Payload = trimmed.substringAfter(";base64,", "").trim()
-                if (base64Payload.length >= 16) {
-                    val headerSnippet = base64Payload.take(32)
-                    val rawBytes = runCatching {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            java.util.Base64.getDecoder().decode(headerSnippet)
-                        } else {
-                            android.util.Base64.decode(headerSnippet, android.util.Base64.DEFAULT)
-                        }
-                    }.getOrNull()
-                    if (rawBytes != null && rawBytes.size >= 4) {
-                        val magicCheck = validateImageMagicBytes(rawBytes)
-                        if (!magicCheck.valid) {
-                            return UploadValidationResult(
-                                valid = false,
-                                sanitizedName = "",
-                                reason = "Data URI payload magic bytes do not match expected image type."
-                            )
-                        }
-                    }
+                if (base64Payload.isBlank()) {
+                    return UploadValidationResult(false, "", "Inline image payload is empty.")
                 }
+                if (base64Payload.length > MAX_INLINE_DATA_URI_CHARS ||
+                    base64Payload.any { it !in ('A'..'Z') && it !in ('a'..'z') &&
+                        it !in ('0'..'9') && it != '+' && it != '/' && it != '=' }
+                ) {
+                    return UploadValidationResult(false, "", "Inline image payload is malformed or oversized.")
+                }
+                val rawBytes = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        java.util.Base64.getDecoder().decode(base64Payload)
+                    } else {
+                        android.util.Base64.decode(base64Payload, android.util.Base64.DEFAULT)
+                    }
+                }.getOrNull() ?: return UploadValidationResult(
+                    false, "", "Inline image payload Base64 decoding failed."
+                )
+                if (rawBytes.size > (MAX_INLINE_DATA_URI_CHARS * 3 / 4)) {
+                    return UploadValidationResult(false, "", "Decoded image payload exceeds permitted size.")
+                }
+                val magicCheck = validateImageMagicBytes(rawBytes)
+                if (!magicCheck.valid) {
+                    return UploadValidationResult(
+                        valid = false,
+                        sanitizedName = "",
+                        reason = "Data URI payload magic bytes do not match a valid JPEG/PNG/WebP image."
+                    )
+                }
+                val declaredType = if (mimeHeader == "image/jpg") "image/jpeg" else mimeHeader
+                val detectedType = detectImageTypeFromMagic(rawBytes)
+                if (detectedType != declaredType) {
+                    return UploadValidationResult(false, "", "Inline image MIME type does not match its payload format.")
+                }
+                if (!hasCompleteImageBounds(rawBytes, detectedType)) {
+                    return UploadValidationResult(false, "", "Inline image payload has invalid or truncated format bounds.")
+                }
+            } else {
+                return UploadValidationResult(false, "", "Inline image payload must use Base64 encoding.")
             }
         }
         return UploadValidationResult(valid = true, sanitizedName = trimmed, reason = "OK")

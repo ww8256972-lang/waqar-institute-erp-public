@@ -47,6 +47,10 @@ object DeviceRevocationGuard {
             val reason: String,
             val revokedAtMs: Long = 0L
         ) : DeviceLockdownState()
+
+        data class RevocationLookupUnverified(
+            val reason: String
+        ) : DeviceLockdownState()
     }
 
     data class RevokedDeviceEntry(
@@ -134,9 +138,16 @@ object DeviceRevocationGuard {
             SessionFingerprintManager.captureCurrentDeviceFingerprint(context.applicationContext ?: context)
         }.getOrDefault("")
 
-        if (currentUser != null && deviceFp.isNotBlank()) {
+        if (currentUser != null) {
+            if (deviceFp.isBlank()) {
+                val restricted = DeviceLockdownState.RevocationLookupUnverified(
+                    reason = "Device identity could not be established. Restart on a supported device or sign in again."
+                )
+                _lockdownState.value = restricted
+                return@withContext restricted
+            }
             val safeFp = deviceFp.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(120)
-            val revokedState = runCatching {
+            val lookup = runCatching {
                 withTimeoutOrNull(3_500L) {
                     val snap = InstituteRepository.getConfiguredFirestore()
                         .collection("revoked_devices")
@@ -157,13 +168,18 @@ object DeviceRevocationGuard {
                         null
                     }
                 }
-            }.onFailure { err ->
-                Log.d(TAG, "Revocation lookup skipped: ${err.localizedMessage}")
             }.getOrNull()
 
-            if (revokedState != null) {
-                _lockdownState.value = revokedState
-                return@withContext revokedState
+            if (lookup == null) {
+                val restricted = DeviceLockdownState.RevocationLookupUnverified(
+                    reason = "Revocation status could not be verified due to a timeout or lookup failure."
+                )
+                _lockdownState.value = restricted
+                return@withContext restricted
+            }
+            if (lookup is DeviceLockdownState.DeviceRevoked) {
+                _lockdownState.value = lookup
+                return@withContext lookup
             }
         }
 

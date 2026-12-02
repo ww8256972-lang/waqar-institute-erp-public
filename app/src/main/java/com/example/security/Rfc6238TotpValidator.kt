@@ -1,5 +1,6 @@
 package com.example.security
 
+import android.content.Context
 import org.lsposed.lsparanoid.Obfuscate
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -30,6 +31,7 @@ object Rfc6238TotpValidator {
     /** In-memory replay cache: (secretFingerprint|counter|code) -> acceptedAtEpochMs. */
     private val usedCodes = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private const val REPLAY_TTL_MS = TIME_STEP_SECONDS * 1000L * 3L // cover drift window
+    private const val REPLAY_PREF_PREFIX = "used|"
 
     fun generateBase32Secret(byteLength: Int = 20): String {
         val randomBytes = ByteArray(byteLength).also { SecureRandom().nextBytes(it) }
@@ -58,7 +60,8 @@ object Rfc6238TotpValidator {
         nowEpochMillis: Long = System.currentTimeMillis(),
         window: LongRange = -1L..1L,
         algorithm: MacAlgorithm = MacAlgorithm.HMAC_SHA1,
-        rejectReplay: Boolean = true
+        rejectReplay: Boolean = true,
+        context: Context? = null
     ): Boolean {
         val cleanCode = userCode.trim()
         if (cleanCode.length != CODE_DIGITS || !cleanCode.all { it.isDigit() }) return false
@@ -85,10 +88,31 @@ object Rfc6238TotpValidator {
             // prune expired
             val cutoff = nowEpochMillis - REPLAY_TTL_MS
             usedCodes.entries.removeIf { it.value < cutoff }
+            val prefs = context?.let {
+                runCatching {
+                    HardwareKeystoreVault.openEncryptedPreferences(it.applicationContext ?: it)
+                }.getOrNull()
+            }
+            if (context != null && prefs == null) return false
+            prefs?.all?.forEach { (key, value) ->
+                if (!key.startsWith(REPLAY_PREF_PREFIX)) return@forEach
+                val timestamp = (value as? Number)?.toLong() ?: 0L
+                if (timestamp < cutoff) prefs.edit().remove(key).apply()
+                else usedCodes[key.removePrefix(REPLAY_PREF_PREFIX)] = timestamp
+            }
             // atomic put-if-absent; if already present, it's a replay
             val prev = usedCodes.putIfAbsent(replayKey, nowEpochMillis)
             if (prev != null) {
                 return false // REPLAYED CODE - reject
+            }
+            if (prefs != null) {
+                val persisted = prefs.edit()
+                    .putLong("$REPLAY_PREF_PREFIX$replayKey", nowEpochMillis)
+                    .commit()
+                if (!persisted) {
+                    usedCodes.remove(replayKey)
+                    return false
+                }
             }
         }
         return true

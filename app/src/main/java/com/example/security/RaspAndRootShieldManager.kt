@@ -29,15 +29,29 @@ object RaspAndRootShieldManager : ThreatListener.ThreatDetected {
     private var talsecInitialized: Boolean = false
 
     @Volatile
+    private var initializationFailure: Throwable? = null
+
+    fun isRaspProtectionInitialized(): Boolean = talsecInitialized
+
+    fun getInitializationFailure(): Throwable? = initializationFailure
+
+    @Volatile
     private var appContextRef: Context? = null
 
     @Volatile
     private var officialCertSha256Hex: String = BuildConfig.EXPECTED_RELEASE_CERT_SHA256
 
     fun initializeShield(context: Context, expectedCertBase64Hash: String) {
+        talsecInitialized = false
+        initializationFailure = null
         val appContext = context.applicationContext ?: context
         appContextRef = appContext
         officialCertSha256Hex = BuildConfig.EXPECTED_RELEASE_CERT_SHA256
+        if (expectedCertBase64Hash.isBlank()) {
+            initializationFailure = SecurityException("RASP certificate configuration is missing")
+            _securityViolation.value = "RASP_INITIALIZATION_FAILED_FAIL_CLOSED"
+            return
+        }
 
         runCatching {
             val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
@@ -74,6 +88,10 @@ object RaspAndRootShieldManager : ThreatListener.ThreatDetected {
                 Talsec.start(appContext, config)
                 talsecInitialized = true
             }
+        }.onFailure { error ->
+            talsecInitialized = false
+            initializationFailure = error
+            _securityViolation.value = "RASP_INITIALIZATION_FAILED_FAIL_CLOSED"
         }
     }
 

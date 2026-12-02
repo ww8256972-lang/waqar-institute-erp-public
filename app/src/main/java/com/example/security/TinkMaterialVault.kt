@@ -95,7 +95,6 @@ object TinkMaterialVault {
                 AeadConfig.register()
                 val appCtx = context.applicationContext ?: context
                 val keyTemplate = KeyTemplates.get("AES256_GCM")
-                var hardwareBound = true
                 val handle = runCatching {
                     AndroidKeysetManager.Builder()
                         .withSharedPref(appCtx, AEAD_KEYSET_NAME, PREF_FILE)
@@ -103,22 +102,22 @@ object TinkMaterialVault {
                         .withMasterKeyUri(MASTER_KEY_URI)
                         .build()
                         .keysetHandle
-                }.getOrElse {
-                    runCatching {
-                        appCtx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
-                            .edit().remove(AEAD_KEYSET_NAME).commit()
-                        AndroidKeysetManager.Builder()
-                            .withSharedPref(appCtx, AEAD_KEYSET_NAME, PREF_FILE)
-                            .withKeyTemplate(keyTemplate)
-                            .withMasterKeyUri(MASTER_KEY_URI)
-                            .build()
-                            .keysetHandle
-                    }.getOrElse {
-                        hardwareBound = false
-                        KeysetHandle.generateNew(keyTemplate)
-                    }
+                }.recoverCatching {
+                    appCtx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+                        .edit().remove(AEAD_KEYSET_NAME).commit()
+                    AndroidKeysetManager.Builder()
+                        .withSharedPref(appCtx, AEAD_KEYSET_NAME, PREF_FILE)
+                        .withKeyTemplate(keyTemplate)
+                        .withMasterKeyUri(MASTER_KEY_URI)
+                        .build()
+                        .keysetHandle
+                }.getOrElse { error ->
+                    throw SecurityException(
+                        "Tink AES-256-GCM hardware keyset unavailable; refusing ephemeral encryption.",
+                        error
+                    )
                 }
-                isHardwareMasterKeyBound = hardwareBound
+                isHardwareMasterKeyBound = true
                 @Suppress("DEPRECATION")
                 val created = handle.getPrimitive(Aead::class.java)
                 standardAead = created

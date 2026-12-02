@@ -204,7 +204,9 @@ object AdminEncryptedCredentialStore {
         if (!prevUser.isNullOrBlank() && prevUser != cleanNewUser) {
             editor.putString(KEY_ADMIN_PREVIOUS_USERNAME, prevUser)
         }
-        editor.commit()
+        if (!editor.commit()) {
+            throw SecurityException("Failed to persist updated admin credentials securely.")
+        }
 
         return cleanNewUser to argonDigest.encodedHash
     }

@@ -41,6 +41,8 @@ data class PreExamSanitizationReport(
             !isDeveloperOptionsEnabled &&
             !isEmulatorDetected &&
             !isVpnActive &&
+            !isBluetoothAudioConnected &&
+            isClipboardScrubbed &&
             !isScreenMirroringActive &&
             !hasSuspiciousAccessibilityServices
 }

@@ -318,6 +318,18 @@ fun WaqarInstituteApp(
                 )
                 return@WaqarInstituteTheme
             }
+            is com.waqar.institute.security.DeviceRevocationGuard.DeviceLockdownState.RevocationLookupUnverified -> {
+                RevokedDeviceLockdownScreen(
+                    deviceFingerprint = "UNKNOWN",
+                    reason = lock.reason,
+                    onExitApp = {
+                        runCatching { viewModel.signOut() }
+                        runCatching { (context as? Activity)?.finishAffinity() }
+                        kotlin.system.exitProcess(0)
+                    }
+                )
+                return@WaqarInstituteTheme
+            }
             com.waqar.institute.security.DeviceRevocationGuard.DeviceLockdownState.Allowed -> Unit
         }
 

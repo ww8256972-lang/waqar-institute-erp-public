@@ -1341,10 +1341,16 @@ class InstituteViewModel(
             postMessage(rateDecision.message)
             return false
         }
-        val secret = _uiState.value.userProfile?.totpSecret?.ifBlank { "JBSWY3DPEHPK3PXP" } ?: "JBSWY3DPEHPK3PXP"
+        val secret = _uiState.value.userProfile?.totpSecret?.trim()
+        if (secret.isNullOrBlank()) {
+            recordAudit("MFA_ENROLLMENT_REQUIRED", "M01_AUTH", actorKey, "CRITICAL", "TOTP secret missing")
+            postMessage("MFA enrollment required: authenticator provisioning is missing")
+            return false
+        }
         val valid = com.example.security.Rfc6238TotpValidator.verifyCode(
             base32Secret = secret,
-            userCode = code
+            userCode = code,
+            context = appContext
         )
         if (valid) {
             _uiState.update { it.copy(mfaChallengePending = false) }
