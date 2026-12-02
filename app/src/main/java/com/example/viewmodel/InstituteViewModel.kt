@@ -259,7 +259,9 @@ class InstituteViewModel(
 
     fun refreshRaspSecurityAudit(context: Context) {
         viewModelScope.launch {
-            val report = EnterpriseRaspGuard.auditDeviceSecurity(context)
+            val report = withContext(Dispatchers.IO) {
+                EnterpriseRaspGuard.auditDeviceSecurity(context.applicationContext ?: context)
+            }
             _uiState.update { it.copy(raspReport = report) }
         }
     }
@@ -276,6 +278,7 @@ class InstituteViewModel(
      * - Teacher sees batches assigned to them (by authoritative teacherId or normalized name/username),
      *   students in those batches, their own payroll & teacher attendance, and NEVER sees credentials or fees.
      */
+    @Synchronized
     private fun recomputeRoleScopedData() {
         val state = _uiState.value
         val role = state.activePortalRole
@@ -1132,30 +1135,33 @@ class InstituteViewModel(
         }
         streamJobs += viewModelScope.launch {
             repository.observeStudents().catch { }.collect { list ->
-                rawStudents = list
-                recomputeRoleScopedData()
-                // Sync to encrypted SQLCipher Room table for Paging 3
-                val cachedEntities = list.map { s ->
-                    CachedStudentEntity(
-                        id = s.id,
-                        enrollmentNo = s.enrollmentNo,
-                        fullName = s.fullName,
-                        email = s.email,
-                        phone = s.phone,
-                        guardianName = s.guardianName,
-                        guardianPhone = s.guardianPhone,
-                        courseName = s.courseName,
-                        batchName = s.batchName,
-                        status = s.status,
-                        totalFeePaise = s.totalFeePaise,
-                        paidFeePaise = s.paidFeePaise,
-                        attendancePercent = s.attendancePercent,
-                        photoUri = s.photoUri,
-                        attachmentName = s.attachmentName,
-                        updatedAtMillis = System.currentTimeMillis()
-                    )
+                withContext(com.waqar.institute.database.InstituteDatabaseModule.databaseDispatcher) {
+                    rawStudents = list
+                    recomputeRoleScopedData()
+                    // Sync to encrypted SQLCipher Room table for Paging 3 off the UI thread
+                    val nowMs = System.currentTimeMillis()
+                    val cachedEntities = list.map { s ->
+                        CachedStudentEntity(
+                            id = s.id,
+                            enrollmentNo = s.enrollmentNo,
+                            fullName = s.fullName,
+                            email = s.email,
+                            phone = s.phone,
+                            guardianName = s.guardianName,
+                            guardianPhone = s.guardianPhone,
+                            courseName = s.courseName,
+                            batchName = s.batchName,
+                            status = s.status,
+                            totalFeePaise = s.totalFeePaise,
+                            paidFeePaise = s.paidFeePaise,
+                            attendancePercent = s.attendancePercent,
+                            photoUri = s.photoUri,
+                            attachmentName = s.attachmentName,
+                            updatedAtMillis = nowMs
+                        )
+                    }
+                    runCatching { localDb.offlineDao().upsertCachedStudents(cachedEntities) }
                 }
-                runCatching { localDb.offlineDao().upsertCachedStudents(cachedEntities) }
             }
         }
         streamJobs += viewModelScope.launch {
@@ -1170,24 +1176,27 @@ class InstituteViewModel(
         }
         streamJobs += viewModelScope.launch {
             repository.observeBatches().catch { }.collect { list ->
-                rawBatches = list
-                recomputeRoleScopedData()
-                // Sync to Room offline timetable cache
-                val cached = list.map { b ->
-                    CachedTimetableSlotEntity(
-                        batchId = b.id,
-                        code = b.code,
-                        name = b.name,
-                        courseName = b.courseName,
-                        teacherName = b.teacherName,
-                        roomName = b.roomName,
-                        daysOfWeek = b.daysOfWeek,
-                        startTime = b.startTime,
-                        endTime = b.endTime,
-                        updatedAtMillis = System.currentTimeMillis()
-                    )
+                withContext(com.waqar.institute.database.InstituteDatabaseModule.databaseDispatcher) {
+                    rawBatches = list
+                    recomputeRoleScopedData()
+                    // Sync to Room offline timetable cache off the UI thread
+                    val nowMs = System.currentTimeMillis()
+                    val cached = list.map { b ->
+                        CachedTimetableSlotEntity(
+                            batchId = b.id,
+                            code = b.code,
+                            name = b.name,
+                            courseName = b.courseName,
+                            teacherName = b.teacherName,
+                            roomName = b.roomName,
+                            daysOfWeek = b.daysOfWeek,
+                            startTime = b.startTime,
+                            endTime = b.endTime,
+                            updatedAtMillis = nowMs
+                        )
+                    }
+                    runCatching { localDb.offlineDao().upsertTimetableSlots(cached) }
                 }
-                runCatching { localDb.offlineDao().upsertTimetableSlots(cached) }
             }
         }
         streamJobs += viewModelScope.launch {

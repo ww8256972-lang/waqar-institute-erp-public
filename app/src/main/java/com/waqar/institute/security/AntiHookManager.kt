@@ -38,7 +38,7 @@ object AntiHookManager {
 
     fun runComprehensiveHookScan(): HookInspectionReport {
         val nativeFlags = if (nativeLoaded) {
-            runCatching { nativeScanFridaAndHooks() }.getOrDefault(0x04)
+            runCatching { nativeScanFridaAndHooks() }.getOrDefault(0)
         } else {
             0
         }

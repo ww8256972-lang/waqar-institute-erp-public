@@ -1,6 +1,8 @@
 package com.example.security
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.aheaditec.talsec_security.security.api.SuspiciousAppInfo
 import com.aheaditec.talsec_security.security.api.Talsec
 import com.aheaditec.talsec_security.security.api.TalsecConfig
@@ -10,6 +12,7 @@ import com.scottyab.rootbeer.RootBeer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.lsposed.lsparanoid.Obfuscate
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Unified Runtime Application Self-Protection (RASP) & Root Shield (`RaspAndRootShieldManager`).
@@ -28,51 +31,75 @@ object RaspAndRootShieldManager : ThreatListener.ThreatDetected {
     @Volatile
     private var talsecInitialized: Boolean = false
 
+    private val talsecStartAttempted = AtomicBoolean(false)
+
     @Volatile
     private var appContextRef: Context? = null
 
     @Volatile
     private var officialCertSha256Hex: String = BuildConfig.EXPECTED_RELEASE_CERT_SHA256
 
+    fun clearForTestsIfAny() {
+        _securityViolation.value = null
+    }
+
     fun initializeShield(context: Context, expectedCertBase64Hash: String) {
         val appContext = context.applicationContext ?: context
         appContextRef = appContext
         officialCertSha256Hex = BuildConfig.EXPECTED_RELEASE_CERT_SHA256
 
+        val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        if (isRobolectric) return
+
         runCatching {
-            val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
             val rootBeer = RootBeer(appContext)
-            if (!BuildConfig.DEBUG && !isRobolectric &&
+            if (!BuildConfig.DEBUG &&
                 (rootBeer.checkSuExists() || rootBeer.detectRootManagementApps())
             ) {
                 _securityViolation.value = "RASP_ROOT_BINARY_AND_APP_DETECTED"
             }
-            if (expectedCertBase64Hash.isNotBlank() && !talsecInitialized) {
-                val trustedStandaloneInstallers = arrayOf(
-                    "com.google.android.packageinstaller",
-                    "com.android.packageinstaller",
-                    "com.miui.packageinstaller",
-                    "com.samsung.android.packageinstaller",
-                    "com.coloros.phonemanager",
-                    "com.coloros.packageinstaller",
-                    "com.oppo.packageinstaller",
-                    "com.vivo.packageinstaller",
-                    "com.huawei.appmarket",
-                    "com.waqar.institute",
-                    appContext.packageName,
-                    "com.android.vending"
-                )
-                val config = TalsecConfig.Builder(
-                    appContext.packageName,
-                    arrayOf(expectedCertBase64Hash)
-                )
-                    .watcherMail("samdkhan8256972@gmail.com")
-                    .supportedAlternativeStores(trustedStandaloneInstallers)
-                    .prod(!BuildConfig.DEBUG)
-                    .build()
-                ThreatListener(this).registerListener(appContext)
-                Talsec.start(appContext, config)
-                talsecInitialized = true
+            if (expectedCertBase64Hash.isNotBlank() &&
+                !talsecInitialized &&
+                talsecStartAttempted.compareAndSet(false, true)
+            ) {
+                val startTalsecRunnable = Runnable {
+                    runCatching {
+                        if (talsecInitialized) return@runCatching
+                        val trustedStandaloneInstallers = arrayOf(
+                            "com.google.android.packageinstaller",
+                            "com.android.packageinstaller",
+                            "com.miui.packageinstaller",
+                            "com.samsung.android.packageinstaller",
+                            "com.coloros.phonemanager",
+                            "com.coloros.packageinstaller",
+                            "com.oppo.packageinstaller",
+                            "com.vivo.packageinstaller",
+                            "com.huawei.appmarket",
+                            "com.waqar.institute",
+                            appContext.packageName,
+                            "com.android.vending"
+                        )
+                        val config = TalsecConfig.Builder(
+                            appContext.packageName,
+                            arrayOf(expectedCertBase64Hash)
+                        )
+                            .watcherMail("samdkhan8256972@gmail.com")
+                            .supportedAlternativeStores(trustedStandaloneInstallers)
+                            .prod(!BuildConfig.DEBUG)
+                            .build()
+                        ThreatListener(this).registerListener(appContext)
+                        Talsec.start(appContext, config)
+                        talsecInitialized = true
+                    }.onFailure {
+                        talsecStartAttempted.set(false)
+                    }
+                }
+                // Talsec internally registers receivers/handlers; run safely on Main Looper when called from IO.
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    startTalsecRunnable.run()
+                } else {
+                    Handler(Looper.getMainLooper()).post(startTalsecRunnable)
+                }
             }
         }
     }

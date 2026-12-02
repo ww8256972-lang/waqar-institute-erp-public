@@ -48,6 +48,14 @@ object ZeroHangSecurityGovernor {
     @Volatile
     private var nonCriticalThrottled: Boolean = false
 
+    private val tier1SingleFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val tier1JobRef = java.util.concurrent.atomic.AtomicReference<Job?>(null)
+
+    fun resetTier1ScheduleForTests() {
+        tier1JobRef.getAndSet(null)?.cancel()
+        tier1SingleFlight.set(false)
+    }
+
     data class Tier0Report(
         val flagSecureArmed: Boolean,
         val keystoreReady: Boolean,
@@ -119,13 +127,25 @@ object ZeroHangSecurityGovernor {
         )
     }
 
-    /** Tier 1: deferred 2000ms after first frame; bounded dispatcher; per-check timeout; never UI. */
+    /** Tier 1: deferred 2000ms after first frame; single-flight; bounded dispatcher; never UI. */
+    @Synchronized
     fun armTier1BackgroundAsync(context: Context, scope: CoroutineScope): Job {
+        tier1JobRef.get()?.takeIf { it.isActive }?.let { return it }
         val appCtx = context.applicationContext ?: context
-        return scope.launch(securityDispatcher) {
-            kotlinx.coroutines.delay(TIER1_DEFER_MS)
-            runTier1BackgroundAsync(appCtx)
+        lateinit var launchedJob: Job
+        launchedJob = scope.launch(securityDispatcher) {
+            try {
+                delay(TIER1_DEFER_MS)
+                runTier1BackgroundAsync(appCtx)
+            } finally {
+                if (tier1JobRef.get() === launchedJob) {
+                    tier1SingleFlight.set(false)
+                }
+            }
         }
+        tier1SingleFlight.set(true)
+        tier1JobRef.set(launchedJob)
+        return launchedJob
     }
 
     /** Heavy native + Brahmastra arming routed through bounded dispatcher + timeout. */

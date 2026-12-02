@@ -85,6 +85,7 @@ abstract class AiResponseCacheDatabase : RoomDatabase() {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE?.let { return@synchronized it }
                 val appCtx = context.applicationContext ?: context
+                val isMainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
                 val instance = runCatching {
                     System.loadLibrary("sqlcipher")
                     val passphraseBytes = HardwareKeystoreVault.getOrCreateSqlCipherPassphrase(appCtx)
@@ -97,7 +98,9 @@ abstract class AiResponseCacheDatabase : RoomDatabase() {
                     )
                         .openHelperFactory(supportFactory)
                         .build()
-                    encryptedDb.openHelper.writableDatabase
+                    if (!isMainThread) {
+                        encryptedDb.openHelper.writableDatabase
+                    }
                     Arrays.fill(passphraseBytes, 0.toByte())
                     encryptedDb
                 }.getOrElse {
