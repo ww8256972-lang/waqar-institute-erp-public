@@ -132,7 +132,7 @@ object PlayIntegrityEnforcer {
             PlayIntegrityAttestationReport(
                 isHardwareVerified = standaloneVerified,
                 deviceRecognitionVerdict = if (standaloneVerified && tokenIssued) {
-                    "STANDALONE_HARDWARE_AND_TOKEN_VERIFIED"
+                    "STANDALONE_HARDWARE_VERIFIED_TOKEN_PENDING_SERVER"
                 } else if (standaloneVerified) {
                     "STANDALONE_GITHUB_APK_HARDWARE_VERIFIED"
                 } else if (tokenIssued) {

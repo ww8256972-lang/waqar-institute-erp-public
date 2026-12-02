@@ -555,6 +555,7 @@ class CodingSandboxViewModel(
         const val HARD_COROUTINE_TIMEOUT_MS: Long = 5_000L
         const val MAX_LOOP_ITERATIONS: Int = 25_000
         const val MAX_OUTPUT_CHARS: Int = 16_000
+        const val MAX_RANGE_ELEMENTS: Int = 25_000
         const val MAX_SANDBOX_MEMORY_DELTA_BYTES: Long = 48L * 1024L * 1024L // 48 MB cap
 
         private val FORBIDDEN_EXPLOIT_PATTERNS: List<Pair<String, Regex>> = listOf(
@@ -985,12 +986,23 @@ class CodingSandboxViewModel(
                         val sequence: Iterable<Any?> = if (iterExpr.startsWith("range(") && iterExpr.endsWith(")")) {
                             val rArgs = splitTopLevelArgs(iterExpr.substring(6, iterExpr.length - 1))
                                 .map { (evalExpr(it) as? Number)?.toInt() ?: 0 }
-                            when (rArgs.size) {
-                                1 -> (0 until rArgs[0]).toList()
-                                2 -> (rArgs[0] until rArgs[1]).toList()
-                                3 -> IntProgression.fromClosedRange(rArgs[0], rArgs[1] - 1, rArgs[2].takeIf { it != 0 } ?: 1).toList()
-                                else -> emptyList()
+                            val progression: IntProgression = when (rArgs.size) {
+                                1 -> (0 until rArgs[0])
+                                2 -> (rArgs[0] until rArgs[1])
+                                3 -> IntProgression.fromClosedRange(rArgs[0], rArgs[1] - 1, rArgs[2].takeIf { it != 0 } ?: 1)
+                                else -> IntProgression.fromClosedRange(0, -1, 1)
                             }
+                            val elementCount = if (progression.isEmpty()) {
+                                0L
+                            } else {
+                                val distance = (progression.last.toLong() - progression.first.toLong()).let { kotlin.math.abs(it) }
+                                val step = kotlin.math.abs(progression.step.toLong()).coerceAtLeast(1L)
+                                (distance / step) + 1L
+                            }
+                            if (elementCount > MAX_RANGE_ELEMENTS) {
+                                throw IllegalStateException("Range Limit Exceeded: at most $MAX_RANGE_ELEMENTS elements allowed")
+                            }
+                            progression.toList()
                         } else {
                             (evalExpr(iterExpr) as? Iterable<*>) ?: emptyList()
                         }

@@ -270,10 +270,19 @@ object ServerAuditHashChainClient {
                     error("sealAuditChainEvent failed HTTP ${resp.code}: $raw")
                 }
                 val json = JSONObject(raw)
+                val seq = json.optLong("seq", 0L)
+                val previousHash = json.optString("previousHash", "").trim()
+                val currentHash = json.optString("currentHash", "").trim()
+                val validPreviousHash = previousHash == GENESIS_HASH ||
+                    Regex("^[A-Fa-f0-9]{64}$").matches(previousHash)
+                val validCurrentHash = Regex("^[A-Fa-f0-9]{64}$").matches(currentHash)
+                if (seq <= 0L || !validPreviousHash || !validCurrentHash) {
+                    error("sealAuditChainEvent returned malformed 200 JSON: $raw")
+                }
                 SealedAuditBlock(
-                    seq = json.optLong("seq", 0L),
-                    previousHash = json.optString("previousHash", GENESIS_HASH),
-                    currentHash = json.optString("currentHash", ""),
+                    seq = seq,
+                    previousHash = previousHash,
+                    currentHash = currentHash,
                     eventType = eventType,
                     recordId = recordId,
                     canonicalPayload = canonicalizeJsonValue(payload),

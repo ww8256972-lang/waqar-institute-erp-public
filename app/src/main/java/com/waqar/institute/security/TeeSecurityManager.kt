@@ -73,6 +73,22 @@ object TeeSecurityManager {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existingEntry = keyStore.getEntry(TEE_KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
         if (existingEntry != null) {
+            if (requireUserAuth) {
+                val keyInfo = runCatching {
+                    val factory = SecretKeyFactory.getInstance(
+                        existingEntry.secretKey.algorithm,
+                        ANDROID_KEYSTORE
+                    )
+                    factory.getKeySpec(existingEntry.secretKey, KeyInfo::class.java) as KeyInfo
+                }.getOrElse {
+                    throw SecurityException("Unable to verify TEE user-authentication posture.", it)
+                }
+                if (!keyInfo.isUserAuthenticationRequired) {
+                    throw SecurityException(
+                        "Existing TEE key is not user-authenticated; refusing authentication fallback."
+                    )
+                }
+            }
             return existingEntry.secretKey
         }
 
@@ -109,19 +125,15 @@ object TeeSecurityManager {
         return runCatching {
             keyGenerator.init(specBuilder.build())
             keyGenerator.generateKey()
-        }.recoverCatching {
-            // Re-init with basic non-user-auth TEE parameters if biometric or OEM keystore threw
-            val fallbackBuilder = KeyGenParameterSpec.Builder(
-                TEE_KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .setRandomizedEncryptionRequired(true)
-            keyGenerator.init(fallbackBuilder.build())
-            keyGenerator.generateKey()
-        }.getOrThrow()
+        }.getOrElse { error ->
+            if (requireUserAuth) {
+                throw SecurityException(
+                    "TEE user-authenticated key generation is unavailable; refusing insecure fallback.",
+                    error
+                )
+            }
+            throw error
+        }
     }
 
     /**

@@ -36,13 +36,16 @@ object StrongBoxKeymasterVault {
     fun evaluateKeymasterPosture(context: Context): KeymasterPosture {
         val strongBox = isStrongBoxAvailable(context)
         val key = runCatching { getOrCreateHardwareKey(context) }.getOrNull()
+        var keyIsStrongBoxBacked = false
         val insideHardware = if (key != null) {
             runCatching {
                 val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
                 val keyInfo = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT ||
+                    keyIsStrongBoxBacked =
                         keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
+                    keyIsStrongBoxBacked ||
+                        keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
                 } else {
                     @Suppress("DEPRECATION")
                     keyInfo.isInsideSecureHardware
@@ -53,7 +56,7 @@ object StrongBoxKeymasterVault {
         }
 
         val label = when {
-            strongBox && insideHardware -> "StrongBox Hardware Secure Element (AES-256-GCM)"
+            keyIsStrongBoxBacked -> "StrongBox Hardware Secure Element (AES-256-GCM)"
             insideHardware -> "TEE Keymaster Hardware Vault (AES-256-GCM)"
             else -> "Android KeyStore AES-256-GCM Vault"
         }

@@ -278,6 +278,28 @@ class InstituteViewModel(
      */
     private fun recomputeRoleScopedData() {
         val state = _uiState.value
+        if (state.userProfile?.mfaEnabled == true && state.mfaChallengePending) {
+            _uiState.update {
+                it.copy(
+                    students = emptyList(),
+                    staff = emptyList(),
+                    batches = emptyList(),
+                    attendance = emptyList(),
+                    teacherAttendance = emptyList(),
+                    fees = emptyList(),
+                    exams = emptyList(),
+                    examResults = emptyList(),
+                    certificates = emptyList(),
+                    guardians = emptyList(),
+                    payroll = emptyList(),
+                    portalCredentials = emptyList(),
+                    upiTransactions = emptyList(),
+                    studentFeesLedger = emptyList(),
+                    instituteAuditLogs = emptyList()
+                )
+            }
+            return
+        }
         val role = state.activePortalRole
         val profile = state.userProfile
         val linkedId = profile?.linkedEntityId?.trim().orEmpty()
@@ -531,7 +553,7 @@ class InstituteViewModel(
         _uiState.update {
             it.copy(
                 students = scopedStudents,
-                staff = allKnownStaff,
+                staff = if (role == PortalRole.ADMIN || role == PortalRole.TEACHER) allKnownStaff else emptyList(),
                 batches = scopedBatches,
                 attendance = scopedAttendance,
                 teacherAttendance = scopedTeacherAttendance,
@@ -1098,6 +1120,11 @@ class InstituteViewModel(
     }
 
     private fun startRealtimeStreamsIfNeeded(uid: String) {
+        val activeProfile = _uiState.value.userProfile
+        if (activeProfile?.mfaEnabled == true && _uiState.value.mfaChallengePending) {
+            cancelRealtimeStreams()
+            return
+        }
         if (collectionJobsStartedForUid == uid && streamJobs.any { it.isActive }) return
         cancelRealtimeStreams()
         collectionJobsStartedForUid = uid
@@ -1354,6 +1381,8 @@ class InstituteViewModel(
         )
         if (valid) {
             _uiState.update { it.copy(mfaChallengePending = false) }
+            val uid = _uiState.value.userProfile?.uid ?: actorKey
+            startRealtimeStreamsIfNeeded(uid)
             postMessage("2FA RFC 6238 TOTP Verified successfully")
         } else {
             postMessage("Invalid 6-digit RFC 6238 TOTP authenticator code")
@@ -1413,8 +1442,37 @@ class InstituteViewModel(
         rawGuardians = emptyList()
         rawPayroll = emptyList()
         rawPortalCredentials = emptyList()
+        rawUpiTransactions = emptyList()
+        rawStudentFeesLedger = emptyList()
+        rawInstituteAuditLogs = emptyList()
+        rawExams = emptyList()
+        rawCourses = emptyList()
+        rawEnquiries = emptyList()
+        rawCertificates = emptyList()
+        rawGuardians = emptyList()
+        rawStaff = emptyList()
+        rawStudents = emptyList()
+        rawBatches = emptyList()
+        rawAttendance = emptyList()
+        rawTeacherAttendance = emptyList()
+        rawFees = emptyList()
+        rawExamResults = emptyList()
+        InstituteRepository.localStudentsCache.clear()
+        ZeroFeeUpiPaymentEngine.localUpiTransactionsCache.clear()
+        ZeroFeeUpiPaymentEngine.localStudentFeesLedgerCache.clear()
+        ZeroFeeUpiPaymentEngine.localInstituteAuditLogsCache.clear()
+        InstituteRepository.localStaffCache.clear()
+        InstituteRepository.localGuardiansCache.clear()
+        InstituteRepository.localCredentialsCache.clear()
         _uiState.update {
             it.copy(
+                activePortalRole = PortalRole.ADMIN,
+                isLockedByBiometric = false,
+                isAuthenticating = false,
+                pendingAdminSetupUsername = null,
+                isAiStreaming = false,
+                currentAiStreamText = "",
+                raspReport = null,
                 currentUser = null,
                 userProfile = null,
                 mfaChallengePending = false,
@@ -1427,6 +1485,28 @@ class InstituteViewModel(
                 teacherAttendance = emptyList(),
                 fees = emptyList(),
                 payroll = emptyList(),
+                staff = emptyList(),
+                exams = emptyList(),
+                examResults = emptyList(),
+                certificates = emptyList(),
+                guardians = emptyList(),
+                courses = emptyList(),
+                enquiries = emptyList(),
+                sessions = emptyList(),
+                ledger = emptyList(),
+                materials = emptyList(),
+                announcements = emptyList(),
+                liveClasses = emptyList(),
+                aiLogs = emptyList(),
+                assets = emptyList(),
+                tickets = emptyList(),
+                auditLogs = emptyList(),
+                backupsAndConfigs = emptyList(),
+                upiTransactions = emptyList(),
+                studentFeesLedger = emptyList(),
+                instituteAuditLogs = emptyList(),
+                cachedTimetable = emptyList(),
+                queuedOfflineAttendance = emptyList(),
                 statusMessage = reasonMessage?.takeIf { msg -> msg.isNotBlank() }
                     ?: "Signed out of Waqar Computer Institute"
             )
@@ -2200,14 +2280,15 @@ class InstituteViewModel(
         biometricActionSignatureHex: String = ""
     ) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (txn.status.uppercase() in setOf("VERIFIED_PAID", "APPROVED")) {
+            postMessage("UPI transaction ${txn.utr_number} is already approved")
+            return
+        }
         val adminUid = currentActorUid() ?: "admin_root"
         val approvedTxn = txn.copy(
             status = "VERIFIED_PAID",
             verified_by_uid = adminUid
         )
-        ZeroFeeUpiPaymentEngine.localUpiTransactionsCache[approvedTxn.id] = approvedTxn
-        rawUpiTransactions = listOf(approvedTxn) + rawUpiTransactions.filterNot { it.id == approvedTxn.id }
-
         // Update StudentRecord paidFeePaise
         val targetStudent = (InstituteRepository.localStudentsCache.values + rawStudents)
             .firstOrNull {
@@ -2219,10 +2300,6 @@ class InstituteViewModel(
         val updatedStudent = targetStudent?.let { stu ->
             val newPaid = (stu.paidFeePaise + txn.amount_paise).coerceAtMost(stu.totalFeePaise.coerceAtLeast(stu.paidFeePaise + txn.amount_paise))
             stu.copy(paidFeePaise = newPaid)
-        }
-        if (updatedStudent != null) {
-            InstituteRepository.localStudentsCache[updatedStudent.id] = updatedStudent
-            rawStudents = listOf(updatedStudent) + rawStudents.filterNot { it.id == updatedStudent.id }
         }
 
         // Update StudentFeesLedgerRecord
@@ -2253,10 +2330,6 @@ class InstituteViewModel(
                 updatedAt = System.currentTimeMillis()
             )
         }
-        if (updatedLedger != null) {
-            ZeroFeeUpiPaymentEngine.localStudentFeesLedgerCache[updatedLedger.student_id] = updatedLedger
-            rawStudentFeesLedger = listOf(updatedLedger) + rawStudentFeesLedger.filterNot { it.student_id == updatedLedger.student_id }
-        }
 
         // Generate Official GST Fee Receipt
         val receiptNo = "WCI-UPI-${txn.utr_number.takeLast(6).ifBlank { "1001" }}"
@@ -2278,23 +2351,36 @@ class InstituteViewModel(
             ownerUid = adminUid,
             createdAt = Timestamp(Date(System.currentTimeMillis() - 1000))
         )
-        rawFees = listOf(feeInvoice) + rawFees.filterNot { it.id == feeInvoice.id }
-        recomputeRoleScopedData()
-
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching {
+            try {
+                withContext(Dispatchers.IO) {
                     val db = repository.firestoreDb()
-                    db.collection("upi_transactions").document(approvedTxn.id)
-                        .set(approvedTxn.toFirestoreMap())
-                    if (updatedStudent != null) {
-                        repository.saveStudent(updatedStudent)
-                    }
-                    if (updatedLedger != null) {
-                        db.collection("student_fees_ledger").document(updatedLedger.student_id)
-                            .set(updatedLedger.toFirestoreMap())
-                    }
-                    repository.saveFeeInvoice(feeInvoice)
+                    db.runTransaction { transaction ->
+                        val upiRef = db.collection("upi_transactions").document(approvedTxn.id)
+                        val existing = transaction.get(upiRef)
+                        val persistedStatus = existing.getString("status")?.uppercase().orEmpty()
+                        if (persistedStatus in setOf("VERIFIED_PAID", "APPROVED")) {
+                            throw IllegalStateException("UPI transaction ${txn.utr_number} was already approved")
+                        }
+                        transaction.set(upiRef, approvedTxn.toFirestoreMap())
+                        updatedStudent?.let {
+                            transaction.set(
+                                db.collection("students").document(it.id),
+                                it.toMap()
+                            )
+                        }
+                        updatedLedger?.let {
+                            transaction.set(
+                                db.collection("student_fees_ledger").document(it.student_id),
+                                it.toFirestoreMap()
+                            )
+                        }
+                        transaction.set(
+                            db.collection("fees").document(feeInvoice.id),
+                            feeInvoice.toMap()
+                        )
+                    }.await()
+
                     ZeroFeeUpiPaymentEngine.logAuditEventInternal(
                         context = appContext,
                         actorUid = adminUid,
@@ -2322,16 +2408,32 @@ class InstituteViewModel(
                         biometricSignatureHex = biometricActionSignatureHex
                     )
                 }
+
+                ZeroFeeUpiPaymentEngine.localUpiTransactionsCache[approvedTxn.id] = approvedTxn
+                rawUpiTransactions = listOf(approvedTxn) + rawUpiTransactions.filterNot { it.id == approvedTxn.id }
+                if (updatedStudent != null) {
+                    InstituteRepository.localStudentsCache[updatedStudent.id] = updatedStudent
+                    rawStudents = listOf(updatedStudent) + rawStudents.filterNot { it.id == updatedStudent.id }
+                }
+                if (updatedLedger != null) {
+                    ZeroFeeUpiPaymentEngine.localStudentFeesLedgerCache[updatedLedger.student_id] = updatedLedger
+                    rawStudentFeesLedger = listOf(updatedLedger) + rawStudentFeesLedger.filterNot { it.student_id == updatedLedger.student_id }
+                }
+                rawFees = listOf(feeInvoice) + rawFees.filterNot { it.id == feeInvoice.id }
+                recomputeRoleScopedData()
+
+                recordAudit(
+                    action = "APPROVE_UPI_PAYMENT",
+                    module = "M08_FEES",
+                    targetId = txn.id,
+                    severity = "INFO",
+                    details = "1-Tap Confirmed UPI UTR ${txn.utr_number} (₹${txn.amount_paise / 100}) for ${txn.student_name}" +
+                        if (biometricActionSignatureHex.isNotBlank()) " [BioSig:${biometricActionSignatureHex.take(16)}]" else ""
+                )
+                postMessage("Verified UTR ${txn.utr_number} • Credited ₹${txn.amount_paise / 100} & Generated Receipt $receiptNo ✓")
+            } catch (error: Exception) {
+                postMessage("UPI approval failed: ${error.localizedMessage ?: "Firestore persistence rejected the update"}")
             }
-            recordAudit(
-                action = "APPROVE_UPI_PAYMENT",
-                module = "M08_FEES",
-                targetId = txn.id,
-                severity = "INFO",
-                details = "1-Tap Confirmed UPI UTR ${txn.utr_number} (₹${txn.amount_paise / 100}) for ${txn.student_name}" +
-                    if (biometricActionSignatureHex.isNotBlank()) " [BioSig:${biometricActionSignatureHex.take(16)}]" else ""
-            )
-            postMessage("Verified UTR ${txn.utr_number} • Credited ₹${txn.amount_paise / 100} & Generated Receipt $receiptNo ✓")
         }
     }
 
