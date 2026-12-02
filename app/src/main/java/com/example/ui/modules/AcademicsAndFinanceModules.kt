@@ -996,7 +996,7 @@ fun AttendanceModuleScreen(
         val activeBatchName = state.batches.firstOrNull()?.name ?: "ADCA Morning Batch"
         val activeBatchId = state.batches.firstOrNull()?.id ?: "bat_adca01"
         val rollingToken by remember(activeBatchId) {
-            AntiProxyAttendanceManager.observeRollingQrCode(activeBatchId, activeBatchName)
+            AntiProxyAttendanceManager.observeRollingQrCode(context, activeBatchId, activeBatchName)
         }.collectAsState(initial = null)
 
         var qrCodeInput by remember {
@@ -1011,7 +1011,7 @@ fun AttendanceModuleScreen(
                 }
             )
         }
-        var geofenceVerified by remember { mutableStateOf(isAdmin) }
+        var geofenceVerified by remember { mutableStateOf(false) }
         var isVerifyingGeofence by remember { mutableStateOf(false) }
         var showAdminManualPicker by remember { mutableStateOf(false) }
         var showLiveCameraScanner by remember { mutableStateOf(false) }
@@ -1036,7 +1036,7 @@ fun AttendanceModuleScreen(
                         geofenceStatusText = res.message
                     }
                     is GeofenceVerificationResult.LocationUnavailable -> {
-                        geofenceVerified = isAdmin && showAdminManualPicker
+                        geofenceVerified = false
                         geofenceStatusText = res.message
                     }
                 }
@@ -1113,9 +1113,19 @@ fun AttendanceModuleScreen(
                                     )
                                 )
                             }
-                            val payloadToRender = rollingToken?.rawQrPayload ?: "WCI-ATTENDANCE:${qrCodeInput.ifBlank { activeBatchId }}"
-                            QrMatrixBadge(payload = payloadToRender)
+                            val payloadToRender = rollingToken?.rawQrPayload.orEmpty()
+                            if (payloadToRender.isNotBlank()) {
+                                QrMatrixBadge(payload = payloadToRender)
+                            } else {
+                                Text(
+                                    rollingToken?.statusMessage ?: "Secure attendance QR is unavailable.",
+                                    color = WciColors.warningColor
+                                )
+                            }
                         }
+                    }
+                    rollingToken?.statusMessage?.let { status ->
+                        Text(status, color = WciColors.warningColor)
                     }
                     Text(
                         text = "Rotates in: ${rollingToken?.expiresInSeconds ?: 15}s • Nonce: ${rollingToken?.nonceHex?.take(8) ?: "HMAC"}",
@@ -1171,7 +1181,7 @@ fun AttendanceModuleScreen(
                             icon = Icons.Default.AdminPanelSettings,
                             onClick = {
                                 showAdminManualPicker = !showAdminManualPicker
-                                if (showAdminManualPicker) geofenceVerified = true
+                                if (showAdminManualPicker) geofenceVerified = false
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1220,9 +1230,9 @@ fun AttendanceModuleScreen(
                             targetName = matchedStudent?.fullName ?: query,
                             batchName = matchedStudent?.batchName?.ifBlank { activeBatchName } ?: activeBatchName,
                             status = "PRESENT",
-                            method = "QR_SCAN",
+                            method = if (isAdmin && showAdminManualPicker) "ADMIN_MANUAL_OVERRIDE" else "QR_SCAN",
                             remarks = if (isAdmin && showAdminManualPicker) {
-                                "Verified via QR / Admin Manual ID Override"
+                                "ADMIN_MANUAL_OVERRIDE: no QR or geofence verification was performed."
                             } else {
                                 "Verified via 15s Rolling HMAC QR & 50m GPS Geofence"
                             }
@@ -1238,7 +1248,7 @@ fun AttendanceModuleScreen(
             com.example.attendance.CameraXQrScannerDialog(
                 onQrCodeScanned = { rawScanned ->
                     showLiveCameraScanner = false
-                    val verifiedBatchResult = AntiProxyAttendanceManager.verifyScannedQrPayload(rawScanned)
+                    val verifiedBatchResult = AntiProxyAttendanceManager.verifyScannedQrPayload(context, rawScanned)
                     val verifiedBatchId = verifiedBatchResult.getOrNull()
                     if (verifiedBatchId != null) {
                         val targetStudent = when (state.activePortalRole) {

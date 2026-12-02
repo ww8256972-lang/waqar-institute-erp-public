@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.location.Location
 import android.os.Build
+import android.util.Base64
 import android.view.WindowManager
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -38,7 +39,8 @@ data class RollingQrAttendanceToken(
     val nonceHex: String,
     val hmacSignature: String,
     val rawQrPayload: String,
-    val qrBitmap: Bitmap?
+    val qrBitmap: Bitmap?,
+    val statusMessage: String? = null
 )
 
 sealed class GeofenceVerificationResult {
@@ -60,18 +62,25 @@ sealed class GeofenceVerificationResult {
 
 object AntiProxyAttendanceManager {
     private const val QR_WINDOW_MILLIS = 15_000L
-    private val SHIELDED_KEY_SEED: ByteArray = com.example.security.StringShield.shield(
-        "WCI-ROLLING-QR-CROSS-DEVICE-2026-KDF",
-        keyMask = 0x7B
-    )
-    private val redeemedNonceCache = java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<String, Long>(64, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 128
-        }
-    )
+    private const val QR_SIGNING_KEY_PREF = "server_attendance_qr_signing_key_v1"
+    private const val REDEEMED_NONCE_PREFIX = "attendance_qr_redeemed|"
+    private val replayLock = Any()
     const val DEFAULT_INSTITUTE_LAT = 26.538162
     const val DEFAULT_INSTITUTE_LNG = 80.484187
     const val DEFAULT_GEOFENCE_RADIUS_METERS = 50.0f
+
+    /**
+     * Stores a server-provisioned rolling QR signing secret in encrypted preferences.
+     * The secret must be delivered over an authenticated server channel and never embedded in the APK.
+     */
+    fun configureServerProvisionedQrSigningKey(context: Context, key: ByteArray): Boolean {
+        if (key.size < 32) return false
+        val encoded = Base64.encodeToString(key, Base64.NO_WRAP)
+        val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(
+            context.applicationContext ?: context
+        )
+        return prefs.edit().putString(QR_SIGNING_KEY_PREF, encoded).commit()
+    }
 
     /**
      * Enables or disables `FLAG_SECURE` on the active Activity window to block screenshots,
@@ -91,6 +100,7 @@ object AntiProxyAttendanceManager {
      * every 15 seconds (`QR_WINDOW_MILLIS`).
      */
     fun observeRollingQrCode(
+        context: Context,
         batchId: String,
         batchName: String,
         qrSizePx: Int = 360
@@ -100,6 +110,7 @@ object AntiProxyAttendanceManager {
         var cachedSig = ""
         var cachedPayload = ""
         var cachedBitmap: Bitmap? = null
+        var cachedStatus: String? = null
 
         while (true) {
             val nowMs = System.currentTimeMillis()
@@ -110,9 +121,19 @@ object AntiProxyAttendanceManager {
             if (windowIndex != cachedWindow) {
                 cachedWindow = windowIndex
                 cachedNonce = generateRandomNonceHex()
-                cachedSig = computeHmacSha256("$batchId|$windowIndex|$cachedNonce")
-                cachedPayload = "WCI-QR|$batchId|$windowIndex|$cachedNonce|$cachedSig"
-                cachedBitmap = renderDeterministicQrBitmap(cachedPayload, qrSizePx)
+                val signing = runCatching {
+                    computeHmacSha256(context, "$batchId|$windowIndex|$cachedNonce")
+                }
+                cachedSig = signing.getOrNull().orEmpty()
+                cachedPayload = if (cachedSig.isNotBlank()) {
+                    "WCI-QR|$batchId|$windowIndex|$cachedNonce|$cachedSig"
+                } else ""
+                cachedBitmap = cachedPayload.takeIf { it.isNotBlank() }?.let {
+                    renderDeterministicQrBitmap(it, qrSizePx)
+                }
+                cachedStatus = signing.exceptionOrNull()?.let {
+                    "Attendance QR unavailable: server signing key is not provisioned."
+                }
             }
 
             emit(
@@ -124,11 +145,13 @@ object AntiProxyAttendanceManager {
                     nonceHex = cachedNonce,
                     hmacSignature = cachedSig,
                     rawQrPayload = cachedPayload,
-                    qrBitmap = cachedBitmap
+                    qrBitmap = cachedBitmap,
+                    statusMessage = cachedStatus
                 )
             )
             delay(1000L)
         }
+
     }
 
     /**
@@ -136,6 +159,7 @@ object AntiProxyAttendanceManager {
      * (allows `[currentWindow - 1, currentWindow]` for sub-second clock skew, rejects anything older).
      */
     fun verifyScannedQrPayload(
+        context: Context,
         rawQrPayload: String,
         nowEpochMs: Long = System.currentTimeMillis()
     ): Result<String> = runCatching {
@@ -151,11 +175,14 @@ object AntiProxyAttendanceManager {
 
         val currentWindow = nowEpochMs / QR_WINDOW_MILLIS
         val windowDelta = currentWindow - scannedWindow
-        if (windowDelta !in 0L..1L) {
-            throw SecurityException("QR Code Expired (>15 seconds old). Screenshot/Proxy attendance is blocked!")
+        if (windowDelta != 0L) {
+            throw SecurityException("QR Code is expired or from a prior window. Attendance is blocked.")
         }
 
-        val expectedSig = computeHmacSha256("$batchId|$scannedWindow|$nonce")
+        if (!nonce.matches(Regex("^[a-fA-F0-9]{16}$"))) {
+            throw SecurityException("Malformed QR nonce.")
+        }
+        val expectedSig = computeHmacSha256(context, "$batchId|$scannedWindow|$nonce")
         val matches = MessageDigest.isEqual(
             expectedSig.lowercase().toByteArray(Charsets.UTF_8),
             providedSig.trim().lowercase().toByteArray(Charsets.UTF_8)
@@ -164,11 +191,22 @@ object AntiProxyAttendanceManager {
             throw SecurityException("QR Cryptographic Signature Mismatch! Tampered QR code rejected.")
         }
 
-        val replayKey = "$batchId|$scannedWindow|$nonce"
-        if (redeemedNonceCache.containsKey(replayKey)) {
-            throw SecurityException("QR Code Already Redeemed! Replay proxy attendance is blocked.")
+        synchronized(replayLock) {
+            val prefs = openQrPrefs(context)
+            val cutoff = nowEpochMs - (QR_WINDOW_MILLIS * 2L)
+            prefs.all.forEach { (key, value) ->
+                if (!key.startsWith(REDEEMED_NONCE_PREFIX)) return@forEach
+                val timestamp = (value as? Number)?.toLong() ?: 0L
+                if (timestamp < cutoff) prefs.edit().remove(key).apply()
+            }
+            val replayKey = "$REDEEMED_NONCE_PREFIX$batchId|$scannedWindow|$nonce"
+            if (prefs.contains(replayKey)) {
+                throw SecurityException("QR Code Already Redeemed! Replay proxy attendance is blocked.")
+            }
+            if (!prefs.edit().putLong(replayKey, nowEpochMs).commit()) {
+                throw SecurityException("Unable to persist QR replay protection; attendance is blocked.")
+            }
         }
-        redeemedNonceCache[replayKey] = nowEpochMs
         batchId
     }
 
@@ -249,14 +287,23 @@ object AntiProxyAttendanceManager {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
-    private fun computeHmacSha256(data: String): String {
-        val rawSeed = com.example.security.StringShield.unshield(SHIELDED_KEY_SEED, keyMask = 0x7B)
-        val derivedKey = MessageDigest.getInstance("SHA-256").digest(rawSeed.toByteArray(Charsets.UTF_8))
+    private fun openQrPrefs(context: Context) =
+        com.example.security.HardwareKeystoreVault.openEncryptedPreferences(
+            context.applicationContext ?: context
+        )
+
+    private fun computeHmacSha256(context: Context, data: String): String {
+        val encodedKey = openQrPrefs(context).getString(QR_SIGNING_KEY_PREF, null)
+            ?: throw SecurityException("Server-provisioned attendance QR signing key is missing.")
+        val key = runCatching { Base64.decode(encodedKey, Base64.NO_WRAP) }.getOrElse {
+            throw SecurityException("Attendance QR signing key is malformed.", it)
+        }
+        if (key.size < 32) throw SecurityException("Attendance QR signing key is invalid.")
         val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(derivedKey, "HmacSHA256"))
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
         val raw = mac.doFinal(data.toByteArray(Charsets.UTF_8))
-        java.util.Arrays.fill(derivedKey, 0.toByte())
-        return raw.joinToString("") { "%02x".format(it) }.take(24)
+        java.util.Arrays.fill(key, 0.toByte())
+        return raw.joinToString("") { "%02x".format(it) }
     }
 
     fun generateQrBitmap(payload: String, sizePx: Int = 360): Bitmap =

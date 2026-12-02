@@ -52,6 +52,15 @@ import com.example.viewmodel.InstituteUiState
 import com.example.viewmodel.InstituteViewModel
 import java.io.ByteArrayOutputStream
 
+private fun isStrongProvisioningPassword(value: String): Boolean {
+    val password = value.trim()
+    return password.length >= 10 &&
+        password.any(Char::isUpperCase) &&
+        password.any(Char::isLowerCase) &&
+        password.any(Char::isDigit) &&
+        password.any { !it.isLetterOrDigit() }
+}
+
 // Helper to encode a picked student photo into a compact, cross-device Base64 JPEG data URI
 private fun encodePhotoUriToCompactDataUri(context: Context, uri: Uri): String {
     return runCatching {
@@ -1495,7 +1504,7 @@ private fun EnrollStudentDialog(
 
     // Admin-assigned Student & Parent Login Credentials
     var studentUsername by remember { mutableStateOf("") }
-    var studentPassword by remember { mutableStateOf("student123") }
+    var studentPassword by remember { mutableStateOf("") }
     var parentUsername by remember { mutableStateOf("") }
     var parentPassword by remember { mutableStateOf("") }
 
@@ -1643,7 +1652,7 @@ private fun EnrollStudentDialog(
                     OutlinedTextField(
                         value = studentPassword,
                         onValueChange = { studentPassword = it },
-                        label = { Text("Student Password (min 6) *") },
+                        label = { Text("Student Password (10+ chars, upper/lower/number/symbol)") },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1659,7 +1668,7 @@ private fun EnrollStudentDialog(
                     OutlinedTextField(
                         value = parentPassword,
                         onValueChange = { parentPassword = it },
-                        label = { Text("Parent Password (opt, min 6)") },
+                        label = { Text("Parent Password (optional; 10+ chars, upper/lower/number/symbol)") },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1686,8 +1695,8 @@ private fun EnrollStudentDialog(
                 enabled = fullName.isNotBlank() &&
                     phone.isNotBlank() &&
                     aadhaarValid &&
-                    (studentPassword.isBlank() || studentPassword.trim().length >= 6) &&
-                    (parentPassword.isBlank() || parentPassword.trim().length >= 6),
+                    (studentUsername.isBlank() && studentPassword.isBlank() || isStrongProvisioningPassword(studentPassword)) &&
+                    (parentUsername.isBlank() && parentPassword.isBlank() || isStrongProvisioningPassword(parentPassword)),
                 onClick = {
                     val effectiveAttachment = if (cleanAadhaar.matches(Regex("^\\d{12}$"))) {
                         val masked = "Verified Aadhaar: XXXX-XXXX-${cleanAadhaar.takeLast(4)}"
@@ -1709,7 +1718,7 @@ private fun EnrollStudentDialog(
                         photoDataUri,
                         effectiveAttachment,
                         studentUsername,
-                        studentPassword.ifBlank { "student123" },
+                        studentPassword,
                         parentUsername,
                         parentPassword
                     )
@@ -1737,7 +1746,7 @@ private fun Student360DetailDialog(
     var parentUsername by remember(student.id) {
         mutableStateOf("parent_" + student.fullName.lowercase().replace(Regex("[^a-z0-9]"), ""))
     }
-    var parentPassword by remember(student.id) { mutableStateOf("parent123") }
+    var parentPassword by remember(student.id) { mutableStateOf("") }
     var aadhaarInput by remember(student.id) { mutableStateOf("") }
     var aadhaarConfirmation by remember(student.id) { mutableStateOf<String?>(null) }
     var aadhaarError by remember(student.id) { mutableStateOf<String?>(null) }
@@ -1890,7 +1899,7 @@ private fun Student360DetailDialog(
                         OutlinedTextField(
                             value = parentPassword,
                             onValueChange = { parentPassword = it },
-                            label = { Text("Parent Password (min 6) *") },
+                            label = { Text("Parent Password (10+ chars, upper/lower/number/symbol) *") },
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
@@ -1898,7 +1907,7 @@ private fun Student360DetailDialog(
                     ShimmerButton(
                         text = "Save Parent Login Linked to ${student.fullName.substringBefore(" ")}",
                         icon = Icons.Default.FamilyRestroom,
-                        enabled = parentUsername.trim().length >= 3 && parentPassword.trim().length >= 6,
+                        enabled = parentUsername.trim().length >= 3 && isStrongProvisioningPassword(parentPassword),
                         onClick = { onCreateParentCredential(parentUsername, parentPassword) },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -2303,7 +2312,7 @@ fun StaffAndGuardiansModuleScreen(
             )
         }
         var teacherPassword by remember(currentEditing) {
-            mutableStateOf(if (currentEditing == null) "teacher123" else "")
+            mutableStateOf("")
         }
         var teacherPhotoDataUri by remember(currentEditing) {
             mutableStateOf(
@@ -2447,8 +2456,8 @@ fun StaffAndGuardiansModuleScreen(
                             onValueChange = { teacherPassword = it },
                             label = {
                                 Text(
-                                    if (currentEditing == null) "Teacher Password (min 6) *"
-                                    else "New Password (blank=keep)"
+                                    if (currentEditing == null) "Teacher Password (10+ chars, upper/lower/number/symbol) *"
+                                    else "New Password (10+ chars, blank=keep)"
                                 )
                             },
                             modifier = Modifier.weight(1f),
@@ -2462,7 +2471,8 @@ fun StaffAndGuardiansModuleScreen(
                     text = "Save Teacher & Login",
                     enabled = name.isNotBlank() &&
                         phone.isNotBlank() &&
-                        (teacherPassword.isBlank() || teacherPassword.trim().length >= 6),
+                        ((currentEditing != null && teacherPassword.isBlank()) ||
+                            isStrongProvisioningPassword(teacherPassword)),
                     onClick = {
                         viewModel.saveStaffMember(
                             existingId = currentEditing?.id,
@@ -2502,7 +2512,7 @@ fun StaffAndGuardiansModuleScreen(
         var sName by remember { mutableStateOf(state.students.firstOrNull()?.fullName ?: "") }
         var ptm by remember { mutableStateOf("Attended orientation & signed digital consent.") }
         var parentUsername by remember { mutableStateOf("") }
-        var parentPassword by remember { mutableStateOf("parent123") }
+        var parentPassword by remember { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { showAddGuardian = false },
@@ -2578,7 +2588,7 @@ fun StaffAndGuardiansModuleScreen(
                         OutlinedTextField(
                             value = parentPassword,
                             onValueChange = { parentPassword = it },
-                            label = { Text("Parent Password (min 6) *") },
+                            label = { Text("Parent Password (10+ chars, upper/lower/number/symbol) *") },
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
@@ -2588,7 +2598,8 @@ fun StaffAndGuardiansModuleScreen(
             confirmButton = {
                 ShimmerButton(
                     text = "Save Parent & Login",
-                    enabled = gName.isNotBlank() && phone.isNotBlank() && sName.isNotBlank() && parentPassword.trim().length >= 6,
+                    enabled = gName.isNotBlank() && phone.isNotBlank() && sName.isNotBlank() &&
+                        isStrongProvisioningPassword(parentPassword),
                     onClick = {
                         viewModel.saveGuardianLink(
                             guardianName = gName,

@@ -3,6 +3,8 @@ package com.waqar.institute.biometric
 import android.content.Context
 import androidx.annotation.Keep
 import com.example.data.model.StaffMember
+import com.example.data.model.PortalRole
+import com.example.data.model.UserProfile
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.SetOptions
 import com.waqar.institute.session.ConcurrentSessionManager
@@ -38,6 +40,21 @@ object TeacherAttendanceSyncManager {
         data class Failed(val reason: String) : TeacherAttendanceSyncResult()
     }
 
+    private suspend fun loadVerifiedSessionProfile(context: Context): UserProfile? {
+        val authUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            ?.trim()
+            ?.takeIf(String::isNotBlank)
+            ?: return null
+        val snapshot = com.example.data.firestore.InstituteRepository
+            .getConfiguredFirestore(context)
+            .collection("users")
+            .document(authUid)
+            .get(com.google.firebase.firestore.Source.SERVER)
+            .await()
+        val profile = snapshot.toObject(UserProfile::class.java) ?: return null
+        return profile.takeIf { it.uid == authUid }
+    }
+
     suspend fun markTeacherPresentOnBiometricPass(
         context: Context,
         teacherUid: String,
@@ -45,13 +62,20 @@ object TeacherAttendanceSyncManager {
         cosineSimilarity: Float,
         livenessConfidence: Float
     ): TeacherAttendanceSyncResult {
-        val cleanUid = teacherUid.trim()
-        if (cleanUid.isBlank() || cleanUid.equals("teacher", ignoreCase = true) || cleanUid.equals("default_teacher", ignoreCase = true)) {
-            return TeacherAttendanceSyncResult.Failed("Invalid or missing Teacher ID; attendance not logged.")
-        }
         if (com.waqar.institute.session.SessionManager.sessionForceLogoutEvent.value != null) {
             return TeacherAttendanceSyncResult.Failed("Active session has been revoked; re-login required.")
         }
+
+        val profile = runCatching { loadVerifiedSessionProfile(context) }.getOrNull()
+            ?: return TeacherAttendanceSyncResult.Failed("Could not verify the active teacher session.")
+        if (!profile.supportsRole(PortalRole.TEACHER)) {
+            return TeacherAttendanceSyncResult.Failed("The active account is not authorized for teacher attendance.")
+        }
+        val cleanUid = profile.linkedEntityId.trim().ifBlank { profile.uid }
+        if (teacherUid.trim() != cleanUid || cleanUid.isBlank()) {
+            return TeacherAttendanceSyncResult.Failed("Teacher identity does not match the verified session.")
+        }
+        val verifiedTeacherName = profile.displayName.trim().ifBlank { "Faculty" }
 
         val dateIso = currentIsoDate()
         val timeStr = currentReadableTime()
@@ -65,14 +89,14 @@ object TeacherAttendanceSyncManager {
             "id" to docId,
             "targetType" to "STAFF",
             "targetId" to cleanUid,
-            "targetName" to teacherName.ifBlank { "Faculty" },
+            "targetName" to verifiedTeacherName,
             "batchId" to "FACULTY_24H_GATE",
             "batchName" to "FACULTY_BIOMETRIC_24H_GATE",
             "dateIso" to dateIso,
             "status" to "PRESENT",
             "method" to "BIOMETRIC",
             "remarks" to remarks,
-            "markedByUid" to cleanUid,
+            "markedByUid" to profile.uid,
             "createdAt" to nowTs
         )
 
@@ -80,7 +104,7 @@ object TeacherAttendanceSyncManager {
             "id" to teacherAttendanceDocId,
             "teacherId" to cleanUid,
             "teacherUid" to cleanUid,
-            "teacherName" to teacherName,
+            "teacherName" to verifiedTeacherName,
             "dateIso" to dateIso,
             "date" to dateIso,
             "checkInTimeIso" to timeStr,
@@ -119,14 +143,14 @@ object TeacherAttendanceSyncManager {
                     .recordIdempotentAttendance(
                         targetType = "STAFF",
                         targetId = cleanUid,
-                        targetName = teacherName.ifBlank { "Faculty" },
+                        targetName = verifiedTeacherName,
                         batchId = "FACULTY_24H_GATE",
                         batchName = "FACULTY_BIOMETRIC_24H_GATE",
                         dateIso = dateIso,
                         status = "PRESENT",
                         method = "BIOMETRIC",
                         remarks = remarks,
-                        markedByUid = cleanUid
+                        markedByUid = profile.uid
                     )
                 com.waqar.institute.data.sync.IdempotentSyncManager.enqueueIdempotentMutation(
                     collectionPath = "teacherAttendance",
@@ -153,26 +177,29 @@ object TeacherAttendanceSyncManager {
      * any teacher without a "PRESENT" biometric record today as "ABSENT" in Cloud Firestore.
      */
     suspend fun evaluateDailyCutoffAndAutoMarkAbsent(
+        context: Context,
         teachers: List<StaffMember>,
         cutoffHour24: Int = 10,
-        cutoffMinute: Int = 30,
-        actorUid: String = "admin_cutoff"
+        cutoffMinute: Int = 30
     ): Int {
+        val profile = runCatching { loadVerifiedSessionProfile(context) }.getOrNull()
+            ?: throw SecurityException("Could not verify the active administrator session.")
+        if (!profile.supportsRole(PortalRole.ADMIN)) {
+            throw SecurityException("Only a verified administrator can run the attendance cutoff.")
+        }
         val nowCal = Calendar.getInstance()
         val currentMinutes = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
         val cutoffMinutes = cutoffHour24 * 60 + cutoffMinute
         if (currentMinutes < cutoffMinutes || teachers.isEmpty()) return 0
 
         val dateIso = currentIsoDate()
-        val db = com.example.data.firestore.InstituteRepository.getConfiguredFirestore()
+        val db = com.example.data.firestore.InstituteRepository.getConfiguredFirestore(context)
         var autoMarkedAbsentCount = 0
 
         for (teacher in teachers) {
             val cleanUid = teacher.id.trim().ifBlank { continue }
             val docId = "teachers_${dateIso}_$cleanUid"
-            val existing = runCatching {
-                db.collection("attendance").document(docId).get().await()
-            }.getOrNull()
+            val existing = db.collection("attendance").document(docId).get().await()
 
             if (existing == null || !existing.exists()) {
                 val nowTs = Timestamp.now()
@@ -188,7 +215,7 @@ object TeacherAttendanceSyncManager {
                     "status" to "ABSENT",
                     "method" to "MANUAL",
                     "remarks" to remarks,
-                    "markedByUid" to actorUid,
+                    "markedByUid" to profile.uid,
                     "createdAt" to nowTs
                 )
 
@@ -213,11 +240,9 @@ object TeacherAttendanceSyncManager {
                     "timestamp" to System.currentTimeMillis()
                 )
 
-                runCatching {
-                    db.collection("attendance").document(docId).set(absentAttendancePayload, SetOptions.merge()).await()
-                    db.collection("teacherAttendance").document("${dateIso}_$cleanUid").set(absentTeacherPayload, SetOptions.merge()).await()
-                    autoMarkedAbsentCount++
-                }
+                db.collection("attendance").document(docId).set(absentAttendancePayload, SetOptions.merge()).await()
+                db.collection("teacherAttendance").document("${dateIso}_$cleanUid").set(absentTeacherPayload, SetOptions.merge()).await()
+                autoMarkedAbsentCount++
             }
         }
         return autoMarkedAbsentCount

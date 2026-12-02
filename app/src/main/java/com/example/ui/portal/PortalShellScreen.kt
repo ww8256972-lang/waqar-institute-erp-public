@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -231,15 +232,23 @@ fun PortalShellScreen(
     externalDrawerState: DrawerState? = null
 ) {
     val activeRole = state.activePortalRole
+    val context = LocalContext.current
 
     LaunchedEffect(activeRole, state.staff.size) {
         if (activeRole == PortalRole.ADMIN && state.staff.isNotEmpty()) {
             // Automatically mark any unverified teachers as ABSENT after the daily 10:30 AM cutoff
-            TeacherAttendanceSyncManager.evaluateDailyCutoffAndAutoMarkAbsent(
-                teachers = state.staff,
-                cutoffHour24 = 10,
-                cutoffMinute = 30
-            )
+            try {
+                TeacherAttendanceSyncManager.evaluateDailyCutoffAndAutoMarkAbsent(
+                    context = context,
+                    teachers = state.staff,
+                    cutoffHour24 = 10,
+                    cutoffMinute = 30
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                viewModel.postMessage("Teacher attendance cutoff failed: ${error.localizedMessage ?: "unable to verify or sync records"}")
+            }
         }
     }
 
@@ -279,19 +288,27 @@ private fun PortalShellBody(
     val isStudentClay = activeRole == PortalRole.STUDENT
     val drawerDestinations = remember(activeRole) { allowedDrawerDestinationsForRole(activeRole) }
     val bottomTabs = remember(activeRole) { bottomTabsForRole(activeRole) }
+    val allowedRouteIds = remember(drawerDestinations) { drawerDestinations.mapTo(mutableSetOf()) { it.routeId } }
 
     var currentRoute by remember(activeRole) { mutableStateOf("M01_DASHBOARD") }
     var showProfileSheet by remember { mutableStateOf(false) }
     var showSignOutConfirmation by remember { mutableStateOf(false) }
     val sessionExpiredMsg by ConcurrentSessionManager.sessionExpiredMessage.collectAsState()
+    val routeAllowed: (String) -> Boolean = { routeId ->
+        routeId in allowedRouteIds && runCatching {
+            com.waqar.institute.security.BrahmastraUnifiedWiringOrchestrator.verifyPortalRouteAndAction(
+                userId = state.userProfile?.uid.orEmpty(),
+                activeRole = activeRole.key,
+                routeId = routeId,
+                allowedRoles = setOf(activeRole.key.uppercase())
+            )
+        }.getOrDefault(false)
+    }
 
     LaunchedEffect(activeRole, currentRoute, state.userProfile?.uid) {
-        runCatching {
-            com.waqar.institute.security.BrahmastraUnifiedWiringOrchestrator.verifyPortalRouteAndAction(
-                userId = state.userProfile?.uid ?: state.userProfile?.username.orEmpty(),
-                activeRole = activeRole.key,
-                routeId = currentRoute
-            )
+        if (!routeAllowed(currentRoute)) {
+            currentRoute = "M01_DASHBOARD"
+            viewModel.postMessage("This destination is not authorized for the active portal role.")
         }
     }
 
@@ -547,7 +564,11 @@ private fun PortalShellBody(
                                             shape = RoundedCornerShape(WciRadius.md)
                                         )
                                         .clickable {
-                                            currentRoute = dest.routeId
+                                            if (routeAllowed(dest.routeId)) {
+                                                currentRoute = dest.routeId
+                                            } else {
+                                                viewModel.postMessage("This destination is not authorized for the active portal role.")
+                                            }
                                             scope.launch {
                                                 if (!drawerState.isAnimationRunning) {
                                                     drawerState.close()
@@ -657,7 +678,10 @@ private fun PortalShellBody(
                                 currentRoute = currentRoute,
                                 palette = activeRoutePalette,
                                 onOpenDrawer = toggleDrawerSmoothly,
-                                onSelectRoute = { selectedRoute -> currentRoute = selectedRoute }
+                                onSelectRoute = { selectedRoute ->
+                                    if (routeAllowed(selectedRoute)) currentRoute = selectedRoute
+                                    else viewModel.postMessage("This destination is not authorized for the active portal role.")
+                                }
                             )
                         }
 
@@ -682,7 +706,10 @@ private fun PortalShellBody(
                                     userInitial = (state.userProfile?.displayName ?: activeRole.label).take(1).uppercase(),
                                     studentPhotoUri = linkedStudentPhoto,
                                     onOpenDrawer = toggleDrawerSmoothly,
-                                    onOpenInbox = { currentRoute = "M16_ANNOUNCEMENTS" },
+                                    onOpenInbox = {
+                                        if (routeAllowed("M16_ANNOUNCEMENTS")) currentRoute = "M16_ANNOUNCEMENTS"
+                                        else viewModel.postMessage("This destination is not authorized for the active portal role.")
+                                    },
                                     onOpenProfileMenu = { showProfileSheet = true }
                                 )
                             },
@@ -692,7 +719,10 @@ private fun PortalShellBody(
                                         tabs = bottomTabs,
                                         currentRoute = currentRoute,
                                         isClayPortal = isStudentClay,
-                                        onSelectRoute = { selectedRoute -> currentRoute = selectedRoute }
+                                        onSelectRoute = { selectedRoute ->
+                                            if (routeAllowed(selectedRoute)) currentRoute = selectedRoute
+                                            else viewModel.postMessage("This destination is not authorized for the active portal role.")
+                                        }
                                     )
                                 }
                             }
@@ -765,8 +795,10 @@ private fun PortalShellBody(
                                     state = state,
                                     viewModel = viewModel,
                                     onNavigateToModule = { target ->
-                                        if (drawerDestinations.any { it.routeId == target } || AllDrawerDestinations.any { it.routeId == target }) {
+                                        if (routeAllowed(target)) {
                                             currentRoute = target
+                                        } else {
+                                            viewModel.postMessage("This destination is not authorized for the active portal role.")
                                         }
                                     }
                                 )
@@ -830,8 +862,10 @@ private fun PortalShellBody(
                                     state = state,
                                     viewModel = viewModel,
                                     onNavigateToModule = { target ->
-                                        if (drawerDestinations.any { it.routeId == target }) {
+                                        if (routeAllowed(target)) {
                                             currentRoute = target
+                                        } else {
+                                            viewModel.postMessage("This destination is not authorized for the active portal role.")
                                         }
                                     }
                                 )

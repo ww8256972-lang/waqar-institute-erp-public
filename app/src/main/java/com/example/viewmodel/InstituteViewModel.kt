@@ -107,6 +107,15 @@ class InstituteViewModel(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) : ViewModel() {
 
+    private fun isStrongProvisioningPassword(value: String): Boolean {
+        val password = value.trim()
+        return password.length >= 10 &&
+            password.any(Char::isUpperCase) &&
+            password.any(Char::isLowerCase) &&
+            password.any(Char::isDigit) &&
+            password.any { !it.isLetterOrDigit() }
+    }
+
     private val appContext: Context? = authServiceProvider.context?.applicationContext
     private val _uiState = MutableStateFlow(InstituteUiState(currentUser = auth.currentUser))
     val uiState: StateFlow<InstituteUiState> = _uiState.asStateFlow()
@@ -279,6 +288,7 @@ class InstituteViewModel(
     private fun recomputeRoleScopedData() {
         val state = _uiState.value
         if (state.userProfile?.mfaEnabled == true && state.mfaChallengePending) {
+            com.waqar.institute.cache.PortalStateCacheManager.clearCache()
             _uiState.update {
                 it.copy(
                     students = emptyList(),
@@ -302,6 +312,7 @@ class InstituteViewModel(
         }
         val role = state.activePortalRole
         val profile = state.userProfile
+        com.waqar.institute.cache.PortalStateCacheManager.bindVerifiedSession(profile, role)
         val linkedId = profile?.linkedEntityId?.trim().orEmpty()
         val usernameKey = profile?.username?.trim()?.lowercase().orEmpty()
         val displayNameKey = profile?.displayName?.trim()?.lowercase().orEmpty()
@@ -580,13 +591,15 @@ class InstituteViewModel(
             }
         }
         com.waqar.institute.cache.PortalStateCacheManager.updateRoleSnapshot(
+            uid = profile?.uid.orEmpty(),
             role = role,
             students = scopedStudents,
             batches = scopedBatches,
             fees = scopedFees
         )
         com.waqar.institute.cache.PortalStateCacheManager.cacheScopedData(
-            roleKey = role.key,
+            uid = profile?.uid.orEmpty(),
+            role = role,
             students = scopedStudents,
             batches = scopedBatches,
             courses = _uiState.value.courses,
@@ -1542,24 +1555,32 @@ class InstituteViewModel(
         val uid = currentActorUid() ?: return
         val cleanStudentPass = studentPassword.trim()
         val cleanParentPass = parentPassword.trim()
-        if (cleanStudentPass.isNotEmpty() && cleanStudentPass.length < 6) {
+        if (cleanStudentPass.isNotEmpty() && !isStrongProvisioningPassword(cleanStudentPass)) {
             _uiState.update {
                 it.copy(
                     provisioningStatus = ProvisioningStatus.FAILED,
-                    provisioningMessage = "Student password must be at least 6 characters."
+                    provisioningMessage = "Student passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol."
                 )
             }
-            postMessage("Student password must be at least 6 characters.")
+            postMessage("Student passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol.")
             return
         }
-        if (cleanParentPass.isNotEmpty() && cleanParentPass.length < 6) {
+        if (existingId == null && studentUsername.isNotBlank() && cleanStudentPass.isBlank()) {
+            postMessage("Enter a strong student password to provision the requested login.")
+            return
+        }
+        if (cleanParentPass.isNotEmpty() && !isStrongProvisioningPassword(cleanParentPass)) {
             _uiState.update {
                 it.copy(
                     provisioningStatus = ProvisioningStatus.FAILED,
-                    provisioningMessage = "Parent password must be at least 6 characters."
+                    provisioningMessage = "Parent passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol."
                 )
             }
-            postMessage("Parent password must be at least 6 characters.")
+            postMessage("Parent passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol.")
+            return
+        }
+        if (existingId == null && parentUsername.isNotBlank() && cleanParentPass.isBlank()) {
+            postMessage("Enter a strong parent password to provision the requested login.")
             return
         }
         val photoValidation = com.example.security.EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri(photoUri)
@@ -1626,8 +1647,8 @@ class InstituteViewModel(
                 val effectiveStudentUsername = studentUsername.trim().ifBlank {
                     record.fullName.trim().lowercase().replace(Regex("[^a-z0-9]"), "") + "_wci"
                 }.lowercase()
-                val effectiveStudentPass = if (existingId == null && cleanStudentPass.isBlank()) "student123" else cleanStudentPass
-                if (effectiveStudentUsername.length >= 3 && effectiveStudentPass.length >= 6) {
+                val effectiveStudentPass = cleanStudentPass
+                if (effectiveStudentUsername.length >= 3 && effectiveStudentPass.isNotBlank()) {
                     val cred = authServiceProvider.provisionOrUpdateCredential(
                         username = effectiveStudentUsername,
                         rawPasswordChars = effectiveStudentPass.toCharArray(),
@@ -1642,11 +1663,13 @@ class InstituteViewModel(
                 }
 
                 // 3. Provision Parent Portal Username & Password only when supplied
-                val effectiveParentUsername = parentUsername.trim().ifBlank {
-                    "parent_" + (record.guardianName.ifBlank { record.fullName })
-                        .trim().lowercase().replace(Regex("[^a-z0-9]"), "")
-                }.lowercase()
-                if (effectiveParentUsername.length >= 3 && cleanParentPass.length >= 6) {
+                val effectiveParentUsername = if (cleanParentPass.isNotBlank()) {
+                    parentUsername.trim().ifBlank {
+                        "parent_" + (record.guardianName.ifBlank { record.fullName })
+                            .trim().lowercase().replace(Regex("[^a-z0-9]"), "")
+                    }.lowercase()
+                } else ""
+                if (effectiveParentUsername.length >= 3 && cleanParentPass.isNotBlank()) {
                     val pCred = authServiceProvider.provisionOrUpdateCredential(
                         username = effectiveParentUsername,
                         rawPasswordChars = cleanParentPass.toCharArray(),
@@ -2953,17 +2976,17 @@ class InstituteViewModel(
     ) {
         if (!ensureActiveSessionOrSignOut()) return
         val uid = currentActorUid() ?: return
-        val cleanTeacherPass = teacherPassword.trim().ifBlank {
-            if (existingId == null) "teacher123" else ""
-        }
-        if (existingId != null && cleanTeacherPass.isNotEmpty() && cleanTeacherPass.length < 6) {
+        val cleanTeacherPass = teacherPassword.trim()
+        if ((existingId == null && !isStrongProvisioningPassword(cleanTeacherPass)) ||
+            (existingId != null && cleanTeacherPass.isNotEmpty() && !isStrongProvisioningPassword(cleanTeacherPass))
+        ) {
             _uiState.update {
                 it.copy(
                     provisioningStatus = ProvisioningStatus.FAILED,
-                    provisioningMessage = "New password must be at least 6 characters (or leave blank to keep existing)."
+                    provisioningMessage = "New passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol (or leave blank to keep existing)."
                 )
             }
-            postMessage("New password must be at least 6 characters.")
+            postMessage("Use a 10+ character password with upper/lowercase, a number, and a symbol.")
             return
         }
         val staffPhotoValidation = com.example.security.EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri(photoUri)
@@ -3014,7 +3037,7 @@ class InstituteViewModel(
             }
             runCatching {
                 // 1. Provision Teacher Portal Login Credentials
-                if (effectiveTeacherUsername.length >= 3 && cleanTeacherPass.length >= 6) {
+                if (effectiveTeacherUsername.length >= 3 && cleanTeacherPass.isNotBlank()) {
                     val cred = authServiceProvider.provisionOrUpdateCredential(
                         username = effectiveTeacherUsername,
                         rawPasswordChars = cleanTeacherPass.toCharArray(),
@@ -3121,14 +3144,14 @@ class InstituteViewModel(
         if (!ensureActiveSessionOrSignOut()) return
         val uid = currentActorUid() ?: return
         val cleanParentPass = parentPassword.trim()
-        if (cleanParentPass.length < 6) {
+        if (!isStrongProvisioningPassword(cleanParentPass)) {
             _uiState.update {
                 it.copy(
                     provisioningStatus = ProvisioningStatus.FAILED,
-                    provisioningMessage = "Parent login password must be at least 6 characters."
+                    provisioningMessage = "Parent passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol."
                 )
             }
-            postMessage("Parent login password must be at least 6 characters.")
+            postMessage("Use a 10+ character password with upper/lowercase, a number, and a symbol.")
             return
         }
 
@@ -3165,7 +3188,7 @@ class InstituteViewModel(
                 )
             }
             runCatching {
-                if (effectiveParentUsername.length >= 3) {
+                if (effectiveParentUsername.length >= 3 && isStrongProvisioningPassword(cleanParentPass)) {
                     val cred = authServiceProvider.provisionOrUpdateCredential(
                         username = effectiveParentUsername,
                         rawPasswordChars = cleanParentPass.toCharArray(),
@@ -3663,6 +3686,10 @@ class InstituteViewModel(
         session: String,
         gst: String
     ) {
+        if (_uiState.value.activePortalRole != PortalRole.ADMIN) {
+            postMessage("Only an administrator can change institute branding or tax settings.")
+            return
+        }
         val uid = currentActorUid() ?: return
         viewModelScope.launch {
             prefsManager.updateInstituteBranding(name, tagline, branch, session, gst)
