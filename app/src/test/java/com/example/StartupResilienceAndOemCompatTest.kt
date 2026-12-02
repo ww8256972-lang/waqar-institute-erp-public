@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.firestore.InstituteRepository
 import com.example.data.local.CachedStudentEntity
@@ -180,11 +181,11 @@ class StartupResilienceAndOemCompatTest {
         composeTestRule.onNodeWithTag("role_tab_student").assertIsDisplayed()
         composeTestRule.onNodeWithTag("role_tab_teacher").assertIsDisplayed()
         composeTestRule.onNodeWithTag("role_tab_parent").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("login_identifier_input").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("login_password_input").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("portal_credential_login_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_identifier_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_password_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("portal_credential_login_button").performScrollTo().assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("role_tab_student").performClick()
+        composeTestRule.onNodeWithTag("role_tab_student").performScrollTo().performClick()
         assertEquals(PortalRole.STUDENT, selectedRoleRef.get())
     }
 
