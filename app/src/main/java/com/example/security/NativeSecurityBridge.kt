@@ -45,43 +45,39 @@ object NativeSecurityBridge {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val FALLBACK_MASK_ALIAS = "wci_native_bridge_hw_mask_v1"
 
-    private val processEphemeralMask: ByteArray by lazy {
-        ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
-    }
-
     fun getHardwareDerivedKeyMask(): ByteArray {
-        if (nativeLoaded) {
-            val nativeMask = runCatching { deriveKeyMaterial() }.getOrNull()
-            if (nativeMask != null && nativeMask.isNotEmpty()) {
-                return nativeMask
+        val ks = java.security.KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val secretKey = (ks.getEntry(FALLBACK_MASK_ALIAS, null) as? java.security.KeyStore.SecretKeyEntry)?.secretKey
+            ?: javax.crypto.KeyGenerator.getInstance(
+                android.security.keystore.KeyProperties.KEY_ALGORITHM_HMAC_SHA256,
+                ANDROID_KEYSTORE
+            ).run {
+                init(
+                    android.security.keystore.KeyGenParameterSpec.Builder(
+                        FALLBACK_MASK_ALIAS,
+                        android.security.keystore.KeyProperties.PURPOSE_SIGN
+                    )
+                        .setKeySize(256)
+                        .setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256)
+                        .build()
+                )
+                generateKey()
             }
-        }
-        return runCatching {
-            val ks = java.security.KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val secretKey = (ks.getEntry(FALLBACK_MASK_ALIAS, null) as? java.security.KeyStore.SecretKeyEntry)?.secretKey
-                ?: run {
-                    val kg = javax.crypto.KeyGenerator.getInstance(
-                        android.security.keystore.KeyProperties.KEY_ALGORITHM_HMAC_SHA256,
-                        ANDROID_KEYSTORE
-                    )
-                    kg.init(
-                        android.security.keystore.KeyGenParameterSpec.Builder(
-                            FALLBACK_MASK_ALIAS,
-                            android.security.keystore.KeyProperties.PURPOSE_SIGN
-                        )
-                            .setKeySize(256)
-                            .build()
-                    )
-                    kg.generateKey()
-                }
-            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
-            mac.init(secretKey)
-            mac.doFinal(
-                "${android.os.Build.BOARD}|${android.os.Build.HARDWARE}|${android.os.Build.MODEL}"
-                    .toByteArray(Charsets.UTF_8)
-            )
+        val keyInfo = runCatching {
+            javax.crypto.SecretKeyFactory.getInstance(secretKey.algorithm, ANDROID_KEYSTORE)
+                .getKeySpec(secretKey, android.security.keystore.KeyInfo::class.java) as android.security.keystore.KeyInfo
         }.getOrElse {
-            processEphemeralMask.copyOf()
+            throw SecurityException("Unable to verify hardware-backed HMAC key.", it)
         }
+        @Suppress("DEPRECATION")
+        if (!keyInfo.isInsideSecureHardware) {
+            throw SecurityException("Hardware-backed HMAC key is unavailable; refusing an ephemeral mask.")
+        }
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(secretKey)
+        return mac.doFinal(
+            "${android.os.Build.BOARD}|${android.os.Build.HARDWARE}|${android.os.Build.MODEL}"
+                .toByteArray(Charsets.UTF_8)
+        )
     }
 }

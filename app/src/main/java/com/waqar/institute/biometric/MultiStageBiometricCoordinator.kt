@@ -118,6 +118,12 @@ object MultiStageBiometricCoordinator {
             val strikeCount: Int,
             val alertMessage: String
         ) : ExamProctoringVerdict()
+
+        data class VerificationRejected(
+            val studentId: String,
+            val reason: String,
+            val strikeCount: Int
+        ) : ExamProctoringVerdict()
     }
 
     /**
@@ -165,7 +171,12 @@ object MultiStageBiometricCoordinator {
             }
             return ExamProctoringVerdict.VerifiedPresence(studentId = cleanId, cosineSimilarity = sim)
         }
-        return ExamProctoringVerdict.VerifiedPresence(studentId = cleanId, cosineSimilarity = 1.0f)
+        val strikes = examViolationCountsByStudent.merge(cleanId, 1) { old, inc -> old + inc } ?: 1
+        return ExamProctoringVerdict.VerificationRejected(
+            studentId = cleanId,
+            reason = "Required 128-D face embeddings are missing or invalid.",
+            strikeCount = strikes
+        )
     }
 
     fun getExamProctoringStrikeCount(studentId: String): Int =

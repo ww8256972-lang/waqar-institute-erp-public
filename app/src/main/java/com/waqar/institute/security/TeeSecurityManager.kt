@@ -13,20 +13,23 @@ import java.security.KeyStore
 import java.util.Arrays
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * ARM TrustZone & Trusted Execution Environment (TEE) / StrongBox Hardware Security Manager.
  *
- * Implements hardware-backed `AndroidKeyStore` AES-256-GCM encryption combined with
- * native C++20 polymorphic code-segment key binding (`deriveTrustZoneBoundKeyMask`).
+ * Implements AndroidKeyStore AES-256-GCM encryption and hardware-backed HMAC derivation.
+ * Native rolling/code state is never treated as a hardware secret or cryptographic key.
  */
 @Keep
 object TeeSecurityManager {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val TEE_KEY_ALIAS = "wci_trustzone_tee_aes256_gcm_key_v1"
+    private const val HARDWARE_HMAC_KEY_ALIAS = "wci_tee_hardware_hmac_key_v1"
     private const val GCM_TAG_LENGTH_BITS = 128
     private var nativeLoaded = false
 
@@ -44,14 +47,39 @@ object TeeSecurityManager {
     }
 
     fun deriveHardwareBoundKey(seed: ByteArray): ByteArray {
-        if (nativeLoaded) {
-            val mask = runCatching { deriveTrustZoneBoundKeyMask(seed) }.getOrNull()
-            if (mask != null && mask.isNotEmpty()) return mask
+        require(seed.isNotEmpty()) { "Hardware key derivation requires non-empty input." }
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val key = (keyStore.getEntry(HARDWARE_HMAC_KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, ANDROID_KEYSTORE).run {
+                init(
+                    KeyGenParameterSpec.Builder(
+                        HARDWARE_HMAC_KEY_ALIAS,
+                        KeyProperties.PURPOSE_SIGN
+                    )
+                        .setKeySize(256)
+                        .setDigests(KeyProperties.DIGEST_SHA256)
+                        .build()
+                )
+                generateKey()
+            }
+        val keyInfo = runCatching {
+            SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+                .getKeySpec(key, KeyInfo::class.java) as KeyInfo
+        }.getOrElse {
+            throw SecurityException("Unable to verify hardware-backed HMAC key.", it)
         }
-        return java.security.MessageDigest.getInstance("SHA-256").digest(seed)
+        @Suppress("DEPRECATION")
+        if (!keyInfo.isInsideSecureHardware) {
+            throw SecurityException("Hardware-backed HMAC key is unavailable; refusing software derivation.")
+        }
+        return Mac.getInstance("HmacSHA256").run {
+            init(key)
+            doFinal(seed)
+        }
     }
 
     @Keep
+    @Deprecated("Native rolling state is obfuscation only and is not key material.")
     external fun deriveTrustZoneBoundKeyMask(hardwareSeed: ByteArray): ByteArray
 
     data class HardwareKeyAttestation(
@@ -163,8 +191,8 @@ object TeeSecurityManager {
     }
 
     /**
-     * Seals sensitive multi-tenant credentials or master keys using ARM TrustZone TEE AES-256-GCM
-     * authenticated with Additional Authenticated Data (AAD) derived from the native C++20 code segment.
+     * Seals sensitive multi-tenant credentials or master keys using AndroidKeyStore AES-256-GCM.
+     * Tenant context is bound as AAD; native rolling state is not part of the trust anchor.
      */
     fun encryptWithTrustZoneTee(
         context: Context,
@@ -173,11 +201,11 @@ object TeeSecurityManager {
     ): String {
         MemoryScrubberLifecycleObserver.registerSensitiveBytes(plaintext)
         val secretKey = getOrCreateTeeMasterKey(context)
-        val aadMask = resolveNativeBoundAad(tenantContextSeed.toByteArray(Charsets.UTF_8))
+        val aad = tenantContextSeed.toByteArray(Charsets.UTF_8)
 
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey)
-        cipher.updateAAD(aadMask)
+        cipher.updateAAD(aad)
         val iv = cipher.iv
         val ciphertext = cipher.doFinal(plaintext)
 
@@ -185,13 +213,12 @@ object TeeSecurityManager {
         payload[0] = iv.size.toByte()
         System.arraycopy(iv, 0, payload, 1, iv.size)
         System.arraycopy(ciphertext, 0, payload, 1 + iv.size, ciphertext.size)
-        Arrays.fill(aadMask, 0.toByte())
+        Arrays.fill(aad, 0.toByte())
         return Base64.encodeToString(payload, Base64.NO_WRAP)
     }
 
     /**
-     * Unseals a TrustZone TEE AES-256-GCM payload, verifying both the 128-bit GCM authentication tag
-     * and the native C++20 AAD binding.
+     * Unseals an AndroidKeyStore AES-256-GCM payload, verifying its 128-bit tag and tenant AAD.
      */
     fun decryptWithTrustZoneTee(
         context: Context,
@@ -200,7 +227,7 @@ object TeeSecurityManager {
     ): ByteArray {
         val raw = Base64.decode(encodedPayload, Base64.NO_WRAP)
         val secretKey = getOrCreateTeeMasterKey(context)
-        val aadMask = resolveNativeBoundAad(tenantContextSeed.toByteArray(Charsets.UTF_8))
+        val aad = tenantContextSeed.toByteArray(Charsets.UTF_8)
 
         val ivLen = raw[0].toInt() and 0xFF
         val iv = raw.copyOfRange(1, 1 + ivLen)
@@ -208,22 +235,10 @@ object TeeSecurityManager {
 
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
-        cipher.updateAAD(aadMask)
+        cipher.updateAAD(aad)
         val decrypted = cipher.doFinal(cipherBytes)
-        Arrays.fill(aadMask, 0.toByte())
+        Arrays.fill(aad, 0.toByte())
         MemoryScrubberLifecycleObserver.registerSensitiveBytes(decrypted)
         return decrypted
-    }
-
-    private fun resolveNativeBoundAad(rawAad: ByteArray): ByteArray {
-        val nativeMask = if (nativeLoaded) {
-            runCatching { deriveTrustZoneBoundKeyMask(rawAad) }.getOrNull()
-        } else {
-            null
-        }
-        if (nativeMask == null || nativeMask.isEmpty()) return rawAad
-        return ByteArray(rawAad.size) { idx ->
-            (rawAad[idx].toInt() xor nativeMask[idx % nativeMask.size].toInt()).toByte()
-        }
     }
 }

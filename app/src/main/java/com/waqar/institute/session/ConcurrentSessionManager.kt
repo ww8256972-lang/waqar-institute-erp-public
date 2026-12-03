@@ -64,9 +64,10 @@ object ConcurrentSessionManager {
         if (_sessionExpiredMessage.value != null || SessionManager.sessionForceLogoutEvent.value != null) {
             return false
         }
+        if (!SessionManager.hasValidLocalSession(context)) return false
         val normalized = username.trim().lowercase().replace(Regex("[^a-z0-9_\\-.]"), "_")
         val cached = subMsSessionCache[normalized]
-            ?: return SessionManager.hasValidLocalSession(context)
+            ?: return true
         val localDeviceId = resolveHardwareDeviceId(context)
         return cached.activeDeviceId == localDeviceId
     }

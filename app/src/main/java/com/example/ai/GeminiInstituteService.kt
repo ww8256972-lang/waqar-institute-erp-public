@@ -284,6 +284,9 @@ class GeminiInstituteService(
             )
             emit(secErr.message)
             proxyHandledWithTerminalMessage = true
+        } catch (incomplete: OpenAiCloudFunctionSseClient.IncompleteSseResponseException) {
+            accumulated.setLength(0)
+            throw incomplete
         } catch (rateErr: OpenAiCloudFunctionSseClient.ProxyRateLimitException) {
             emit(rateErr.message)
             proxyHandledWithTerminalMessage = true

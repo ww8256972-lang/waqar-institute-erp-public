@@ -1,13 +1,35 @@
 package com.example
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.example.auth.Argon2CredentialHasher
 import com.example.security.Rfc6238TotpValidator
+import com.waqar.institute.data.sync.IdempotentSyncManager
+import com.google.firebase.Timestamp
+import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class RemediationVerificationTest {
+
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        IdempotentSyncManager.clearPendingMutationsForTests(context)
+    }
+
+    @After
+    fun tearDown() {
+        IdempotentSyncManager.clearPendingMutationsForTests(context)
+    }
 
     @Test
     fun argon2id_hashesAndVerifiesPassword_andRejectsWrongPassword() {
@@ -238,19 +260,28 @@ class RemediationVerificationTest {
         val digestB = com.waqar.institute.data.sync.IdempotentSyncManager.canonicalPayloadDigest(payloadB)
         assertEquals(digestA, digestB)
 
-        val tokenNewer = com.waqar.institute.data.sync.IdempotentSyncManager.enqueueIdempotentMutation(
+        val tokenNewer = IdempotentSyncManager.enqueueIdempotentMutation(
+            context = context,
             collectionPath = "fees",
             documentId = "fee_901",
-            payload = mapOf("id" to "fee_901", "paidAmountPaise" to 1200000L, "status" to "PAID"),
+            payload = mapOf(
+                "id" to "fee_901",
+                "paidAmountPaise" to 1200000L,
+                "status" to "PAID",
+                "createdAt" to Timestamp(java.util.Date(1_000L))
+            ),
             mutationTimestampMs = 2_000L
         )
+        assertEquals(1, IdempotentSyncManager.pendingMutationCountForTests(context))
         // Stale out-of-order mutation (timestamp 1_500L < 2_000L) must NOT overwrite the newer queued mutation
-        val tokenStale = com.waqar.institute.data.sync.IdempotentSyncManager.enqueueIdempotentMutation(
+        val tokenStale = IdempotentSyncManager.enqueueIdempotentMutation(
+            context = context,
             collectionPath = "fees",
             documentId = "fee_901",
             payload = mapOf("id" to "fee_901", "paidAmountPaise" to 600000L, "status" to "PARTIAL"),
             mutationTimestampMs = 1_500L
         )
         assertEquals(tokenNewer, tokenStale)
+        assertEquals(1, IdempotentSyncManager.pendingMutationCountForTests(context))
     }
 }

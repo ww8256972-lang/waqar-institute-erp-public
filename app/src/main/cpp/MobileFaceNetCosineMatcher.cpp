@@ -20,13 +20,14 @@ void normalizeL2Vector(float* vec, size_t len) noexcept {
 
 // Aadhaar-Standard Cosine Similarity: cos(theta) = (A . B) / (||A|| * ||B||)
 float computeCosineSimilarity128D(const float* vecA, const float* vecB, size_t len) noexcept {
-    if (vecA == nullptr || vecB == nullptr || len == 0) return 0.0f;
+    if (vecA == nullptr || vecB == nullptr || len != 128) return 0.0f;
     double dot = 0.0;
     double normA = 0.0;
     double normB = 0.0;
     for (size_t i = 0; i < len; ++i) {
         double a = static_cast<double>(vecA[i]);
         double b = static_cast<double>(vecB[i]);
+        if (!std::isfinite(a) || !std::isfinite(b)) return 0.0f;
         dot += a * b;
         normA += a * a;
         normB += b * b;
@@ -52,8 +53,8 @@ Java_com_waqar_institute_biometric_FaceBiometricVerificationEngine_nativeCompute
     if (env == nullptr || liveVec == nullptr || enrolledVec == nullptr) return 0.0f;
     jsize lenA = env->GetArrayLength(liveVec);
     jsize lenB = env->GetArrayLength(enrolledVec);
-    jsize len = (lenA < lenB) ? lenA : lenB;
-    if (len <= 0 || len > 16384) return 0.0f;
+    if (lenA != lenB || lenA != 128) return 0.0f;
+    const jsize len = lenA;
     std::vector<float> bufA(static_cast<size_t>(len));
     std::vector<float> bufB(static_cast<size_t>(len));
     env->GetFloatArrayRegion(liveVec, 0, len, bufA.data());
@@ -77,7 +78,7 @@ Java_com_waqar_institute_biometric_FaceBiometricVerificationEngine_nativeNormali
     jfloatArray rawVec) {
     if (env == nullptr || rawVec == nullptr) return env != nullptr ? env->NewFloatArray(0) : nullptr;
     jsize len = env->GetArrayLength(rawVec);
-    if (len <= 0 || len > 16384) return env->NewFloatArray(0);
+    if (len != 128) return env->NewFloatArray(0);
     std::vector<float> buf(static_cast<size_t>(len));
     env->GetFloatArrayRegion(rawVec, 0, len, buf.data());
     if (env->ExceptionCheck()) {

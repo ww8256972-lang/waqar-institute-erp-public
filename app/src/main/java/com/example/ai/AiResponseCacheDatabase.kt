@@ -85,10 +85,10 @@ abstract class AiResponseCacheDatabase : RoomDatabase() {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE?.let { return@synchronized it }
                 val appCtx = context.applicationContext ?: context
-                val instance = runCatching {
+                val passphraseBytes = HardwareKeystoreVault.getOrCreateSqlCipherPassphrase(appCtx)
+                val passphraseCopy = passphraseBytes.copyOf()
+                val instance = try {
                     System.loadLibrary("sqlcipher")
-                    val passphraseBytes = HardwareKeystoreVault.getOrCreateSqlCipherPassphrase(appCtx)
-                    val passphraseCopy = passphraseBytes.copyOf()
                     val supportFactory = SupportOpenHelperFactory(passphraseCopy)
                     val encryptedDb = Room.databaseBuilder(
                         appCtx,
@@ -98,14 +98,9 @@ abstract class AiResponseCacheDatabase : RoomDatabase() {
                         .openHelperFactory(supportFactory)
                         .build()
                     encryptedDb.openHelper.writableDatabase
-                    Arrays.fill(passphraseBytes, 0.toByte())
                     encryptedDb
-                }.getOrElse {
-                    Room.databaseBuilder(
-                        appCtx,
-                        AiResponseCacheDatabase::class.java,
-                        "waqar_ai_tutor_cache_local.db"
-                    ).build()
+                } finally {
+                    Arrays.fill(passphraseBytes, 0.toByte())
                 }
                 INSTANCE = instance
                 instance
@@ -366,6 +361,7 @@ object AiLocalCacheRepository {
                     if (queryTokens.size >= 2) {
                         val snap = db.collection(SHARED_CACHE_COLLECTION)
                             .whereEqualTo("featureType", featureType.trim().uppercase())
+                            .whereEqualTo("ownerUid", currentUser.uid)
                             .limit(35)
                             .get()
                             .await()
@@ -467,12 +463,13 @@ object AiLocalCacheRepository {
         if (writeToSharedFirestore && !android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    if (FirebaseAuth.getInstance().currentUser == null) return@runCatching
+                    val currentUser = FirebaseAuth.getInstance().currentUser ?: return@runCatching
                     val db = InstituteRepository.getConfiguredFirestore(ctx)
                     val payload = hashMapOf<String, Any>(
                         "promptHash" to canonicalHash,
                         "featureType" to featureType.trim().uppercase(),
                         "languageCode" to languageCode.trim().uppercase(),
+                        "ownerUid" to currentUser.uid,
                         "canonicalPrompt" to canonicalizePrompt(featureType, languageCode, prompt).take(1000),
                         "promptText" to prompt.trim().take(1000),
                         "responseText" to responseText.take(8000),

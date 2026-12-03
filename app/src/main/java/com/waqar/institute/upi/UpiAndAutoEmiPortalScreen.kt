@@ -474,8 +474,10 @@ private fun AdminUpiAndAutoEmiCommandSection(
                                 onSigned = { sig ->
                                     viewModel.adminApproveUpiTransaction(txn, biometricActionSignatureHex = sig.signatureHex)
                                 },
-                                onFallback = { sig ->
-                                    viewModel.adminApproveUpiTransaction(txn, biometricActionSignatureHex = sig.signatureHex)
+                                onFailure = { message ->
+                                    approvalHostActivity?.let {
+                                        android.widget.Toast.makeText(it, message, android.widget.Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             )
                         },

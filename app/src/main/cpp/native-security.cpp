@@ -47,9 +47,6 @@ namespace {
 static std::atomic<bool> g_tamperDetected{false};
 static std::atomic<bool> gHighSecurityExamMode{false};
 static std::atomic<uint64_t> gBaselineTextSegmentChecksum{0ULL};
-static std::atomic<uint32_t> gBaselineDexCrc32{0U};
-static std::array<char, 65> gBaselineApkDigestHex{};
-static std::atomic<bool> gBaselineApkDigestSet{false};
 
 // ============================================================================
 // DIRECT LINUX KERNEL SYSCALL WRAPPERS (DEFEATS MT MANAGER libc.so IO-REDIRECT)
@@ -538,9 +535,6 @@ bool verifyApkDexAndSignatureDigest(const char* apkPath, bool isDebuggableBuild)
         return false;
     }
 
-    Sha256Context shaCtx{};
-    sha256Init(shaCtx);
-
     bool foundClassesDex = false;
     bool foundManifest = false;
     bool foundMetaInfCert = false;
@@ -557,7 +551,6 @@ bool verifyApkDexAndSignatureDigest(const char* apkPath, bool isDebuggableBuild)
         ssize_t readTail = raw_sys_read(fd, tailBuf.data(), tailBuf.size()); // <=64 KB tail chunk
         if (readTail > 0) {
             const size_t readLen = static_cast<size_t>(readTail);
-            sha256Update(shaCtx, tailBuf.data(), readLen);
             if (bufferContainsBytes(tailBuf.data(), readLen, "APK Sig Block 42", 16)) {
                 foundV2SigBlock = true;
             }
@@ -579,7 +572,6 @@ bool verifyApkDexAndSignatureDigest(const char* apkPath, bool isDebuggableBuild)
                             if (raw_sys_read(fd, magic16, 16) == 16) {
                                 if (std::memcmp(magic16, "APK Sig Block 42", 16) == 0) {
                                     foundV2SigBlock = true;
-                                    sha256Update(shaCtx, magic16, 16);
                                 }
                             }
                         }
@@ -624,39 +616,30 @@ bool verifyApkDexAndSignatureDigest(const char* apkPath, bool isDebuggableBuild)
             std::string entryName(reinterpret_cast<const char*>(cdBuf.data() + off + 46), nameLen);
             if (entryName == "classes.dex") {
                 foundClassesDex = true;
-                sha256Update(shaCtx, cdBuf.data() + off, 46u + nameLen);
-                if (entryCrc32 != 0U) {
-                    uint32_t expectedBaseline = 0U;
-                    if (!gBaselineDexCrc32.compare_exchange_strong(expectedBaseline, entryCrc32)) {
-                        if (expectedBaseline != entryCrc32) {
-                            raw_sys_close(fd);
-                            g_tamperDetected.store(true, std::memory_order_release);
-                            return false;
-                        }
+                const char* pinnedDexHex = WCI_EXPECTED_DEX_CRC32;
+                if (!isDebuggableBuild && pinnedDexHex != nullptr && pinnedDexHex[0] != '\0') {
+                    if (std::strlen(pinnedDexHex) != 8) {
+                        raw_sys_close(fd);
+                        return false;
                     }
-                    const char* pinnedDexHex = WCI_EXPECTED_DEX_CRC32;
-                    if (!isDebuggableBuild && pinnedDexHex != nullptr && std::strlen(pinnedDexHex) == 8) {
-                        char actualDexHex[9] = {0};
-                        std::snprintf(actualDexHex, sizeof(actualDexHex), "%08x", entryCrc32);
-                        uint8_t dexDiff = 0;
-                        for (int di = 0; di < 8; ++di) {
-                            dexDiff |= static_cast<uint8_t>(actualDexHex[di] ^ pinnedDexHex[di]);
-                        }
-                        if (dexDiff != 0) {
-                            raw_sys_close(fd);
-                            g_tamperDetected.store(true, std::memory_order_release);
-                            return false;
-                        }
+                    char actualDexHex[9] = {0};
+                    std::snprintf(actualDexHex, sizeof(actualDexHex), "%08x", entryCrc32);
+                    uint8_t dexDiff = 0;
+                    for (int di = 0; di < 8; ++di) {
+                        dexDiff |= static_cast<uint8_t>(actualDexHex[di] ^ pinnedDexHex[di]);
+                    }
+                    if (dexDiff != 0) {
+                        raw_sys_close(fd);
+                        g_tamperDetected.store(true, std::memory_order_release);
+                        return false;
                     }
                 }
             } else if (entryName == "AndroidManifest.xml") {
                 foundManifest = true;
-                sha256Update(shaCtx, cdBuf.data() + off, 46u + nameLen);
             } else if (entryName.rfind("META-INF/", 0) == 0 &&
                        (entryName.ends_with(".RSA") || entryName.ends_with(".EC") ||
                         entryName.ends_with(".DSA") || entryName.ends_with(".SF"))) {
                 foundMetaInfCert = true;
-                sha256Update(shaCtx, cdBuf.data() + off, 46u + nameLen);
             }
 
             off = nextOff;
@@ -670,31 +653,8 @@ bool verifyApkDexAndSignatureDigest(const char* apkPath, bool isDebuggableBuild)
         return false;
     }
 
-    uint8_t digest[32] = {0};
-    sha256Final(shaCtx, digest);
-
-    char computedHex[65] = {0};
-    for (int i = 0; i < 32; ++i) {
-        std::snprintf(computedHex + (i * 2), 3, "%02x", digest[i]);
-    }
-    secureZeroMemory(digest, sizeof(digest));
-
-    // Bind first verified runtime APK digest to defeat runtime APK swap / TOCTOU bypass
-    bool expectedSet = false;
-    if (gBaselineApkDigestSet.compare_exchange_strong(expectedSet, true)) {
-        std::memcpy(gBaselineApkDigestHex.data(), computedHex, 65);
-        return true;
-    }
-
-    uint8_t runtimeDiff = 0;
-    for (int i = 0; i < 64; ++i) {
-        runtimeDiff |= static_cast<uint8_t>(computedHex[i] ^ gBaselineApkDigestHex[i]);
-    }
-    if (runtimeDiff != 0) {
-        return false;
-    }
-
-    // On debug builds signed with debug key or release builds with verified v2/v3 signature & unchanged runtime digest:
+    // The pinned certificate is checked independently through PackageManager below; never trust a
+    // digest computed from the first APK observed in this process as an integrity baseline.
     return isDebuggableBuild || foundV2SigBlock || foundMetaInfCert;
 }
 
@@ -775,8 +735,47 @@ void startPtraceDebuggerWatchdogThread() noexcept {
     }
 }
 
+static bool verifyPinnedSigningMetadata(JNIEnv* env, jobject context) noexcept {
+    jclass bridgeClass = env->FindClass("com/waqar/institute/security/NativeSecurityBridge");
+    if (bridgeClass == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return false;
+    }
+    jfieldID instanceField = env->GetStaticFieldID(
+        bridgeClass,
+        "INSTANCE",
+        "Lcom/waqar/institute/security/NativeSecurityBridge;"
+    );
+    jmethodID verifyPinnedIntegrity = env->GetMethodID(
+        bridgeClass,
+        "verifyNativePinnedApkIntegrity",
+        "(Landroid/content/Context;)Z"
+    );
+    if (instanceField == nullptr || verifyPinnedIntegrity == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(bridgeClass);
+        return false;
+    }
+
+    jobject bridge = env->GetStaticObjectField(bridgeClass, instanceField);
+    if (bridge == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (bridge != nullptr) env->DeleteLocalRef(bridge);
+        env->DeleteLocalRef(bridgeClass);
+        return false;
+    }
+
+    const bool intact =
+        env->CallBooleanMethod(bridge, verifyPinnedIntegrity, context) == JNI_TRUE && !env->ExceptionCheck();
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(bridge);
+    env->DeleteLocalRef(bridgeClass);
+    return intact;
+}
+
 static bool verifyApkWithContext(JNIEnv* env, jobject context) noexcept {
     if (env == nullptr || context == nullptr) return false;
+    if (!verifyPinnedSigningMetadata(env, context)) return false;
 
     jclass contextClass = env->GetObjectClass(context);
     if (contextClass == nullptr) {
@@ -842,45 +841,6 @@ static bool verifyApkWithContext(JNIEnv* env, jobject context) noexcept {
     return intact;
 }
 
-static jbyteArray computeHardwareBoundKeyMask(JNIEnv* env, jbyteArray hardwareSeed) noexcept {
-    if (env == nullptr) return nullptr;
-    Sha256Context ctx{};
-    sha256Init(ctx);
-
-    if (hardwareSeed != nullptr) {
-        jsize seedLen = env->GetArrayLength(hardwareSeed);
-        if (seedLen > 0 && seedLen <= 1048576) {
-            std::vector<jbyte> seedBytes(static_cast<size_t>(seedLen));
-            env->GetByteArrayRegion(hardwareSeed, 0, seedLen, seedBytes.data());
-            if (env->ExceptionCheck()) {
-                env->ExceptionClear();
-                secureZeroMemory(seedBytes.data(), seedBytes.size());
-                return env->NewByteArray(0);
-            }
-            sha256Update(ctx, reinterpret_cast<const uint8_t*>(seedBytes.data()), static_cast<size_t>(seedLen));
-            secureZeroMemory(seedBytes.data(), seedBytes.size());
-        }
-    }
-
-    uint64_t codeDigest = computeCodeSegmentChecksum();
-    uint64_t polyState = gPolymorphicRollingKey.load(std::memory_order_relaxed);
-    uint8_t digestBytes[8];
-    std::memcpy(digestBytes, &codeDigest, sizeof(codeDigest));
-    sha256Update(ctx, digestBytes, sizeof(codeDigest));
-    std::memcpy(digestBytes, &polyState, sizeof(polyState));
-    sha256Update(ctx, digestBytes, sizeof(polyState));
-
-    uint8_t derived[32] = {0};
-    sha256Final(ctx, derived);
-
-    jbyteArray outArray = env->NewByteArray(32);
-    if (outArray != nullptr) {
-        env->SetByteArrayRegion(outArray, 0, 32, reinterpret_cast<const jbyte*>(derived));
-    }
-    secureZeroMemory(derived, sizeof(derived));
-    return outArray;
-}
-
 // ============================================================================
 // HIDDEN INTERNAL JNI IMPLEMENTATIONS REGISTERED VIA RegisterNatives IN JNI_OnLoad
 // ============================================================================
@@ -897,10 +857,10 @@ static jbyteArray JNICALL native_deriveKeyMaterial(JNIEnv* env, jobject /* thizO
     if (env == nullptr) return nullptr;
     if (g_tamperDetected.load(std::memory_order_acquire) || scanKernelMapsAndTracerForHooks(true)) {
         g_tamperDetected.store(true, std::memory_order_release);
-        // Poison key material if MT Manager or Frida is detected so SQLCipher & Tink fail closed!
-        return env->NewByteArray(32);
+        return env->NewByteArray(0);
     }
-    return computeHardwareBoundKeyMask(env, nullptr);
+    // No hardware-backed input is supplied to this legacy no-argument API, so return no key material.
+    return env->NewByteArray(0);
 }
 
 static void JNICALL native_startDebuggerWatchdog(JNIEnv* /* env */, jobject /* thiz */) {
@@ -928,12 +888,14 @@ static jint JNICALL native_evaluateNativeRaspFlags(JNIEnv* /* env */, jobject /*
 }
 
 static jbyteArray JNICALL native_deriveTrustZoneBoundKeyMask(JNIEnv* env, jobject /* thiz */, jbyteArray hardwareSeed) {
+    (void) hardwareSeed;
     if (env == nullptr) return nullptr;
     if (g_tamperDetected.load(std::memory_order_acquire) || scanKernelMapsAndTracerForHooks(true)) {
         g_tamperDetected.store(true, std::memory_order_release);
-        return env->NewByteArray(32);
+        return env->NewByteArray(0);
     }
-    return computeHardwareBoundKeyMask(env, hardwareSeed);
+    // Code-derived rolling state is obfuscation, not a TEE secret; never expose it as key material.
+    return env->NewByteArray(0);
 }
 
 static void JNICALL native_setUiFrameBusy(JNIEnv* /* env */, jobject /* thiz */, jboolean busy) {

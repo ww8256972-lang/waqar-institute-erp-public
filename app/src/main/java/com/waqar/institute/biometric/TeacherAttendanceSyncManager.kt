@@ -153,6 +153,7 @@ object TeacherAttendanceSyncManager {
                         markedByUid = profile.uid
                     )
                 com.waqar.institute.data.sync.IdempotentSyncManager.enqueueIdempotentMutation(
+                    context = context.applicationContext,
                     collectionPath = "teacherAttendance",
                     documentId = teacherAttendanceDocId,
                     payload = teacherAttendancePayload

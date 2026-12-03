@@ -1,5 +1,7 @@
 package com.waqar.institute.data.sync
 
+import android.content.Context
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.waqar.institute.ui.state.EnterprisePortalIntent
@@ -9,8 +11,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentLinkedQueue
 
 data class IdempotentMutationOperation(
     val idempotencyKey: String,
@@ -31,7 +34,9 @@ data class IdempotentMutationOperation(
 object IdempotentSyncManager {
 
     private const val MAX_FIRESTORE_BATCH_OPS = 450
-    private val queue = ConcurrentLinkedQueue<IdempotentMutationOperation>()
+    private const val PENDING_MUTATIONS_KEY = "idempotent_sync_pending_mutations_v1"
+    private const val JSON_TYPE_KEY = "__wci_sync_type"
+    private val queueLock = Any()
     private val flushMutex = Mutex()
 
     fun generateIdempotencyToken(
@@ -58,6 +63,7 @@ object IdempotentSyncManager {
     }
 
     fun enqueueIdempotentMutation(
+        context: Context,
         collectionPath: String,
         documentId: String,
         payload: Map<String, Any?>,
@@ -66,72 +72,175 @@ object IdempotentSyncManager {
         val cleanPayload = payload.filterKeys { it != "idempotencyToken" && it != "updatedAt" }
         val payloadHash = canonicalPayloadDigest(cleanPayload)
         val token = generateIdempotencyToken(collectionPath, documentId, payloadHash)
+        val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext)
 
-        // Conflict resolution: only supersede an existing queued mutation for the same document
-        // if the incoming mutation timestamp is >= the existing queued mutation's timestamp.
-        val existing = queue.firstOrNull {
-            it.collectionPath == collectionPath && it.documentId == documentId
-        }
-        if (existing != null && mutationTimestampMs < existing.createdAtEpochMs) {
-            return existing.idempotencyKey
-        }
-        queue.removeAll { it.collectionPath == collectionPath && it.documentId == documentId }
-        queue.offer(
-            IdempotentMutationOperation(
+        synchronized(queueLock) {
+            val queued = loadQueue(prefs)
+            val existing = queued.firstOrNull {
+                it.collectionPath == collectionPath && it.documentId == documentId
+            }
+            if (existing != null && mutationTimestampMs < existing.createdAtEpochMs) {
+                return existing.idempotencyKey
+            }
+            val updatedQueue = queued.filterNot {
+                it.collectionPath == collectionPath && it.documentId == documentId
+            } + IdempotentMutationOperation(
                 idempotencyKey = token,
                 collectionPath = collectionPath,
                 documentId = documentId,
                 payload = cleanPayload,
                 createdAtEpochMs = mutationTimestampMs
             )
-        )
-        ReactiveUdfStateFlowManager.dispatch(
-            EnterprisePortalIntent.UpdatePendingMutations(queue.size)
-        )
+            persistQueue(prefs, updatedQueue)
+            ReactiveUdfStateFlowManager.dispatch(
+                EnterprisePortalIntent.UpdatePendingMutations(updatedQueue.size)
+            )
+        }
         return token
     }
 
     suspend fun flushPendingMutations(
-        firestore: FirebaseFirestore = com.example.data.firestore.InstituteRepository.getConfiguredFirestore()
+        context: Context,
+        firestore: FirebaseFirestore =
+            com.example.data.firestore.InstituteRepository.getConfiguredFirestore(context.applicationContext)
     ): Int = withContext(Dispatchers.IO) {
         flushMutex.withLock {
-            if (queue.isEmpty()) return@withLock 0
-            var committed = 0
-            val snapshot = mutableListOf<IdempotentMutationOperation>()
-            while (true) {
-                val next = queue.poll() ?: break
-                snapshot.add(next)
-            }
-            val chunks = snapshot.chunked(MAX_FIRESTORE_BATCH_OPS)
-            for (chunkIndex in chunks.indices) {
-                val chunk = chunks[chunkIndex]
-                val ok = runCatching {
+            val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext)
+            try {
+                val snapshot = synchronized(queueLock) { loadQueue(prefs) }
+                var committed = 0
+                for (chunk in snapshot.chunked(MAX_FIRESTORE_BATCH_OPS)) {
                     val batch = firestore.batch()
                     chunk.forEach { op ->
                         val ref = firestore.collection(op.collectionPath).document(op.documentId)
-                        batch.set(ref, op.payload, SetOptions.merge())
+                        batch.set(
+                            ref,
+                            op.payload + ("idempotencyToken" to op.idempotencyKey),
+                            SetOptions.merge()
+                        )
                     }
                     batch.commit().await()
                     committed += chunk.size
-                    true
-                }.getOrDefault(false)
-                if (!ok) {
-                    // Re-queue remaining failed chunks in order
-                    for (remainingIdx in chunkIndex until chunks.size) {
-                        chunks[remainingIdx].forEach { queue.offer(it) }
+                    synchronized(queueLock) {
+                        val committedKeys = chunk.mapTo(hashSetOf()) { it.idempotencyKey }
+                        val remaining = loadQueue(prefs).filterNot { it.idempotencyKey in committedKeys }
+                        persistQueue(prefs, remaining)
                     }
-                    break
+                }
+                if (committed > 0) {
+                    ReactiveUdfStateFlowManager.dispatch(
+                        EnterprisePortalIntent.MarkBackgroundSyncCompleted(System.currentTimeMillis())
+                    )
+                }
+                committed
+            } finally {
+                synchronized(queueLock) {
+                    ReactiveUdfStateFlowManager.dispatch(
+                        EnterprisePortalIntent.UpdatePendingMutations(loadQueue(prefs).size)
+                    )
                 }
             }
-            if (committed > 0) {
-                ReactiveUdfStateFlowManager.dispatch(
-                    EnterprisePortalIntent.MarkBackgroundSyncCompleted(System.currentTimeMillis())
+        }
+    }
+
+    private fun loadQueue(prefs: android.content.SharedPreferences): List<IdempotentMutationOperation> {
+        val raw = prefs.getString(PENDING_MUTATIONS_KEY, "[]") ?: "[]"
+        return try {
+            val json = JSONArray(raw)
+            List(json.length()) { index ->
+                val operation = json.getJSONObject(index)
+                val payload = decodeValue(operation.getJSONObject("payload")) as? Map<String, Any?>
+                    ?: throw IllegalStateException("Persisted sync mutation payload is not an object.")
+                IdempotentMutationOperation(
+                    idempotencyKey = operation.getString("idempotencyKey"),
+                    collectionPath = operation.getString("collectionPath"),
+                    documentId = operation.getString("documentId"),
+                    payload = payload,
+                    createdAtEpochMs = operation.getLong("createdAtEpochMs")
                 )
             }
-            ReactiveUdfStateFlowManager.dispatch(
-                EnterprisePortalIntent.UpdatePendingMutations(queue.size)
-            )
-            committed
+        } catch (error: Exception) {
+            throw IllegalStateException("Unable to read encrypted pending sync mutations.", error)
         }
+    }
+
+    private fun persistQueue(
+        prefs: android.content.SharedPreferences,
+        queue: List<IdempotentMutationOperation>
+    ) {
+        val json = JSONArray().apply {
+            queue.forEach { operation ->
+                put(
+                    JSONObject()
+                        .put("idempotencyKey", operation.idempotencyKey)
+                        .put("collectionPath", operation.collectionPath)
+                        .put("documentId", operation.documentId)
+                        .put("payload", encodeValue(operation.payload))
+                        .put("createdAtEpochMs", operation.createdAtEpochMs)
+                )
+            }
+        }
+        if (!prefs.edit().putString(PENDING_MUTATIONS_KEY, json.toString()).commit()) {
+            throw IllegalStateException("Unable to persist encrypted pending sync mutations.")
+        }
+    }
+
+    private fun encodeValue(value: Any?): Any = when (value) {
+        null -> JSONObject.NULL
+        is Timestamp -> JSONObject()
+            .put(JSON_TYPE_KEY, "timestamp")
+            .put("seconds", value.seconds)
+            .put("nanoseconds", value.nanoseconds)
+        is Map<*, *> -> {
+            val entries = JSONObject()
+            value.forEach { (key, entryValue) ->
+                require(key is String) { "Sync payload map keys must be strings." }
+                entries.put(key, encodeValue(entryValue))
+            }
+            JSONObject().put(JSON_TYPE_KEY, "map").put("entries", entries)
+        }
+        is Iterable<*> -> JSONObject().put(
+            JSON_TYPE_KEY,
+            "list"
+        ).put("values", JSONArray().apply { value.forEach { put(encodeValue(it)) } })
+        is Array<*> -> JSONObject().put(
+            JSON_TYPE_KEY,
+            "list"
+        ).put("values", JSONArray().apply { value.forEach { put(encodeValue(it)) } })
+        is String, is Number, is Boolean -> value
+        else -> throw IllegalArgumentException("Unsupported encrypted sync payload value: ${value::class.java.name}")
+    }
+
+    private fun decodeValue(value: Any?): Any? = when (value) {
+        JSONObject.NULL -> null
+        is JSONObject -> when (value.getString(JSON_TYPE_KEY)) {
+            "timestamp" -> Timestamp(value.getLong("seconds"), value.getInt("nanoseconds"))
+            "map" -> {
+                val entries = value.getJSONObject("entries")
+                buildMap {
+                    val keys = entries.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        put(key, decodeValue(entries.get(key)))
+                    }
+                }
+            }
+            "list" -> {
+                val values = value.getJSONArray("values")
+                List(values.length()) { decodeValue(values.get(it)) }
+            }
+            else -> throw IllegalStateException("Unknown persisted sync payload value type.")
+        }
+        else -> value
+    }
+
+    internal fun pendingMutationCountForTests(context: Context): Int {
+        val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext)
+        return synchronized(queueLock) { loadQueue(prefs).size }
+    }
+
+    internal fun clearPendingMutationsForTests(context: Context) {
+        val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext)
+        synchronized(queueLock) { persistQueue(prefs, emptyList()) }
     }
 }

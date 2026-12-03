@@ -499,14 +499,14 @@ fun SecurityBackupSettingsModuleScreen(
                                         canonicalPayload = "admin_cred_rotation|${u.trim().lowercase()}",
                                         onSigned = { sig ->
                                             viewModel.rotateAdminPortalCredentials(currentP, u, p, confirm, sig.signatureHex)
+                                            adminCurrentPassword = ""
+                                            adminNewPassword = ""
+                                            adminConfirmPassword = ""
                                         },
-                                        onFallback = { sig ->
-                                            viewModel.rotateAdminPortalCredentials(currentP, u, p, confirm, sig.signatureHex)
+                                        onFailure = { message ->
+                                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                                         }
                                     )
-                                    adminCurrentPassword = ""
-                                    adminNewPassword = ""
-                                    adminConfirmPassword = ""
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 testTag = "save_admin_credentials_button"
@@ -1284,14 +1284,14 @@ fun SecurityBackupSettingsModuleScreen(
                                         canonicalPayload = "admin_cred_rotation|${u.trim().lowercase()}",
                                         onSigned = { sig ->
                                             viewModel.rotateAdminPortalCredentials(currentP, u, p, confirm, sig.signatureHex)
+                                            adminCurrentPassword = ""
+                                            adminNewPassword = ""
+                                            adminConfirmPassword = ""
                                         },
-                                        onFallback = { sig ->
-                                            viewModel.rotateAdminPortalCredentials(currentP, u, p, confirm, sig.signatureHex)
+                                        onFailure = { message ->
+                                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                                         }
                                     )
-                                    adminCurrentPassword = ""
-                                    adminNewPassword = ""
-                                    adminConfirmPassword = ""
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 testTag = "settings_save_admin_credentials_button"

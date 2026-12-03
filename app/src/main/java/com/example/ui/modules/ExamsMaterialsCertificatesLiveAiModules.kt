@@ -1132,15 +1132,8 @@ fun ExamsMaterialsCertificatesModuleScreen(
                                         biometricActionSignatureHex = sig.signatureHex
                                     )
                                 },
-                                onFallback = { sig ->
-                                    viewModel.issueCertificate(
-                                        certType = "COMPLETION",
-                                        studentId = model.studentId,
-                                        studentName = model.studentName,
-                                        courseName = model.courseTitle,
-                                        grade = model.grade,
-                                        biometricActionSignatureHex = sig.signatureHex
-                                    )
+                                onFailure = { message ->
+                                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                                 }
                             )
                         },
@@ -1938,20 +1931,12 @@ fun ExamsMaterialsCertificatesModuleScreen(
                                     enrollmentNo = rNo,
                                     biometricActionSignatureHex = sig.signatureHex
                                 )
+                                showIssueCertificate = false
                             },
-                            onFallback = { sig ->
-                                viewModel.issueCertificate(
-                                    certType = cType,
-                                    studentId = matchedId,
-                                    studentName = sName,
-                                    courseName = cName,
-                                    grade = cGrade,
-                                    enrollmentNo = rNo,
-                                    biometricActionSignatureHex = sig.signatureHex
-                                )
+                            onFailure = { message ->
+                                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                             }
                         )
-                        showIssueCertificate = false
                     }
                 )
             },

@@ -300,21 +300,34 @@ Java_com_waqar_institute_security_BinaryVirtualizationBridge_executeVirtualizedC
     JNIEnv* env,
     jobject /* thiz */,
     jbyteArray payload,
+    jbyteArray expectedMac32,
     jlong rollingSeed) {
-    if (env == nullptr || payload == nullptr) {
+    if (env == nullptr || payload == nullptr || expectedMac32 == nullptr) {
         return JNI_FALSE;
     }
     const jsize length = env->GetArrayLength(payload);
-    if (length <= 0 || length > 16384) {
+    if (length <= 0 || length > 16384 || env->GetArrayLength(expectedMac32) != 32) {
         return JNI_FALSE;
     }
-    jbyte* elements = env->GetByteArrayElements(payload, nullptr);
-    if (elements == nullptr) {
+    std::vector<uint8_t> payloadBytes(static_cast<size_t>(length));
+    std::array<uint8_t, 32> macBytes{};
+    env->GetByteArrayRegion(payload, 0, length, reinterpret_cast<jbyte*>(payloadBytes.data()));
+    env->GetByteArrayRegion(expectedMac32, 0, static_cast<jsize>(macBytes.size()), reinterpret_cast<jbyte*>(macBytes.data()));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        secureZeroMemory(payloadBytes.data(), payloadBytes.size());
+        secureZeroMemory(macBytes.data(), macBytes.size());
         return JNI_FALSE;
     }
 
     CustomStackVm vm(static_cast<uint64_t>(rollingSeed));
-    const bool ok = vm.execute(reinterpret_cast<const uint8_t*>(elements), static_cast<size_t>(length));
-    env->ReleaseByteArrayElements(payload, elements, JNI_ABORT);
+    const bool ok = vm.executeVerified(
+        payloadBytes.data(),
+        payloadBytes.size(),
+        macBytes.data(),
+        macBytes.size()
+    );
+    secureZeroMemory(payloadBytes.data(), payloadBytes.size());
+    secureZeroMemory(macBytes.data(), macBytes.size());
     return ok ? JNI_TRUE : JNI_FALSE;
 }
