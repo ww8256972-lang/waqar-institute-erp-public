@@ -81,4 +81,30 @@ object MonotonicCausalityClock {
             trustedEpochMs = trustedNowMs
         )
     }
+
+    fun persistHighWaterMark(context: android.content.Context, trustedEpochMs: Long = verifyWallClockCausality().trustedEpochMs) {
+        runCatching {
+            val bootCount = android.provider.Settings.Global.getInt(
+                context.contentResolver,
+                android.provider.Settings.Global.BOOT_COUNT,
+                0
+            )
+            val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+            val prevHigh = prefs.getLong("wci_causality_hwm_epoch_ms", 0L)
+            if (trustedEpochMs >= prevHigh) {
+                prefs.edit()
+                    .putLong("wci_causality_hwm_epoch_ms", trustedEpochMs)
+                    .putInt("wci_causality_boot_count", bootCount)
+                    .commit()
+            }
+        }
+    }
+
+    fun hasPersistedClockRollback(context: android.content.Context, currentWallEpochMs: Long = System.currentTimeMillis()): Boolean {
+        return runCatching {
+            val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+            val prevHigh = prefs.getLong("wci_causality_hwm_epoch_ms", 0L)
+            prevHigh > 0L && (currentWallEpochMs + 15_000L) < prevHigh
+        }.getOrDefault(false)
+    }
 }

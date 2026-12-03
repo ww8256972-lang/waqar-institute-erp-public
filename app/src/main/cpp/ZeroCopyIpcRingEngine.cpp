@@ -4,6 +4,10 @@
 #include <cstring>
 #include <sys/mman.h>
 
+#ifndef MADV_DONTDUMP
+#define MADV_DONTDUMP 16
+#endif
+
 namespace wci_ipc_ring {
 
 constexpr size_t RING_CAPACITY_SLOTS = 64;
@@ -30,6 +34,7 @@ SharedZeroCopyRingBuffer* getOrMapZeroCopyRing() noexcept {
         0
     );
     if (mapped == MAP_FAILED) return nullptr;
+    (void)madvise(mapped, sizeof(SharedZeroCopyRingBuffer), MADV_DONTDUMP);
     auto* candidate = reinterpret_cast<SharedZeroCopyRingBuffer*>(mapped);
     candidate->writeSeq.store(0ULL, std::memory_order_relaxed);
     candidate->readSeq.store(0ULL, std::memory_order_relaxed);
@@ -69,7 +74,9 @@ Java_com_waqar_institute_ipc_ZeroCopyIpcRingManager_nativePublishZeroCopyFrame(
     );
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
+        std::memset(ring->slots[slotIdx], 0, wci_ipc_ring::SLOT_PAYLOAD_BYTES);
         return -1L;
     }
+    std::atomic_thread_fence(std::memory_order_release);
     return static_cast<jlong>(seq + 1ULL);
 }

@@ -2,6 +2,10 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 
+#ifndef PR_SET_PTRACER
+#define PR_SET_PTRACER 0x59616d61
+#endif
+
 extern "C"
 JNIEXPORT jboolean JNICALL
 Java_com_waqar_institute_sandbox_MicroVmExamSandboxManager_nativeEnterMicroVmExamSandbox(
@@ -12,6 +16,7 @@ Java_com_waqar_institute_sandbox_MicroVmExamSandboxManager_nativeEnterMicroVmExa
     // 2. Block memory core dumps and ptrace attachment to the exam memory space
     const int dumpableRc = prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
     const int verifiedDumpable = prctl(PR_GET_DUMPABLE, 0, 0, 0, 0);
+    (void)prctl(PR_SET_PTRACER, 0, 0, 0, 0);
     // 3. Enforce zero core-file size limit (RLIMIT_CORE = 0) and verify kernel applied it
     struct rlimit coreLimit{0, 0};
     const int rlimitRc = setrlimit(RLIMIT_CORE, &coreLimit);

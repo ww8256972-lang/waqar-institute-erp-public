@@ -549,15 +549,26 @@ object ZeroFeeUpiPaymentEngine {
         runCatching {
             withTimeout(IO_WATCHDOG_TIMEOUT_MS) {
                 require(studentId.isNotBlank()) { "Student ID is required for UPI Challenge." }
-                require(amountPaise > 0L) { "Payment amount must be greater than ₹0." }
+                require(com.example.security.EnterpriseInputUploadValidator.validateUpiVpa(MERCHANT_VPA)) {
+                    "Invalid merchant UPI VPA configuration."
+                }
+                require(com.example.security.EnterpriseInputUploadValidator.validateUpiAmountPaise(amountPaise)) {
+                    "Payment amount out of permitted bounds."
+                }
                 require(isPackageWhitelisted(preferredPackage)) {
                     "Blocked: '$preferredPackage' is not in the official NPCI UPI whitelist (GPay, PhonePe, Paytm, BHIM, Amazon Pay)."
                 }
 
-                // Layer 5: Anti-Tamper / Virtual-Space / Native RASP Verification
+                // Layer 5: Anti-Tamper / Virtual-Space / Overlay / Native RASP Verification
                 if (context != null) {
                     val raspReport = EnterpriseRaspGuard.auditDeviceSecurity(context)
-                    if (raspReport.memoryHookDetected || raspReport.tracerPidDetected) {
+                    val overlayPosture = runCatching {
+                        com.example.security.AntiOverlayShield.inspectDisplayAndOverlayPosture(context)
+                    }.getOrNull()
+                    if (raspReport.memoryHookDetected ||
+                        raspReport.tracerPidDetected ||
+                        (overlayPosture?.isExternalOrVirtualDisplayConnected == true)
+                    ) {
                         runCatching { context.deleteDatabase("waqar_institute_offline_v1.db") }
                         logAuditEventInternal(
                             context = context,

@@ -130,12 +130,15 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
             }
             runCatching {
                 val freshSecret = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
-                masterShamirShares = ShamirMemoryVault.splitSecretIntoShares(
-                    secret = freshSecret,
-                    totalShares = 5,
-                    threshold = 3
-                )
-                freshSecret.fill(0.toByte())
+                try {
+                    masterShamirShares = ShamirMemoryVault.splitSecretIntoShares(
+                        secret = freshSecret,
+                        totalShares = 5,
+                        threshold = 3
+                    )
+                } finally {
+                    freshSecret.fill(0.toByte())
+                }
             }
             runCatching {
                 val zkpScalar = ZkpSchnorrAuth.deriveSecretScalar(pufResult.siliconFingerprint256Hex)
@@ -200,7 +203,7 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
             _status.value = UnifiedShieldStatus(
                 bootstrapped = true,
                 siliconPufDigestHex = mathState.siliconFingerprintHex.ifBlank { pufResult.siliconFingerprint256Hex },
-                thermalDriftValid = quantumStatus.thermalDriftVerified || (thermalProof?.isPhysicalSiliconThermodynamics ?: true),
+                thermalDriftValid = quantumStatus.thermalDriftVerified || (thermalProof?.isPhysicalSiliconThermodynamics == true),
                 causalityClockValid = causality?.clockRollbackTamperDetected != true,
                 shamirSharesSealed = masterShamirShares.size,
                 lastTouchOrganic = true,
@@ -283,7 +286,7 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
         }
 
         val action = ev.actionMasked
-        val nowMs = System.currentTimeMillis()
+        val nowMs = android.os.SystemClock.elapsedRealtime()
         when (action) {
             MotionEvent.ACTION_DOWN -> behavioralProfiler.recordKeyDown(nowMs)
             MotionEvent.ACTION_UP -> behavioralProfiler.recordKeyUp(nowMs)

@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <atomic>
 #include <cstdint>
 #include <chrono>
 #include <vector>
@@ -6,10 +7,12 @@
 namespace {
 
     inline void scrubBuffer(void* ptr, size_t len) noexcept {
+        if (ptr == nullptr || len == 0) return;
         volatile uint8_t* p = reinterpret_cast<volatile uint8_t*>(ptr);
         while (len--) {
             *p++ = 0;
         }
+        std::atomic_signal_fence(std::memory_order_seq_cst);
     }
 
     // Polymorphic opaque predicate & control-flow flattening helper
@@ -94,6 +97,9 @@ Java_com_waqar_institute_security_BytecodeMutator_nativePolymorphicTransform(
 
     env->ReleaseByteArrayElements(inputBytes, raw, JNI_ABORT);
     env->SetByteArrayRegion(outArray, 0, len, reinterpret_cast<const jbyte *>(mutated.data()));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
     scrubBuffer(mutated.data(), mutated.size());
     return outArray;
 }

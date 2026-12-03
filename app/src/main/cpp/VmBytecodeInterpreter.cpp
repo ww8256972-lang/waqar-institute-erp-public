@@ -1,6 +1,8 @@
 #include <jni.h>
 #include <array>
+#include <atomic>
 #include <bit>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
@@ -31,6 +33,7 @@ void secureZeroMemory(void* ptr, size_t len) noexcept {
     for (size_t i = 0; i < len; ++i) {
         p[i] = 0u;
     }
+    std::atomic_signal_fence(std::memory_order_seq_cst);
 }
 
 bool isTracerAttachedInVm() noexcept {
@@ -40,7 +43,10 @@ bool isTracerAttachedInVm() noexcept {
         return false;
     }
     char buf[4096];
-    const long n = syscall(__NR_read, fd, buf, sizeof(buf) - 1);
+    long n;
+    do {
+        n = syscall(__NR_read, fd, buf, sizeof(buf) - 1);
+    } while (n < 0 && errno == EINTR);
     syscall(__NR_close, fd);
     if (n <= 0) {
         return false;
@@ -217,7 +223,10 @@ public:
 
         uint8_t pendingMaskMix_ = 0; // mask mix deferred to end of each 4-byte group
 
-        while (pc < bytecode.size()) {
+        const size_t maxSteps = bytecode.size() + 16U;
+        size_t steps = 0;
+        while (pc < bytecode.size() && steps < maxSteps) {
+            ++steps;
             const uint8_t decodedMutOp = bytecode[pc++] ^ execMask;
 
             if (decodedMutOp == dispatchTable[0]) { // OP_LOAD
@@ -309,7 +318,9 @@ Java_com_waqar_institute_security_BinaryVirtualizationBridge_executeVirtualizedC
         return JNI_FALSE;
     }
     jbyte* elements = env->GetByteArrayElements(payload, nullptr);
-    if (elements == nullptr) {
+    if (elements == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (elements != nullptr) env->ReleaseByteArrayElements(payload, elements, JNI_ABORT);
         return JNI_FALSE;
     }
 

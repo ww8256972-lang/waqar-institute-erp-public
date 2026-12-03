@@ -31,7 +31,7 @@ object ShamirMemoryVault {
         totalShares: Int = 5,
         threshold: Int = 3
     ): List<SecretShare> {
-        require(threshold in 2..totalShares) { "Threshold must be between 2 and totalShares." }
+        require(threshold in 2..totalShares && totalShares <= 255) { "Threshold must be between 2 and totalShares (max 255)." }
         require(secret.isNotEmpty() && secret.size <= 64) { "Secret must be 1..64 bytes." }
 
         val secretInt = BigInteger(1, secret)
