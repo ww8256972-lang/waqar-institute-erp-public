@@ -48,17 +48,15 @@ object NativeSecurityBridge {
     private val _nativeTamperConfirmed = MutableStateFlow(false)
     val nativeTamperConfirmed: StateFlow<Boolean> = _nativeTamperConfirmed.asStateFlow()
 
-    companion object {
-        /** Fatal native tamper codes. `nativeUnavailable` is intentionally absent. */
-        val FATAL_NATIVE_TAMPER_CODES = setOf(
-            "APK_SIGNATURE_SHA256_MISMATCH",
-            "APK_DEX_TAMPER_DETECTED",
-            "NATIVE_HOOK_OR_FRIDA_DETECTED",
-            "SELF_HEALING_CHECKSUM_TAMPER",
-            "CONTINUOUS_WATCHDOG_CERT_PIN_MISMATCH",
-            "CONTINUOUS_WATCHDOG_FRIDA_OR_DEBUGGER_DETECTED"
-        )
-    }
+    /** Fatal native tamper codes. `nativeUnavailable` is intentionally absent. */
+    val FATAL_NATIVE_TAMPER_CODES = setOf(
+        "APK_SIGNATURE_SHA256_MISMATCH",
+        "APK_DEX_TAMPER_DETECTED",
+        "NATIVE_HOOK_OR_FRIDA_DETECTED",
+        "SELF_HEALING_CHECKSUM_TAMPER",
+        "CONTINUOUS_WATCHDOG_CERT_PIN_MISMATCH",
+        "CONTINUOUS_WATCHDOG_FRIDA_OR_DEBUGGER_DETECTED"
+    )
 
     init {
         isNativeLibraryLoaded = runCatching {

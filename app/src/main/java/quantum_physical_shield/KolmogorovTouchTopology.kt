@@ -57,7 +57,7 @@ object KolmogorovTouchTopology {
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 (sample.motionFlags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0) ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-                (sample.motionFlags and MotionEvent.FLAG_IS_GENERATED_BY_ACCESSIBILITY_SERVICE) != 0)
+                (sample.motionFlags and 0x800) != 0)
         if (obscured) {
             return KolmogorovVerdict(
                 splineActivationScore = 0.0,

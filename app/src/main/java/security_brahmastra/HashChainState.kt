@@ -22,6 +22,7 @@ class HashChainState(
         val currentHashHex: String
     )
 
+    private val genesisSeedValue: String = genesisSeed
     private val initialGenesisHashHex: String = sha256Hex(genesisSeed)
     @Volatile
     private var headHashHex: String = initialGenesisHashHex
@@ -57,7 +58,7 @@ class HashChainState(
     fun stepCount(): Int = steps.size
 
     @Synchronized
-    fun verifySelfChain(): Boolean = verifyChainProof(steps.toList())
+    fun verifySelfChain(): Boolean = verifyChainProof(genesisSeedValue, steps.toList(), headHashHex)
 
     @Synchronized
     fun persistChainHead(context: android.content.Context, tag: String = "default"): Boolean {

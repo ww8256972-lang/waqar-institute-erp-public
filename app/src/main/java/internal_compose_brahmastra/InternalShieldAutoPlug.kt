@@ -50,7 +50,7 @@ object InternalShieldAutoPlug {
 
         val forgedStudentToken = RoleCapabilityGate.issueCapabilityToken(
             userId = "u_selftest",
-            role = "STUDENT",
+            activeRole = "STUDENT",
             routeId = "selftest_route"
         )
         val roleGateOk = !RoleCapabilityGate.verifyCapabilityToken(

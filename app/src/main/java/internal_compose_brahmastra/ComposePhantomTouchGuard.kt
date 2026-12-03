@@ -45,8 +45,9 @@ object ComposePhantomTouchGuard {
                 reason = "BLOCKED_OVERLAY_TAPJACKING"
             )
         }
+        // Android framework MotionEvent.FLAG_IS_ACCESSIBILITY_EVENT / FLAG_IS_GENERATED_BY_ACCESSIBILITY_SERVICE (0x800)
         val a11yInjected = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            (motionFlags and MotionEvent.FLAG_IS_GENERATED_BY_ACCESSIBILITY_SERVICE) != 0
+            (motionFlags and 0x800) != 0
         if (a11yInjected) {
             return TouchSecurityAudit(
                 allowed = false,

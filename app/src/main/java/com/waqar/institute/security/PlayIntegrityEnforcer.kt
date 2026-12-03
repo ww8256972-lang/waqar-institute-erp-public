@@ -157,7 +157,7 @@ object PlayIntegrityEnforcer {
                 appLicensingVerdict = if (standaloneVerified) OFFICIAL_DIRECT_APK_HARDWARE_VERIFIED else "UNVERIFIED_OFFLINE",
                 ollvmNativeDigestHex = ollvmHex,
                 cryptographicNonceBase64 = nonceBase64,
-                integrityToken = token.takeIf { it.isNotBlank() }
+                integrityToken = null
             )
         }
     }
