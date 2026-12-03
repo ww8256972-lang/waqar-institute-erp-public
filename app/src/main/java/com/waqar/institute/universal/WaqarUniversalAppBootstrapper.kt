@@ -39,20 +39,20 @@ class WaqarUniversalAppBootstrapper : Application() {
         super.onCreate()
         val appCtx = applicationContext ?: this
         runCatching { GlobalExceptionHandler.install() }
-        runCatching { ensureFirebaseInitialized(appCtx) }
-        // Render Frame 0 immediately; keystore/cert checks run async after first frame (no ANR, no security removal).
+        // Instant Application.onCreate(): defer WorkManager/PlayIntegrity/Keystore/Firestore/C++ warm-up
+        // completely to background IO so Frame 0 renders without ANR or 2s blue screen stalls.
         bootstrapScope.launch {
-            runCatching { com.waqar.institute.security.ZeroHangSecurityGovernor.initTier0CriticalSync(appCtx, null, "student", true) }
-        }
-        runCatching { com.waqar.institute.security.SecurityMaintenanceWorker.schedulePeriodic(appCtx) }
-        runCatching {
-            com.waqar.institute.security.PlayIntegrityEnforcer.configureCloudProjectNumber(790218222135L)
-        }
-        SecurityKit.identityProvider = {
-            FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token.orEmpty()
-        }
-
-        bootstrapScope.launch {
+            runCatching { ensureFirebaseInitialized(appCtx) }
+            runCatching {
+                com.waqar.institute.security.PlayIntegrityEnforcer.configureCloudProjectNumber(790218222135L)
+            }
+            SecurityKit.identityProvider = {
+                FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token.orEmpty()
+            }
+            runCatching {
+                com.waqar.institute.security.ZeroHangSecurityGovernor.initTier0CriticalSync(appCtx, null, "student", true)
+            }
+            runCatching { com.waqar.institute.security.SecurityMaintenanceWorker.schedulePeriodic(appCtx) }
             runCatching {
                 val firestore = InstituteRepository.getConfiguredFirestore(appCtx)
                 com.waqar.institute.database.InstituteDatabaseModule.configureOptimizedFirestoreCache(firestore)
@@ -64,10 +64,13 @@ class WaqarUniversalAppBootstrapper : Application() {
             }.onFailure { err ->
                 Log.w(TAG, "Anti-memory-dump shield notice: ${err.localizedMessage}")
             }
-            // Heavy 26-module arming is routed through ZeroHang bounded dispatcher, not UI.
+            runCatching {
+                com.example.data.local.InstituteLocalDatabase.warmUpAsync(appCtx)
+            }
+            runCatching {
+                com.waqar.institute.security.ZeroHangSecurityGovernor.armTier1BackgroundAsync(appCtx, bootstrapScope)
+            }
         }
-        // Tier 1 deferred 2000ms after startup on bounded `limitedParallelism(2)` dispatcher.
-        runCatching { com.waqar.institute.security.ZeroHangSecurityGovernor.armTier1BackgroundAsync(appCtx, bootstrapScope) }
     }
 
     private companion object {

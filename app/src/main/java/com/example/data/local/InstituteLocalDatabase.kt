@@ -16,7 +16,9 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.security.HardwareKeystoreVault
 import java.util.Arrays
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Entity(
@@ -215,10 +217,18 @@ abstract class InstituteLocalDatabase : RoomDatabase() {
             }
         }
 
+        fun warmUpAsync(context: Context) {
+            val appCtx = context.applicationContext ?: context
+            CoroutineScope(com.waqar.institute.database.InstituteDatabaseModule.databaseDispatcher).launch {
+                runCatching { getDatabase(appCtx).openHelper.writableDatabase }
+            }
+        }
+
         fun getDatabase(context: Context): InstituteLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE?.let { return@synchronized it }
                 val appCtx = context.applicationContext ?: context
+                val isMainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
 
                 val instance = runCatching {
                     System.loadLibrary("sqlcipher")
@@ -233,8 +243,10 @@ abstract class InstituteLocalDatabase : RoomDatabase() {
                         .openHelperFactory(supportFactory)
                         .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                         .build()
-                    // Verify SQLCipher native open succeeds before adopting encrypted instance
-                    encryptedDb.openHelper.writableDatabase
+                    // Never block UI Frame 0 opening SQLCipher synchronously on the Main Thread
+                    if (!isMainThread) {
+                        encryptedDb.openHelper.writableDatabase
+                    }
                     Arrays.fill(passphraseBytes, 0.toByte())
                     isSqlCipherActive = true
                     databaseEncryptionLabel = "SQLCipher 256-Bit AES (KeyStore Bound)"

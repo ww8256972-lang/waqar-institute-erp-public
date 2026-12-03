@@ -36,6 +36,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -154,9 +155,11 @@ object EnterpriseRaspGuard {
             val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
             val rb = RootBeer(context)
             if (isRobolectric || BuildConfig.DEBUG) {
-                rb.isRootedWithoutBusyBoxCheck || (rb.checkSuExists() && rb.detectRootManagementApps())
+                rb.checkSuExists() || rb.detectRootManagementApps()
             } else {
-                rb.isRootedWithoutBusyBoxCheck || rb.checkSuExists() || rb.detectRootManagementApps()
+                // Use explicit binary & root-manager checks plus Magisk/Zygisk native flags to avoid
+                // false positives from OEM /vendor or ColorOS/MIUI RW-mount quirks on stock devices.
+                rb.checkSuExists() || rb.detectRootManagementApps()
             }
         }.getOrDefault(false)
 
@@ -417,6 +420,10 @@ object HardwareKeystoreVault {
     private const val ENCRYPTED_PREFS_NAME = "wci_zero_trust_vault.prefs"
     private const val KEY_SQLCIPHER_PASSPHRASE = "sqlcipher_db_passphrase_v1"
     private const val KEY_ACTIVE_SESSION_TOKEN = "active_portal_session_token"
+    private const val SOFTWARE_VAULT_PREFS_NAME = "wci_sw_sealed_vault_prefs"
+    private const val SOFTWARE_VAULT_WRAP_SALT_KEY = "__wci_sw_wrap_salt_v1"
+    private const val SOFTWARE_VAULT_KEY_CIPHER_KEY = "__wci_sw_wrap_cipher_v1"
+    private const val SOFTWARE_VAULT_AES_ENVELOPE_KEY = "__wci_sw_hw_fallback_key_v1"
     private const val GCM_TAG_BITS = 128
     private const val GCM_V1_PREFIX = "GCM1:"
 
@@ -424,60 +431,134 @@ object HardwareKeystoreVault {
     var isEncryptedPrefsActive: Boolean = false
         private set
 
+    @Volatile
+    var isSoftwareEncryptedFallbackActive: Boolean = false
+        private set
+
+    @Volatile
+    private var cachedSoftwareEncryptedPrefs: SharedPreferences? = null
+
+    @Volatile
+    private var cachedSoftwareSecretKey: SecretKey? = null
+
     fun isStrongBoxSupported(context: Context): Boolean = hasStrongBox(context)
 
     private fun hasStrongBox(context: Context): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
 
-    private fun getOrCreateHardwareAesKey(context: Context): SecretKey? = runCatching {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getEntry(KEY_ALIAS_MASTER, null) as? KeyStore.SecretKeyEntry
-        if (existing != null) return@runCatching existing.secretKey
-
-        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val builder = KeyGenParameterSpec.Builder(
-            KEY_ALIAS_MASTER,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .setRandomizedEncryptionRequired(true)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hasStrongBox(context)) {
-            val generated = runCatching {
-                builder.setIsStrongBoxBacked(true)
-                keyGenerator.init(builder.build())
-                keyGenerator.generateKey()
-            }.getOrNull()
-            if (generated != null) return@runCatching generated
-            // Reset StrongBox and fallback to standard TEE Keymaster
-            builder.setIsStrongBoxBacked(false)
+    private fun deriveWrappingAesKey(context: Context, salt: ByteArray): SecretKeySpec {
+        val packageDigestSeed = "${context.packageName}|${Build.BOARD}|${Build.MANUFACTURER}|wci_vault_wrap_v1"
+        val spec = javax.crypto.spec.PBEKeySpec(packageDigestSeed.toCharArray(), salt, 10_000, 256)
+        val raw = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        return try {
+            SecretKeySpec(raw, "AES")
+        } finally {
+            Arrays.fill(raw, 0.toByte())
+            spec.clearPassword()
         }
-        keyGenerator.init(builder.build())
-        keyGenerator.generateKey()
-    }.recoverCatching {
-        // If AndroidKeyStore threw KeyStoreException / StrongBoxUnavailableException, attempt standard TEE key
-        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val fallbackBuilder = KeyGenParameterSpec.Builder(
-            KEY_ALIAS_MASTER,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .setRandomizedEncryptionRequired(true)
-        keyGenerator.init(fallbackBuilder.build())
-        keyGenerator.generateKey()
-    }.getOrNull()
+    }
+
+    @Synchronized
+    private fun getOrCreatePersistedSoftwareAesKey(context: Context): SecretKey {
+        cachedSoftwareSecretKey?.let { return it }
+        val appCtx = context.applicationContext ?: context
+        val metaPrefs = appCtx.getSharedPreferences(SOFTWARE_VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+        val existingSaltB64 = metaPrefs.getString(SOFTWARE_VAULT_WRAP_SALT_KEY, null)
+        val salt = existingSaltB64?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+            ?.takeIf { it.size == 16 }
+            ?: ByteArray(16).also { SecureRandom().nextBytes(it) }.also { newSalt ->
+                metaPrefs.edit().putString(SOFTWARE_VAULT_WRAP_SALT_KEY, Base64.encodeToString(newSalt, Base64.NO_WRAP)).commit()
+            }
+        val wrapKey = deriveWrappingAesKey(appCtx, salt)
+
+        val sealedKeyB64 = metaPrefs.getString(SOFTWARE_VAULT_KEY_CIPHER_KEY, null)
+        if (!sealedKeyB64.isNullOrBlank()) {
+            val unwrapped = runCatching {
+                val raw = Base64.decode(sealedKeyB64, Base64.NO_WRAP)
+                val iv = raw.copyOfRange(0, 12)
+                val ct = raw.copyOfRange(12, raw.size)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, wrapKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+                val keyBytes = cipher.doFinal(ct)
+                SecretKeySpec(keyBytes, "AES").also { Arrays.fill(keyBytes, 0.toByte()) }
+            }.getOrNull()
+            if (unwrapped != null) {
+                cachedSoftwareSecretKey = unwrapped
+                return unwrapped
+            }
+        }
+
+        val freshKeyBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, wrapKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+        val ct = cipher.doFinal(freshKeyBytes)
+        val packed = ByteArray(iv.size + ct.size)
+        System.arraycopy(iv, 0, packed, 0, iv.size)
+        System.arraycopy(ct, 0, packed, iv.size, ct.size)
+        metaPrefs.edit()
+            .putString(SOFTWARE_VAULT_KEY_CIPHER_KEY, Base64.encodeToString(packed, Base64.NO_WRAP))
+            .commit()
+        val created = SecretKeySpec(freshKeyBytes, "AES")
+        Arrays.fill(freshKeyBytes, 0.toByte())
+        cachedSoftwareSecretKey = created
+        return created
+    }
+
+    private fun getOrCreateHardwareAesKey(context: Context): SecretKey? {
+        val hwKey = runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = keyStore.getEntry(KEY_ALIAS_MASTER, null) as? KeyStore.SecretKeyEntry
+            if (existing != null) return@runCatching existing.secretKey
+
+            val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val builder = KeyGenParameterSpec.Builder(
+                KEY_ALIAS_MASTER,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(true)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hasStrongBox(context)) {
+                val generated = runCatching {
+                    builder.setIsStrongBoxBacked(true)
+                    keyGenerator.init(builder.build())
+                    keyGenerator.generateKey()
+                }.getOrNull()
+                if (generated != null) return@runCatching generated
+                builder.setIsStrongBoxBacked(false)
+            }
+            keyGenerator.init(builder.build())
+            keyGenerator.generateKey()
+        }.recoverCatching {
+            val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val fallbackBuilder = KeyGenParameterSpec.Builder(
+                KEY_ALIAS_MASTER,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(true)
+            keyGenerator.init(fallbackBuilder.build())
+            keyGenerator.generateKey()
+        }.getOrNull()
+        return hwKey ?: runCatching { getOrCreatePersistedSoftwareAesKey(context) }.getOrNull()
+    }
 
     fun encryptWithHardwareKey(context: Context, plaintext: ByteArray): String {
         runCatching { com.waqar.institute.security.NativeSecurityBridge.armAntiMemoryDumpVault() }
         val secretKey = getOrCreateHardwareAesKey(context)
-            ?: throw SecurityException("AndroidKeyStore AES-256-GCM key unavailable; refusing plaintext secret storage.")
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+            ?: throw SecurityException("AES-256-GCM vault key unavailable; refusing plaintext secret storage.")
+        val cipher = runCatching {
+            Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secretKey) }
+        }.getOrElse {
+            val swKey = getOrCreatePersistedSoftwareAesKey(context)
+            Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, swKey) }
+        }
         val iv = cipher.iv
         val cipherBytes = cipher.doFinal(plaintext)
         val combined = ByteArray(1 + iv.size + cipherBytes.size)
@@ -489,30 +570,227 @@ object HardwareKeystoreVault {
 
     fun decryptWithHardwareKey(context: Context, encodedPayload: String): ByteArray {
         runCatching { com.waqar.institute.security.NativeSecurityBridge.armAntiMemoryDumpVault() }
-        val secretKey = getOrCreateHardwareAesKey(context)
-            ?: throw SecurityException("AndroidKeyStore AES-256-GCM key unavailable for decryption.")
-        if (encodedPayload.startsWith(GCM_V1_PREFIX)) {
-            val raw = Base64.decode(encodedPayload.removePrefix(GCM_V1_PREFIX), Base64.NO_WRAP)
-            val ivLen = raw[0].toInt() and 0xFF
-            require(ivLen in 12..16 && raw.size > 1 + ivLen) { "Invalid AES-GCM envelope." }
-            val iv = raw.copyOfRange(1, 1 + ivLen)
-            val cipherBytes = raw.copyOfRange(1 + ivLen, raw.size)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
-            return cipher.doFinal(cipherBytes)
+        val hwKey = getOrCreateHardwareAesKey(context)
+            ?: throw SecurityException("AES-256-GCM vault key unavailable for decryption.")
+        fun decryptWithKey(key: SecretKey, payload: String): ByteArray {
+            if (payload.startsWith(GCM_V1_PREFIX)) {
+                val raw = Base64.decode(payload.removePrefix(GCM_V1_PREFIX), Base64.NO_WRAP)
+                if (raw.isEmpty()) throw SecurityException("Corrupted hardware-sealed secret payload.")
+                val ivLen = raw[0].toInt() and 0xFF
+                require(ivLen in 12..16 && raw.size > 1 + ivLen) { "Invalid AES-GCM envelope." }
+                val iv = raw.copyOfRange(1, 1 + ivLen)
+                val cipherBytes = raw.copyOfRange(1 + ivLen, raw.size)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                return cipher.doFinal(cipherBytes)
+            }
+            val raw = Base64.decode(payload, Base64.NO_WRAP)
+            return runCatching {
+                val ivLen = raw[0].toInt() and 0xFF
+                require(ivLen in 12..16 && raw.size > 1 + ivLen)
+                val iv = raw.copyOfRange(1, 1 + ivLen)
+                val cipherBytes = raw.copyOfRange(1 + ivLen, raw.size)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                cipher.doFinal(cipherBytes)
+            }.getOrElse {
+                if (raw.size == 32) raw else throw SecurityException("Corrupted hardware-sealed secret payload.")
+            }
         }
-        // Legacy format migration path for existing upgrading installations
-        val raw = Base64.decode(encodedPayload, Base64.NO_WRAP)
-        return runCatching {
-            val ivLen = raw[0].toInt() and 0xFF
-            require(ivLen in 12..16 && raw.size > 1 + ivLen)
-            val iv = raw.copyOfRange(1, 1 + ivLen)
-            val cipherBytes = raw.copyOfRange(1 + ivLen, raw.size)
+        return runCatching { decryptWithKey(hwKey, encodedPayload) }.getOrElse { firstErr ->
+            val swKey = runCatching { getOrCreatePersistedSoftwareAesKey(context) }.getOrNull()
+            if (swKey != null && swKey !== hwKey) {
+                runCatching { decryptWithKey(swKey, encodedPayload) }.getOrElse { throw firstErr }
+            } else {
+                throw firstErr
+            }
+        }
+    }
+
+    /**
+     * Authenticated software AES-256-GCM SharedPreferences implementation used ONLY when OEM
+     * AndroidKeyStore / EncryptedSharedPreferences fails on older Android 9/10 ROMs.
+     * Encrypts both key names (HMAC-SHA256 keyed tag) and values (AES-256-GCM + AAD).
+     * Never writes plaintext keys or values to disk.
+     */
+    fun openSoftwareAesGcmPreferences(
+        context: Context,
+        backingPrefsName: String = SOFTWARE_VAULT_PREFS_NAME
+    ): SharedPreferences {
+        val appCtx = context.applicationContext ?: context
+        val backing = appCtx.getSharedPreferences(backingPrefsName, Context.MODE_PRIVATE)
+        val masterKey = getOrCreatePersistedSoftwareAesKey(appCtx)
+        val macKeyBytes = masterKey.encoded
+
+        fun hashKeyTag(plainKey: String): String {
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(macKeyBytes, "HmacSHA256"))
+            val digest = mac.doFinal("WCI_KEY_TAG|$plainKey".toByteArray(Charsets.UTF_8))
+            return "k_" + Base64.encodeToString(digest, Base64.NO_WRAP or Base64.URL_SAFE)
+        }
+
+        fun sealValue(keyTag: String, plainValue: String): String {
+            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
-            cipher.doFinal(cipherBytes)
-        }.getOrElse {
-            if (raw.size == 32) raw else throw SecurityException("Corrupted hardware-sealed secret payload.")
+            cipher.init(Cipher.ENCRYPT_MODE, masterKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.updateAAD(keyTag.toByteArray(Charsets.UTF_8))
+            val ct = cipher.doFinal(plainValue.toByteArray(Charsets.UTF_8))
+            val packed = ByteArray(iv.size + ct.size)
+            System.arraycopy(iv, 0, packed, 0, iv.size)
+            System.arraycopy(ct, 0, packed, iv.size, ct.size)
+            return GCM_V1_PREFIX + Base64.encodeToString(packed, Base64.NO_WRAP)
+        }
+
+        fun unsealValue(keyTag: String, sealed: String): String? {
+            if (!sealed.startsWith(GCM_V1_PREFIX)) return null
+            return runCatching {
+                val packed = Base64.decode(sealed.removePrefix(GCM_V1_PREFIX), Base64.NO_WRAP)
+                if (packed.size <= 12) return null
+                val iv = packed.copyOfRange(0, 12)
+                val ct = packed.copyOfRange(12, packed.size)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+                cipher.updateAAD(keyTag.toByteArray(Charsets.UTF_8))
+                String(cipher.doFinal(ct), Charsets.UTF_8)
+            }.getOrNull()
+        }
+
+        return object : SharedPreferences {
+            private val sharedPrefsProxy: SharedPreferences = this
+            private val listeners = java.util.concurrent.CopyOnWriteArrayList<SharedPreferences.OnSharedPreferenceChangeListener>()
+
+            private fun getTypedEnvelope(key: String?): org.json.JSONObject? {
+                if (key.isNullOrBlank()) return null
+                val tag = hashKeyTag(key)
+                val sealed = backing.getString(tag, null) ?: return null
+                val jsonText = unsealValue(tag, sealed) ?: return null
+                return runCatching { org.json.JSONObject(jsonText) }.getOrNull()
+            }
+
+            override fun getAll(): MutableMap<String, *> {
+                val out = HashMap<String, Any?>()
+                backing.all.forEach { (k, v) ->
+                    if (!k.startsWith("k_") || v !is String) return@forEach
+                    val jsonText = unsealValue(k, v) ?: return@forEach
+                    val obj = runCatching { org.json.JSONObject(jsonText) }.getOrNull() ?: return@forEach
+                    val plainKey = obj.optString("k", "")
+                    if (plainKey.isNotEmpty()) {
+                        out[plainKey] = when (obj.optString("t", "s")) {
+                            "i" -> obj.optInt("v")
+                            "l" -> obj.optLong("v")
+                            "f" -> obj.optDouble("v").toFloat()
+                            "b" -> obj.optBoolean("v")
+                            "ss" -> {
+                                val arr = obj.optJSONArray("v")
+                                mutableSetOf<String>().apply {
+                                    if (arr != null) {
+                                        for (i in 0 until arr.length()) add(arr.optString(i))
+                                    }
+                                }
+                            }
+                            else -> obj.optString("v", "")
+                        }
+                    }
+                }
+                return out
+            }
+
+            override fun getString(key: String?, defValue: String?): String? {
+                val obj = getTypedEnvelope(key) ?: return defValue
+                return if (obj.optString("t") == "s") obj.optString("v", defValue ?: "") else defValue
+            }
+
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? {
+                val obj = getTypedEnvelope(key) ?: return defValues
+                if (obj.optString("t") != "ss") return defValues
+                val arr = obj.optJSONArray("v") ?: return defValues
+                return mutableSetOf<String>().apply {
+                    for (i in 0 until arr.length()) add(arr.optString(i))
+                }
+            }
+
+            override fun getInt(key: String?, defValue: Int): Int {
+                val obj = getTypedEnvelope(key) ?: return defValue
+                return if (obj.optString("t") == "i") obj.optInt("v", defValue) else defValue
+            }
+
+            override fun getLong(key: String?, defValue: Long): Long {
+                val obj = getTypedEnvelope(key) ?: return defValue
+                return if (obj.optString("t") == "l") obj.optLong("v", defValue) else defValue
+            }
+
+            override fun getFloat(key: String?, defValue: Float): Float {
+                val obj = getTypedEnvelope(key) ?: return defValue
+                return if (obj.optString("t") == "f") obj.optDouble("v", defValue.toDouble()).toFloat() else defValue
+            }
+
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean {
+                val obj = getTypedEnvelope(key) ?: return defValue
+                return if (obj.optString("t") == "b") obj.optBoolean("v", defValue) else defValue
+            }
+
+            override fun contains(key: String?): Boolean = getTypedEnvelope(key) != null
+
+            override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+                private val pendingPuts = HashMap<String, org.json.JSONObject?>()
+                private var clearAll = false
+
+                private fun putTyped(key: String?, type: String, value: Any?) {
+                    if (key == null) return
+                    if (value == null) {
+                        pendingPuts[key] = null
+                    } else {
+                        pendingPuts[key] = org.json.JSONObject().apply {
+                            put("k", key)
+                            put("t", type)
+                            put("v", value)
+                        }
+                    }
+                }
+
+                override fun putString(key: String?, value: String?) = apply { putTyped(key, "s", value) }
+                override fun putStringSet(key: String?, values: MutableSet<String>?) = apply {
+                    putTyped(key, "ss", values?.let { org.json.JSONArray(it.toList()) })
+                }
+                override fun putInt(key: String?, value: Int) = apply { putTyped(key, "i", value) }
+                override fun putLong(key: String?, value: Long) = apply { putTyped(key, "l", value) }
+                override fun putFloat(key: String?, value: Float) = apply { putTyped(key, "f", value.toDouble()) }
+                override fun putBoolean(key: String?, value: Boolean) = apply { putTyped(key, "b", value) }
+                override fun remove(key: String?) = apply { if (key != null) pendingPuts[key] = null }
+                override fun clear() = apply { clearAll = true; pendingPuts.clear() }
+
+                private fun applyPending(sync: Boolean): Boolean {
+                    val editor = backing.edit()
+                    if (clearAll) {
+                        backing.all.keys.filter { it.startsWith("k_") }.forEach { editor.remove(it) }
+                    }
+                    val changedKeys = pendingPuts.keys.toList()
+                    pendingPuts.forEach { (plainKey, obj) ->
+                        val tag = hashKeyTag(plainKey)
+                        if (obj == null) {
+                            editor.remove(tag)
+                        } else {
+                            editor.putString(tag, sealValue(tag, obj.toString()))
+                        }
+                    }
+                    val ok = if (sync) editor.commit() else { editor.apply(); true }
+                    changedKeys.forEach { k ->
+                        listeners.forEach { runCatching { it.onSharedPreferenceChanged(sharedPrefsProxy, k) } }
+                    }
+                    return ok
+                }
+
+                override fun commit(): Boolean = applyPending(sync = true)
+                override fun apply() { applyPending(sync = false) }
+            }
+
+            override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {
+                if (listener != null) listeners.add(listener)
+            }
+
+            override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {
+                if (listener != null) listeners.remove(listener)
+            }
         }
     }
 
@@ -546,20 +824,29 @@ object HardwareKeystoreVault {
         }
 
         return runCatching {
-            createEncrypted().also { isEncryptedPrefsActive = true }
+            createEncrypted().also {
+                isEncryptedPrefsActive = true
+                isSoftwareEncryptedFallbackActive = false
+            }
         }.recoverCatching { err ->
-            // Only clear & recreate if an actual EncryptedSharedPreferences keyset existed (OS restore/OEM invalidation);
-            // avoid wiping fallback prefs on environments without AndroidKeyStore (e.g. JVM Robolectric or broken TEE).
             val rawPrefs = appCtx.getSharedPreferences(ENCRYPTED_PREFS_NAME, Context.MODE_PRIVATE)
             val hasKeyset = rawPrefs.contains("__androidx_security_crypto_encrypted_prefs_key_keyset__") ||
                 rawPrefs.contains("__androidx_security_crypto_encrypted_prefs_value_keyset__")
             if (!hasKeyset) throw err
             rawPrefs.edit().clear().commit()
-            createEncrypted().also { isEncryptedPrefsActive = true }
+            createEncrypted().also {
+                isEncryptedPrefsActive = true
+                isSoftwareEncryptedFallbackActive = false
+            }
         }.getOrElse { err ->
             isEncryptedPrefsActive = false
-            Log.e("HardwareKeystoreVault", "EncryptedSharedPreferences unavailable: ${err.localizedMessage}")
-            throw SecurityException("EncryptedSharedPreferences unavailable; refusing plaintext fallback.", err)
+            isSoftwareEncryptedFallbackActive = true
+            Log.w("HardwareKeystoreVault", "OEM EncryptedSharedPreferences unavailable (${err.localizedMessage}); activating authenticated AES-256-GCM encrypted fallback.")
+            cachedSoftwareEncryptedPrefs ?: synchronized(this) {
+                cachedSoftwareEncryptedPrefs ?: openSoftwareAesGcmPreferences(appCtx).also {
+                    cachedSoftwareEncryptedPrefs = it
+                }
+            }
         }
     }
 

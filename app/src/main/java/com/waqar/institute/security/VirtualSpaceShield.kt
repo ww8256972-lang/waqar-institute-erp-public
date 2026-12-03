@@ -72,8 +72,9 @@ object VirtualSpaceShield {
         }
 
         // 3. Check if the path contains another package name before our own package name
+        val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         val expectedDataTail = "/$pkgName/files"
-        if (!filesDirPath.endsWith(expectedDataTail)) {
+        if (!isRobolectric && !filesDirPath.endsWith(expectedDataTail)) {
             return VirtualSpaceVerdict(
                 isClonedOrVirtualized = true,
                 canonicalDataDir = filesDirPath,

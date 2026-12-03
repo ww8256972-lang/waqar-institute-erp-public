@@ -34,12 +34,13 @@ object EnterpriseRaspShield {
 
     fun evaluateAndEnforceTamperTrap(context: Context): RaspTamperVerdict {
         if (!nativeLoaded) {
-            triggerSelfDestructKeyWipe(context)
+            // Never wipe valid local vault keys simply because the native library could not load on
+            // a legitimate budget/unsupported-ABI device; remain fail-closed for sensitive exam gates.
             return RaspTamperVerdict(
                 isMemoryClean = false,
                 runtimeMask = -1,
                 tamperTrapTriggered = true,
-                statusSummary = "CRITICAL: Native C++20 security library (libwaqar_native_security.so) unavailable — Fail-Closed Tamper Trap Triggered"
+                statusSummary = "WARN: Native C++20 security library (libwaqar_native_security.so) unavailable — Exam gated, keys retained (fail-closed, no false-positive wipe)"
             )
         }
         val minuteNonce = System.currentTimeMillis() / 60_000L

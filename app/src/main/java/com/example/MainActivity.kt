@@ -88,17 +88,21 @@ class MainActivity : ComponentActivity() {
 
         pendingVerifyUri = extractVerifyUri(intent)
 
-        // 1. Install global resilience handler & initialize Firebase / App Check immediately
+        // 1. Install global resilience handler & minimal instant window guards (<1ms on Main Thread)
         runCatching { GlobalExceptionHandler.install() }
-        runCatching { configureAppCheck(this, intent) }
         runCatching { lifecycle.addObserver(MemoryScrubberLifecycleObserver(this)) }
         runCatching { SkiaGpuRenderOptimizer.enableHighRefreshRateGpuPipeline(this) }
         runCatching { window.decorView.filterTouchesWhenObscured = true }
+        runCatching {
+            WindowSecureManager.applyPortalSecurity(
+                activity = this,
+                portalRole = "student",
+                isAuthenticated = true,
+                allowAdminSecureOverride = true
+            )
+        }
 
-        // Tier 0: cold-start safe, no heavy I/O; FLAG_SECURE + keystore + fast cert check.
-        runCatching { com.waqar.institute.security.ZeroHangSecurityGovernor.initTier0CriticalSync(applicationContext, this, "student", true) }
-
-        // 2. Render Compose UI immediately on Frame 0 (prevents 3-4 second black screen on startup)
+        // 2. Render Compose UI immediately on Frame 0 (zero Keystore/SQLCipher/ZIP/PackageManager I/O on Main Thread)
         enableEdgeToEdge()
         setContent {
             WaqarInstituteApp(
@@ -120,40 +124,32 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 4. Tier 1 deferred after first frame on bounded dispatcher; heavy RASP/Keystore/ZIP/native
-        //    initialization is off-main-thread. Lightweight frame-jank + thermal monitor attached.
+        // 4. All heavy security, Keystore, App Check, Talsec/RASP & native checks deferred cleanly off Frame 0.
+        // Heavy Tier-1 checks execute single-flight via ZeroHangSecurityGovernor bounded dispatcher.
         val appCtx = applicationContext
+        val launchIntent = intent
         window.decorView.post {
-            runCatching { com.waqar.institute.security.ZeroHangSecurityGovernor.armTier1BackgroundAsync(appCtx, lifecycleScope) }
             runCatching { com.waqar.institute.security.ZeroHangSecurityGovernor.attachFrameJankMonitor(window.decorView, appCtx) }
-            runCatching { com.waqar.institute.security.SecurityMaintenanceWorker.schedulePeriodic(appCtx) }
-        }
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                RaspAndRootShieldManager.initializeShield(
-                    context = appCtx,
-                    expectedCertBase64Hash = NativeSecurityBridge.expectedTalsecBase64CertHash()
-                )
+            runCatching { com.waqar.institute.security.ZeroHangSecurityGovernor.armTier1BackgroundAsync(appCtx, lifecycleScope) }
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { configureAppCheck(appCtx, launchIntent) }
+                runCatching { com.waqar.institute.security.ZeroHangSecurityGovernor.initTier0CriticalSync(appCtx, null, "student", true) }
+                runCatching {
+                    RaspAndRootShieldManager.initializeShield(
+                        context = appCtx,
+                        expectedCertBase64Hash = NativeSecurityBridge.expectedTalsecBase64CertHash()
+                    )
+                }
+                runCatching { BaselineProfileOptimization.installAsync(appCtx) }
+                runCatching {
+                    EnterpriseRaspGuard.enforceStartupIntegrity(
+                        context = appCtx,
+                        terminateOnReleaseCompromise = !BuildConfig.DEBUG
+                    )
+                }
+                runCatching { com.waqar.institute.security.SecurityMaintenanceWorker.schedulePeriodic(appCtx) }
+                runCatching { InstituteBackgroundSyncWorker.schedulePeriodicEnterpriseSync(appCtx) }
             }
-            runCatching {
-                EnterpriseRaspGuard.enforceStartupIntegrity(
-                    context = appCtx,
-                    terminateOnReleaseCompromise = !BuildConfig.DEBUG
-                )
-            }
-            runCatching { BaselineProfileOptimization.installAsync(appCtx) }
-            runCatching {
-                NativeSecurityBridge.initializeDefenseGradeSecurity(
-                    context = appCtx,
-                    enforceReleaseLockdown = !BuildConfig.DEBUG
-                )
-            }
-            runCatching { AppSelfHealingManager.initializeSelfHealingDaemon(appCtx) }
-            runCatching { AntiHookManager.runComprehensiveHookScan() }
-            runCatching { VirtualSpaceShield.evaluateEnvironment(appCtx) }
-            runCatching { TeeSecurityManager.inspectHardwareKeyAttestation(appCtx) }
-            // Brahmastra 26-module arming delegated to ZeroHangSecurityGovernor Tier 1 (bounded dispatcher).
-            runCatching { InstituteBackgroundSyncWorker.schedulePeriodicEnterpriseSync(appCtx) }
         }
     }
 

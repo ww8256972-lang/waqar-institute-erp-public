@@ -13,6 +13,7 @@ import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 class InstituteRepository(
@@ -64,10 +65,20 @@ class InstituteRepository(
             }
         }
 
+        @Volatile
+        private var localVaultLoaded: Boolean = false
+
         fun create(context: Context): InstituteRepository {
-            appContext = context.applicationContext
+            val appContextLocal = context.applicationContext
+            appContext = appContextLocal
             com.example.security.ensureFirebaseInitialized(context)
-            loadLocalVaultFromPrefs(context.applicationContext)
+            // Never block UI Frame 0 synchronously opening EncryptedSharedPreferences on Main Thread
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() && !localVaultLoaded) {
+                kotlinx.coroutines.CoroutineScope(com.waqar.institute.database.InstituteDatabaseModule.databaseDispatcher)
+                    .launch { loadLocalVaultFromPrefs(appContextLocal) }
+            } else {
+                loadLocalVaultFromPrefs(appContextLocal)
+            }
             val databaseId = resolveFirestoreDatabaseId(context)
             val firestore = FirebaseFirestore.getInstance(databaseId)
             try {
@@ -208,6 +219,10 @@ class InstituteRepository(
             }?.let { return it }
 
             val ctx = appContext ?: return null
+            if (!localVaultLoaded && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+                loadLocalVaultFromPrefs(ctx)
+                localCredentialsCache[key]?.let { return it }
+            }
             return runCatching {
                 val prefs = openSecureVaultPrefs(ctx)
                 val raw = prefs.getString("cred_$key", null)
@@ -244,6 +259,7 @@ class InstituteRepository(
                         localCredentialsCache[uname] = parsePortalCredentialFromJson(uname, obj)
                     }
                 }
+                localVaultLoaded = true
             }
         }
 
