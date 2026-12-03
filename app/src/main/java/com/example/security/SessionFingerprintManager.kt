@@ -213,12 +213,12 @@ object SessionFingerprintManager {
         synchronized(replayLock) { persistRevokedTokensLocked() }
     }
 
-    fun clearReplayCacheForTests() {
+    fun clearReplayCacheForTests(context: Context? = null) {
         synchronized(replayLock) {
             consumedNonces.clear()
             revokedTokens.clear()
             persistentStateLoaded = false
-            appContextRef?.let { ctx ->
+            (context?.applicationContext ?: context ?: appContextRef)?.let { ctx ->
                 runCatching {
                     HardwareKeystoreVault.openEncryptedPreferences(ctx)
                         .edit()

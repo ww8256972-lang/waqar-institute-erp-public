@@ -239,7 +239,9 @@ class RemediationVerificationTest {
         val digestB = com.waqar.institute.data.sync.IdempotentSyncManager.canonicalPayloadDigest(payloadB)
         assertEquals(digestA, digestB)
 
+        val testCtx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val tokenNewer = com.waqar.institute.data.sync.IdempotentSyncManager.enqueueIdempotentMutation(
+            context = testCtx,
             collectionPath = "fees",
             documentId = "fee_901",
             payload = mapOf("id" to "fee_901", "paidAmountPaise" to 1200000L, "status" to "PAID"),
@@ -247,6 +249,7 @@ class RemediationVerificationTest {
         )
         // Stale out-of-order mutation (timestamp 1_500L < 2_000L) must NOT overwrite the newer queued mutation
         val tokenStale = com.waqar.institute.data.sync.IdempotentSyncManager.enqueueIdempotentMutation(
+            context = testCtx,
             collectionPath = "fees",
             documentId = "fee_901",
             payload = mapOf("id" to "fee_901", "paidAmountPaise" to 600000L, "status" to "PARTIAL"),
