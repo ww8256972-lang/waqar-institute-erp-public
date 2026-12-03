@@ -61,7 +61,7 @@ class HashChainState(
 
     @Synchronized
     fun persistChainHead(context: android.content.Context, tag: String = "default"): Boolean {
-        val lastHash = steps.lastOrNull()?.currentHash ?: return false
+        val lastHash = steps.lastOrNull()?.currentHashHex ?: return false
         return runCatching {
             val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context)
             prefs.edit()

@@ -2,7 +2,7 @@ name: Android CI — Waqar Computer Institute
 
 on:
   push:
-    branches: [ "main", "develop" ]
+    branches: [ "main", "develop", "security-phase-*" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:

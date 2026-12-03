@@ -110,7 +110,7 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
             runCatching { RoleCapabilityGate.bindContext(appCtx) }
 
             // Module Group A: Internal Compose Brahmastra (6 modules)
-            runCatching { InternalShieldAutoPlug.ArmInternalComposeShield() }
+            runCatching { InternalShieldAutoPlug.ArmInternalComposeShield(appCtx) }
             runCatching { MonotonicCausalityClock.recalibrateAnchor() }
 
             // Module Group B: Math Brahmastra Native (6 modules)
@@ -174,7 +174,8 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
                 SecurityBridge.initBrahmastraShield(
                     userId = "system_bootstrap",
                     role = "SYSTEM",
-                    sessionId = "boot_${System.currentTimeMillis()}"
+                    sessionId = "boot_${System.currentTimeMillis()}",
+                    context = appCtx
                 )
             }
             val bootStep = runCatching { auditHashChain.recordQuestionStep("BOOTSTRAP_INIT", 1) }
@@ -257,7 +258,8 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
 
     fun inspectGlobalActivityTouch(ev: MotionEvent): Boolean {
         val directlyObscured = (ev.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0
-        val partiallyObscured = (ev.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+        val partiallyObscured = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            (ev.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
         if (directlyObscured) {
             consecutiveDirectObscuredTouches++
             if (consecutiveDirectObscuredTouches >= 3) {
