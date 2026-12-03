@@ -67,7 +67,7 @@ object EnterpriseRaspShield {
             return RaspTamperVerdict(
                 isMemoryClean = memoryClean && !isHooked && !isCloned,
                 runtimeMask = mask,
-                tamperTrapTriggered = highConfidenceCompromised, // NOT nativeUnavailable
+                tamperTrapTriggered = true, // Fail-closed for sensitive exam gates when native lib is unavailable
                 statusSummary = if (highConfidenceCompromised) {
                     "CRITICAL: Multi-signal JVM tamper confirmed — sensitive keys purged; app-level native fallback retained"
                 } else {

@@ -77,6 +77,7 @@ class FirstRunAdminSetupEightDigitTest {
         SessionManager.clearLocalSession(context)
         SessionManager.clearForceLogoutNotice()
         RoleCapabilityGate.clearVerifiedJwtRole()
+        com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context).edit().clear().commit()
     }
 
     private fun waitForCondition(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {
@@ -295,7 +296,9 @@ class FirstRunAdminSetupEightDigitTest {
         composeTestRule.onNodeWithTag("first_run_admin_confirm_input").performTextInput("00000000")
         composeTestRule.onNodeWithTag("first_run_admin_submit_button").performClick()
 
-        composeTestRule.onNodeWithTag("first_run_admin_error_text").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("first_run_admin_error_text")
+            .performScrollTo()
+            .assertIsDisplayed()
         assertNull(capturedSetup.get())
 
         // Async external error must also be rendered inside the setup dialog

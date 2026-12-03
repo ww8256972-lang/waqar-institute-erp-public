@@ -51,8 +51,8 @@ object SessionFingerprintManager {
      * `EncryptedSharedPreferences` so replayed nonces and revoked sessions cannot be
      * reused after an app restart. Expired nonces are pruned.
      */
-    private const val NONCE_PREF_KEY = "wci_session_consumed_nonces_v1"
-    private const val REVOKED_PREF_KEY = "wci_session_revoked_tokens_v1"
+    private const val NONCE_PREF_KEY = "sfm_consumed_nonces_v1"
+    private const val REVOKED_PREF_KEY = "sfm_revoked_tokens_v1"
     private const val NONCE_TTL_MS = DEFAULT_SESSION_TTL_MS
     private val replayLock = Any()
 

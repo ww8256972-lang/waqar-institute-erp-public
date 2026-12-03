@@ -59,6 +59,8 @@ class BrahmastraShieldSuitesTest {
         context = ApplicationProvider.getApplicationContext()
         HoneypotSentinel.resetForTests()
         MonotonicCausalityClock.recalibrateAnchor()
+        RoleCapabilityGate.clearVerifiedJwtRole()
+        RoleCapabilityGate.bindContext(context)
     }
 
     @Test

@@ -328,7 +328,7 @@ object HardwareBiometricAttestor {
         onFailure: (String) -> Unit = { onCancelled() }
     ) {
         if (activity == null || Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
-            onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
+            onFailure("Hardware biometric signing unavailable in headless environment")
             return
         }
 

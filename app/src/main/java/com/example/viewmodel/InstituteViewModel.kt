@@ -1090,7 +1090,7 @@ class InstituteViewModel(
                     username = cleanUsername,
                     phone = user.phoneNumber ?: existing?.phone ?: "+91",
                     mfaEnabled = existing?.mfaEnabled ?: false,
-                    totpSecret = existing?.totpSecret ?: "WCI2026TOTP",
+                    totpSecret = existing?.totpSecret.orEmpty(),
                     linkedEntityId = existing?.linkedEntityId ?: "",
                     isStudent = existing?.isStudent == true || roleFlags.isStudent,
                     isTeacher = existing?.isTeacher == true || roleFlags.isTeacher,

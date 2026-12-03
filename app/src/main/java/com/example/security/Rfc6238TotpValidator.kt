@@ -45,6 +45,8 @@ object Rfc6238TotpValidator {
     private data class LockoutState(val failures: Int, val lockedUntilMs: Long)
     private val lockoutStates = java.util.concurrent.ConcurrentHashMap<String, LockoutState>()
     private val replayLock = Any()
+    @Volatile
+    private var lastContextRef: Context? = null
 
     fun generateBase32Secret(byteLength: Int = 20): String {
         val randomBytes = ByteArray(byteLength).also { SecureRandom().nextBytes(it) }
@@ -124,6 +126,7 @@ object Rfc6238TotpValidator {
                     val replayKey = "$secretFingerprint|$matchedCounter|$cleanCode"
                     val cutoff = nowEpochMillis - REPLAY_TTL_MS
                     if (context != null) {
+                        lastContextRef = context.applicationContext ?: context
                         val persisted = loadPersistedReplay(context)
                         for ((k, v) in persisted) usedCodes.putIfAbsent(k, v)
                     }
@@ -181,9 +184,20 @@ object Rfc6238TotpValidator {
     }
 
     /** Resets replay and lockout caches (for tests). */
-    fun clearReplayCacheForTests() {
-        usedCodes.clear()
-        lockoutStates.clear()
+    fun clearReplayCacheForTests(context: Context? = null) {
+        synchronized(replayLock) {
+            usedCodes.clear()
+            lockoutStates.clear()
+            (context?.applicationContext ?: context ?: lastContextRef)?.let { ctx ->
+                runCatching {
+                    HardwareKeystoreVault.openEncryptedPreferences(ctx)
+                        .edit()
+                        .remove(REPLAY_PREF_KEY)
+                        .remove(LOCKOUT_PREF_KEY)
+                        .commit()
+                }
+            }
+        }
     }
 
     private fun pruneExpiredReplay(cutoffEpochMs: Long) {

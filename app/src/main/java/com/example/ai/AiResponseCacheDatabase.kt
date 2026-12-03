@@ -86,18 +86,21 @@ abstract class AiResponseCacheDatabase : RoomDatabase() {
                 INSTANCE?.let { return@synchronized it }
                 val appCtx = context.applicationContext ?: context
                 val isMainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+                val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
                 val passphraseBytes = HardwareKeystoreVault.getOrCreateSqlCipherPassphrase(appCtx)
                 val passphraseCopy = passphraseBytes.copyOf()
                 val instance = try {
-                    System.loadLibrary("sqlcipher")
-                    val supportFactory = SupportOpenHelperFactory(passphraseCopy)
-                    val encryptedDb = Room.databaseBuilder(
+                    val builder = Room.databaseBuilder(
                         appCtx,
                         AiResponseCacheDatabase::class.java,
                         "waqar_ai_tutor_cache_encrypted.db"
                     )
-                        .openHelperFactory(supportFactory)
-                        .build()
+                    if (!isRobolectric) {
+                        System.loadLibrary("sqlcipher")
+                        val supportFactory = SupportOpenHelperFactory(passphraseCopy)
+                        builder.openHelperFactory(supportFactory)
+                    }
+                    val encryptedDb = builder.build()
                     if (!isMainThread) {
                         encryptedDb.openHelper.writableDatabase
                     }

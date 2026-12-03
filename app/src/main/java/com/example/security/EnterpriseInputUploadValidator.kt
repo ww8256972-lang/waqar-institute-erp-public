@@ -213,6 +213,12 @@ object EnterpriseInputUploadValidator {
                 if (!formatCheck.valid) {
                     return UploadValidationResult(valid = false, sanitizedName = "", reason = formatCheck.reason)
                 }
+            } else {
+                return UploadValidationResult(
+                    valid = false,
+                    sanitizedName = "",
+                    reason = "Inline data URI must use ;base64, encoding."
+                )
             }
         }
         return UploadValidationResult(valid = true, sanitizedName = trimmed, reason = "OK")
