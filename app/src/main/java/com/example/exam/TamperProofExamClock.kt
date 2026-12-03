@@ -38,13 +38,26 @@ object TamperProofExamClock {
         "https://www.google.com/generate_204"
     )
 
+    private val pinnedClockClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .certificatePinner(com.example.security.CertificatePinningClient.buildCertificatePinner())
+            .connectTimeout(2_500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(2_500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     /**
-     * Synchronizes UTC epoch time using an HTTP `HEAD` Date header from trusted Google/Firebase
+     * Synchronizes UTC epoch time using a pinned HTTPS `HEAD` Date header from trusted Google/Firebase
      * infrastructure and anchors it to monotonic `SystemClock.elapsedRealtime()`.
      */
     suspend fun syncServerTimeOffsetAsync(): Boolean = withContext(Dispatchers.IO) {
         for (endpoint in trustedTimeEndpoints) {
             val fetchedMs = runCatching {
+                val req = okhttp3.Request.Builder().url(endpoint).head().build()
+                pinnedClockClient.newCall(req).execute().use { resp ->
+                    parseHttpDateHeader(resp.header("Date"))
+                }
+            }.getOrNull() ?: runCatching {
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "HEAD"
                     connectTimeout = 2_500
@@ -53,10 +66,7 @@ object TamperProofExamClock {
                 }
                 try {
                     val serverDateMs = conn.date
-                    if (serverDateMs > 1_700_000_000_000L) serverDateMs else {
-                        val headerDate = conn.getHeaderField("Date")
-                        parseHttpDateHeader(headerDate)
-                    }
+                    if (serverDateMs > 1_700_000_000_000L) serverDateMs else parseHttpDateHeader(conn.getHeaderField("Date"))
                 } finally {
                     conn.disconnect()
                 }
@@ -68,6 +78,24 @@ object TamperProofExamClock {
             }
         }
         false
+    }
+
+    fun persistExamHardDeadline(context: android.content.Context, examId: String, hardDeadlineAtMs: Long) {
+        if (examId.isBlank() || hardDeadlineAtMs <= 0L) return
+        runCatching {
+            com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+                .edit()
+                .putLong("wci_exam_deadline_$examId", hardDeadlineAtMs)
+                .commit()
+        }
+    }
+
+    fun readPersistedExamHardDeadline(context: android.content.Context, examId: String): Long {
+        if (examId.isBlank()) return 0L
+        return runCatching {
+            com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+                .getLong("wci_exam_deadline_$examId", 0L)
+        }.getOrDefault(0L)
     }
 
     internal fun anchorServerEpoch(

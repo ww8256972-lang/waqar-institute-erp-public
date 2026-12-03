@@ -56,6 +56,12 @@ object PreExamSecurityGate {
     fun sanitizeAndAuditExamEnvironment(context: Context): PreExamSanitizationReport {
         val clipboardScrubbed = scrubSystemClipboard(context)
         val posture = EnterpriseRaspGuard.auditDeviceSecurity(context)
+        val hookScan = runCatching {
+            com.waqar.institute.security.AntiHookManager.runComprehensiveHookScan()
+        }.getOrNull()
+        val cloneVerdict = runCatching {
+            com.waqar.institute.security.VirtualSpaceShield.evaluateEnvironment(context)
+        }.getOrNull()
         val adbEnabled = isUsbDebuggingActive(context)
         val devOptionsEnabled = isDeveloperOptionsActive(context)
         val emulatorDetected = posture.isEmulatorEnvironment
@@ -63,9 +69,13 @@ object PreExamSecurityGate {
         val btDevices = detectConnectedBluetoothAudioOutputs(context)
         val overlayPosture = AntiOverlayShield.inspectDisplayAndOverlayPosture(context)
 
+        val isHookedOrCloned = posture.isCompromised ||
+            (hookScan != null && !hookScan.isClean) ||
+            (cloneVerdict != null && cloneVerdict.isClonedOrVirtualized)
+
         val reasons = mutableListOf<String>()
-        if (posture.isCompromised) {
-            reasons.add("Root / Magisk / Frida / Xposed hook detected on device.")
+        if (isHookedOrCloned) {
+            reasons.add("Root / Magisk / Frida / Xposed hook or Virtual Cloner detected on device.")
         }
         if (emulatorDetected) {
             reasons.add("PC Emulator / Hypervisor environment detected. Physical Android phone required for exams.")
@@ -95,7 +105,7 @@ object PreExamSecurityGate {
         }
 
         return PreExamSanitizationReport(
-            isRootedOrHooked = posture.isCompromised,
+            isRootedOrHooked = isHookedOrCloned,
             isUsbDebuggingEnabled = adbEnabled,
             isVpnActive = vpnActive,
             isBluetoothAudioConnected = btDevices.isNotEmpty(),

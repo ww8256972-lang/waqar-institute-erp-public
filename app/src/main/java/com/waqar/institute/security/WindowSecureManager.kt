@@ -60,6 +60,7 @@ object WindowSecureManager {
         SecureWindowController.setPortalEnforcedLock(shouldBlockCapture)
 
         val window = activity?.window ?: return
+        runCatching { window.decorView.filterTouchesWhenObscured = shouldBlockCapture }
         if (shouldBlockCapture) {
             window.setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
@@ -76,6 +77,36 @@ object WindowSecureManager {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { activity.setRecentsScreenshotEnabled(!shouldBlockCapture) }
+        }
+    }
+
+    /**
+     * Applies identical `FLAG_SECURE` and overlay suppression to Dialog / ModalBottomSheet windows,
+     * which do not automatically inherit `FLAG_SECURE` from the parent Activity window.
+     */
+    fun applyDialogWindowSecurity(
+        dialogWindow: android.view.Window?,
+        portalRole: String,
+        isAuthenticated: Boolean = true,
+        allowAdminSecureOverride: Boolean = false
+    ) {
+        dialogWindow ?: return
+        val shouldBlockCapture = isPortalProtected(
+            portalRole = portalRole,
+            isAuthenticated = isAuthenticated,
+            allowAdminSecureOverride = allowAdminSecureOverride
+        )
+        runCatching { dialogWindow.decorView.filterTouchesWhenObscured = shouldBlockCapture }
+        if (shouldBlockCapture) {
+            dialogWindow.setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE
+            )
+        } else {
+            dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { dialogWindow.setHideOverlayWindows(shouldBlockCapture) }
         }
     }
 }

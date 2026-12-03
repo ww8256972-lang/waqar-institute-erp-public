@@ -1,6 +1,7 @@
 package com.waqar.institute.biometric
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
@@ -8,6 +9,8 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.security.SecureRandom
+import java.util.Arrays
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -31,6 +34,11 @@ object FaceLivenessManager {
     const val EYE_OPEN_THRESHOLD = 0.75f
     const val MIN_HEAD_YAW_DEGREES = 10.0f
     const val DEFAULT_MASTER_MATCH_THRESHOLD = 0.85f
+    const val MAX_CHALLENGE_DURATION_MS = 15_000L
+    private val secureRng = SecureRandom()
+
+    fun nextRandomizedHeadTurnDirection(): String =
+        if (secureRng.nextBoolean()) "LEFT" else "RIGHT"
 
     data class FrameTelemetry(
         val timestampMs: Long,
@@ -91,13 +99,21 @@ object FaceLivenessManager {
         val detector = FaceDetection.getClient(detectorOptions)
         val telemetries = mutableListOf<FrameTelemetry>()
         try {
-            frames.forEachIndexed { index, bitmap ->
+            val baseMonoMs = SystemClock.elapsedRealtime()
+            for ((index, bitmap) in frames.withIndex()) {
+                val spoofAudit = BiometricScreenSpoofDetector.analyzeFrameForScreenOrPrintSpoof(bitmap)
+                if (!spoofAudit.isGenuinePhysicalFace) {
+                    return@withContext LivenessSequenceVerdict.Failed(
+                        reasonCode = "SCREEN_OR_PRINT_SPOOF_DETECTED",
+                        message = spoofAudit.reason
+                    )
+                }
                 val image = InputImage.fromBitmap(bitmap, 0)
                 val faces = runCatching { detector.process(image).await() }.getOrDefault(emptyList())
                 if (faces.isEmpty()) {
                     telemetries.add(
                         FrameTelemetry(
-                            timestampMs = System.currentTimeMillis() + index * 100L,
+                            timestampMs = baseMonoMs + index * 100L,
                             detectedFaceCount = 0,
                             leftEyeOpenProb = 0f,
                             rightEyeOpenProb = 0f,
@@ -115,10 +131,10 @@ object FaceLivenessManager {
                         ?: extract128DEmbeddingFromMlKitFace(primary, bitmap.width, bitmap.height)
                     telemetries.add(
                         FrameTelemetry(
-                            timestampMs = System.currentTimeMillis() + index * 100L,
+                            timestampMs = baseMonoMs + index * 100L,
                             detectedFaceCount = faces.size,
-                            leftEyeOpenProb = primary.leftEyeOpenProbability ?: 0.85f,
-                            rightEyeOpenProb = primary.rightEyeOpenProbability ?: 0.85f,
+                            leftEyeOpenProb = primary.leftEyeOpenProbability ?: 0.5f,
+                            rightEyeOpenProb = primary.rightEyeOpenProbability ?: 0.5f,
                             headEulerYawY = primary.headEulerAngleY,
                             headEulerPitchX = primary.headEulerAngleX,
                             headEulerRollZ = primary.headEulerAngleZ,
@@ -170,6 +186,16 @@ object FaceLivenessManager {
             return LivenessSequenceVerdict.Failed(
                 reasonCode = "CANDIDATE_FACE_MISSING",
                 message = "Candidate face was missing from the camera frame during liveness capture."
+            )
+        }
+
+        // 0. Enforce challenge time window & monotonic frame progression
+        val firstTs = validFrames.first().timestampMs
+        val lastTs = validFrames.last().timestampMs
+        if (lastTs < firstTs || (lastTs - firstTs) > MAX_CHALLENGE_DURATION_MS) {
+            return LivenessSequenceVerdict.Failed(
+                reasonCode = "LIVENESS_CHALLENGE_EXPIRED",
+                message = "Liveness challenge expired or timestamps were non-monotonic."
             )
         }
 
@@ -230,6 +256,7 @@ object FaceLivenessManager {
             }
         }
         val normalizedFused = if (embeddedCount > 0) l2Normalize(fused) else FloatArray(EMBEDDING_DIM)
+        Arrays.fill(fused, 0f)
 
         // 4. Compare with Master Profile Embedding if provided
         val similarity = if (enrolledMasterEmbedding != null && enrolledMasterEmbedding.size == EMBEDDING_DIM) {
@@ -239,6 +266,7 @@ object FaceLivenessManager {
         }
 
         if (enrolledMasterEmbedding != null && similarity < matchThreshold) {
+            Arrays.fill(normalizedFused, 0f)
             return LivenessSequenceVerdict.Failed(
                 reasonCode = "FACE_MISMATCH",
                 message = "Authentication Failed: Face Mismatch (${(similarity * 100).toInt()}% < ${(matchThreshold * 100).toInt()}% threshold).",

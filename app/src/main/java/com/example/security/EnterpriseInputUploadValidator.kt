@@ -282,4 +282,33 @@ object EnterpriseInputUploadValidator {
             ((data[offset + 1].toInt() and 0xFF) shl 8) or
             ((data[offset + 2].toInt() and 0xFF) shl 16) or
             ((data[offset + 3].toInt() and 0xFF) shl 24)
+
+    /**
+     * Neutralizes CSV/Excel formula injection (DDE / CWE-1236) by prefixing an apostrophe
+     * if the trimmed value starts with `=`, `+`, `-`, `@`, `\t`, or `\r`.
+     */
+    fun sanitizeCsvCell(raw: String): String {
+        val cleaned = raw.replace("\u0000", "").trimEnd()
+        if (cleaned.isEmpty()) return ""
+        val firstNonSpace = cleaned.trimStart().firstOrNull() ?: return cleaned
+        return if (firstNonSpace in charArrayOf('=', '+', '-', '@', '\t', '\r')) {
+            "'$cleaned"
+        } else {
+            cleaned
+        }
+    }
+
+    /**
+     * Strips null bytes and ASCII control characters (except `\n` and `\t`) and bounds length.
+     */
+    fun sanitizeGeneralText(raw: String, maxLength: Int = 2000): String =
+        raw.replace(Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]"), "")
+            .trim()
+            .take(maxLength)
+
+    fun validateUpiVpa(vpa: String): Boolean =
+        Regex("^[a-zA-Z0-9.\\-_]{2,64}@[a-zA-Z0-9.\\-]{2,64}$").matches(vpa.trim())
+
+    fun validateUpiAmountPaise(amountPaise: Long, maxPaise: Long = 1_000_000_000L): Boolean =
+        amountPaise in 1L..maxPaise
 }

@@ -245,8 +245,13 @@ object HardwareBiometricAttestor {
             }
             val privateKey = ks.getKey(BIOMETRIC_ACTION_KEY_ALIAS, null) as? java.security.PrivateKey
                 ?: return@runCatching null
-            java.security.Signature.getInstance("SHA256withECDSA").apply {
-                initSign(privateKey)
+            try {
+                java.security.Signature.getInstance("SHA256withECDSA").apply {
+                    initSign(privateKey)
+                }
+            } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+                runCatching { ks.deleteEntry(BIOMETRIC_ACTION_KEY_ALIAS) }
+                null
             }
         }.getOrNull()
     }
@@ -318,7 +323,8 @@ object HardwareBiometricAttestor {
         actionType: String,
         canonicalPayload: String,
         onSigned: (BiometricActionSignature) -> Unit,
-        onFallback: (BiometricActionSignature) -> Unit = onSigned
+        onFallback: (BiometricActionSignature) -> Unit = onSigned,
+        onCancelled: () -> Unit = {}
     ) {
         if (activity == null || Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
             onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
@@ -375,7 +381,15 @@ object HardwareBiometricAttestor {
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                        onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
+                        if (errorCode == androidx.biometric.BiometricPrompt.ERROR_USER_CANCELED ||
+                            errorCode == androidx.biometric.BiometricPrompt.ERROR_CANCELED ||
+                            errorCode == androidx.biometric.BiometricPrompt.ERROR_LOCKOUT ||
+                            errorCode == androidx.biometric.BiometricPrompt.ERROR_LOCKOUT_PERMANENT
+                        ) {
+                            onCancelled()
+                        } else {
+                            onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
+                        }
                     }
                 }
             )
