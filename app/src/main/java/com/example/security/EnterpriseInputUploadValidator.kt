@@ -209,6 +209,15 @@ object EnterpriseInputUploadValidator {
                         reason = "Data URI payload magic bytes do not match expected image type."
                     )
                 }
+                val detectedMime = detectImageTypeFromMagic(rawBytes)
+                val expectedMime = if (mimeHeader == "image/jpg") "image/jpeg" else mimeHeader
+                if (detectedMime != expectedMime) {
+                    return UploadValidationResult(
+                        valid = false,
+                        sanitizedName = "",
+                        reason = "Data URI MIME type '$mimeHeader' does not match decoded image magic bytes '$detectedMime'."
+                    )
+                }
                 val formatCheck = checkImageFormatBounds(rawBytes)
                 if (!formatCheck.valid) {
                     return UploadValidationResult(valid = false, sanitizedName = "", reason = formatCheck.reason)
