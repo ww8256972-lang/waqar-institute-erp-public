@@ -225,6 +225,7 @@ object EnterpriseInputUploadValidator {
     }
 
     /** Strict RFC 4648 Base64 decoding; rejects illegal chars, bad length, and misplaced padding. */
+    @android.annotation.SuppressLint("NewApi")
     private fun decodeBase64Strict(payload: String): ByteArray? {
         if (payload.isEmpty()) return null
         // Length must be a multiple of 4 for strict padded Base64.
