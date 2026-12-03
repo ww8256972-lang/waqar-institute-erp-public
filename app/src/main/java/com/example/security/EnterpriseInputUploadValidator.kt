@@ -236,7 +236,7 @@ object EnterpriseInputUploadValidator {
             if (payload.length - padIndex > 2) return null
         }
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (Build.VERSION.SDK_INT == 0 || Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 java.util.Base64.getDecoder().decode(payload)
             } else {
                 android.util.Base64.decode(payload, android.util.Base64.NO_WRAP)
