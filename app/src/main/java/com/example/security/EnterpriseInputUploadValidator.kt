@@ -18,6 +18,12 @@ object EnterpriseInputUploadValidator {
     const val MAX_INLINE_DATA_URI_CHARS: Int = 512_000 // ~384 KB binary payload cap for Firestore-safe inline portraits
     const val MAX_FILENAME_LENGTH: Int = 200
 
+    /** Maximum decoded byte size for an inline data-URI image. */
+    const val MAX_DECODED_IMAGE_BYTES: Int = 384_000
+    /** Maximum width/height (pixels) accepted for inline images. */
+    const val MAX_IMAGE_DIMENSION: Int = 12_000
+    private val BASE64_STRICT_PATTERN = Regex("^[A-Za-z0-9+/]*={0,2}$")
+
     private val ALLOWED_IMAGE_MIMES = setOf(
         "image/jpeg",
         "image/jpg",
@@ -173,30 +179,107 @@ object EnterpriseInputUploadValidator {
                     reason = "Disallowed inline data URI MIME type '$mimeHeader'. Only JPEG, PNG, and WebP images are permitted."
                 )
             }
-            if (lower.contains(";base64,")) {
-                val base64Payload = trimmed.substringAfter(";base64,", "").trim()
-                if (base64Payload.length >= 16) {
-                    val headerSnippet = base64Payload.take(32)
-                    val rawBytes = runCatching {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            java.util.Base64.getDecoder().decode(headerSnippet)
-                        } else {
-                            android.util.Base64.decode(headerSnippet, android.util.Base64.DEFAULT)
-                        }
-                    }.getOrNull()
-                    if (rawBytes != null && rawBytes.size >= 4) {
-                        val magicCheck = validateImageMagicBytes(rawBytes)
-                        if (!magicCheck.valid) {
-                            return UploadValidationResult(
-                                valid = false,
-                                sanitizedName = "",
-                                reason = "Data URI payload magic bytes do not match expected image type."
-                            )
-                        }
-                    }
+            val base64Marker = ";base64,"
+            val markerIdx = lower.indexOf(base64Marker)
+            if (markerIdx >= 0) {
+                // Validate the FULL inline Base64 payload, not a 32-char prefix:
+                // full payload size bound + strict decoding integrity + image magic bytes + format bounds.
+                val base64Payload = trimmed.substring(markerIdx + base64Marker.length).trim()
+                if (base64Payload.isEmpty()) {
+                    return UploadValidationResult(valid = false, sanitizedName = "", reason = "Empty inline data-URI Base64 payload.")
+                }
+                val rawBytes = decodeBase64Strict(base64Payload)
+                    ?: return UploadValidationResult(
+                        valid = false,
+                        sanitizedName = "",
+                        reason = "Inline data-URI Base64 payload failed strict decoding integrity check."
+                    )
+                if (rawBytes.isEmpty() || rawBytes.size > MAX_DECODED_IMAGE_BYTES) {
+                    return UploadValidationResult(
+                        valid = false,
+                        sanitizedName = "",
+                        reason = "Inline data-URI image payload size out of bounds (max $MAX_DECODED_IMAGE_BYTES bytes)."
+                    )
+                }
+                val magicCheck = validateImageMagicBytes(rawBytes)
+                if (!magicCheck.valid) {
+                    return UploadValidationResult(
+                        valid = false,
+                        sanitizedName = "",
+                        reason = "Data URI payload magic bytes do not match expected image type."
+                    )
+                }
+                val formatCheck = checkImageFormatBounds(rawBytes)
+                if (!formatCheck.valid) {
+                    return UploadValidationResult(valid = false, sanitizedName = "", reason = formatCheck.reason)
                 }
             }
         }
         return UploadValidationResult(valid = true, sanitizedName = trimmed, reason = "OK")
     }
+
+    /** Strict RFC 4648 Base64 decoding; rejects illegal chars, bad length, and misplaced padding. */
+    private fun decodeBase64Strict(payload: String): ByteArray? {
+        if (payload.isEmpty()) return null
+        // Length must be a multiple of 4 for strict padded Base64.
+        if (payload.length % 4 != 0) return null
+        if (!BASE64_STRICT_PATTERN.matches(payload)) return null
+        val padIndex = payload.indexOf('=')
+        if (padIndex >= 0) {
+            if (payload.substring(padIndex).any { it != '=' }) return null
+            if (payload.length - padIndex > 2) return null
+        }
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                java.util.Base64.getDecoder().decode(payload)
+            } else {
+                android.util.Base64.decode(payload, android.util.Base64.NO_WRAP)
+            }
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
+    /** Validates image format bounds beyond magic bytes (minimal sizes + safe dimensions + container length). */
+    private fun checkImageFormatBounds(data: ByteArray): UploadValidationResult {
+        val type = detectImageTypeFromMagic(data) ?: return UploadValidationResult(false, "", "Unknown image format.")
+        when (type) {
+            "image/jpeg" -> {
+                if (data.size < 4) return UploadValidationResult(false, "", "JPEG payload too small.")
+            }
+            "image/png" -> {
+                // PNG signature(8) + length(4) + "IHDR"(4) + width(4) + height(4)
+                if (data.size < 24) return UploadValidationResult(false, "", "PNG payload too small for IHDR.")
+                if (data[12] != 'I'.code.toByte() || data[13] != 'H'.code.toByte() ||
+                    data[14] != 'D'.code.toByte() || data[15] != 'R'.code.toByte()
+                ) return UploadValidationResult(false, "", "PNG missing IHDR chunk.")
+                val width = readInt32BigEndian(data, 16)
+                val height = readInt32BigEndian(data, 20)
+                if (width <= 0 || height <= 0) return UploadValidationResult(false, "", "PNG non-positive dimensions.")
+                if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
+                    return UploadValidationResult(false, "", "PNG dimensions exceed safe bound ($MAX_IMAGE_DIMENSION).")
+                }
+            }
+            "image/webp" -> {
+                if (data.size < 12) return UploadValidationResult(false, "", "WebP payload too small for RIFF header.")
+                val riffChunkSize = readInt32LittleEndian(data, 4)
+                if (riffChunkSize < 4 || (8L + riffChunkSize) > data.size.toLong()) {
+                    return UploadValidationResult(false, "", "WebP RIFF chunk length exceeds payload bounds.")
+                }
+            }
+        }
+        return UploadValidationResult(valid = true, sanitizedName = "", reason = "OK")
+    }
+
+    private fun readInt32BigEndian(data: ByteArray, offset: Int): Int =
+        ((data[offset].toInt() and 0xFF) shl 24) or
+            ((data[offset + 1].toInt() and 0xFF) shl 16) or
+            ((data[offset + 2].toInt() and 0xFF) shl 8) or
+            (data[offset + 3].toInt() and 0xFF)
+
+    private fun readInt32LittleEndian(data: ByteArray, offset: Int): Int =
+        (data[offset].toInt() and 0xFF) or
+            ((data[offset + 1].toInt() and 0xFF) shl 8) or
+            ((data[offset + 2].toInt() and 0xFF) shl 16) or
+            ((data[offset + 3].toInt() and 0xFF) shl 24)
 }

@@ -200,7 +200,8 @@ class RemediationVerificationTest {
         assertEquals(secret, unshielded)
 
         assertTrue(com.waqar.institute.security.BytecodeMutator.isInstructionPointerFlowHealthy())
-        assertTrue(
+        assertFalse(
+            "Fail-closed when native integrity library is not loaded",
             com.waqar.institute.security.BinaryVirtualizationBridge.verifySessionBinding(
                 userId = "cred_rohit_wci",
                 portalRole = "STUDENT",

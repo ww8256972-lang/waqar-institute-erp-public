@@ -89,4 +89,64 @@ class EnterpriseInputUploadValidatorSecurityTest {
         assertFalse(EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri("data:text/html;base64,AAAA").valid)
         assertFalse(EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri("data:image/svg+xml;base64,AAAA").valid)
     }
+
+    @Test
+    fun `full data URI validation rejects non-base64 payloads, MIME mismatches, corrupt tails, and PNG dimension bombs`() {
+        // Non-base64 inline data:image URI must be rejected (fail closed)
+        assertFalse(
+            "Non-base64 data: URI must be rejected",
+            EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri("data:image/png,<script>alert(1)</script>").valid
+        )
+        assertFalse(
+            "Non-base64 data:image/jpeg URI must be rejected",
+            EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri("data:image/jpeg,notbase64").valid
+        )
+
+        // MIME header vs decoded magic byte mismatch must be rejected
+        assertFalse(
+            "PNG MIME with JPEG bytes must be rejected",
+            EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri("data:image/png;base64,/9j/4AAQSkZJRg==").valid
+        )
+        assertFalse(
+            "JPEG MIME with PNG bytes must be rejected",
+            EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri(
+                "data:image/jpeg;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+            ).valid
+        )
+
+        // Valid PNG prefix (>32 chars) followed by corrupted Base64 tail must be rejected
+        assertFalse(
+            "Corrupt Base64 tail after 32-char prefix must be rejected",
+            EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri(
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg!!"
+            ).valid
+        )
+
+        // Oversized decoded PNG dimension in IHDR (20000 x 20000) must be rejected
+        val hugePng = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D,
+            'I'.code.toByte(), 'H'.code.toByte(), 'D'.code.toByte(), 'R'.code.toByte(),
+            0x00, 0x00, 0x4E, 0x20, // 20000 width
+            0x00, 0x00, 0x4E, 0x20, // 20000 height
+            0x08, 0x06, 0x00, 0x00, 0x00
+        )
+        val hugePngB64 = java.util.Base64.getEncoder().encodeToString(hugePng)
+        assertFalse(
+            "PNG IHDR dimension bomb must be rejected",
+            EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri("data:image/png;base64,$hugePngB64").valid
+        )
+
+        // Genuine tiny PNG and JPEG data URIs must still pass cleanly
+        assertTrue(
+            "Valid tiny JPEG fixture must pass",
+            EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri("data:image/jpeg;base64,/9j/4AAQSkZJRg==").valid
+        )
+        assertTrue(
+            "Valid 1x1 PNG fixture must pass",
+            EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri(
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+            ).valid
+        )
+    }
 }

@@ -1,9 +1,15 @@
 name: sec-android-module
 on:
+  push:
+    branches: [ "main", "security-phase-*" ]
+    paths:
+      - 'security/**'
+      - 'shared-crypto/**'
   pull_request:
     paths:
       - 'security/**'
       - 'shared-crypto/**'
+  workflow_dispatch:
 permissions:
   contents: read
 

@@ -184,10 +184,15 @@ jobs:
         run: |
           gradle -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" :app:lintDebug --stacktrace
 
-      # 11. Run Unit Tests
+      # 11. Run Unit Tests (App + Security Module + Security Gateway)
       - name: Run Unit Tests
         run: |
-          gradle -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" :app:testDebugUnitTest --stacktrace
+          gradle -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" :app:testDebugUnitTest :security:testDebugUnitTest --stacktrace
+
+      - name: Run Security Gateway & Shared Crypto Tests
+        working-directory: security-gateway
+        run: |
+          gradle -Dorg.gradle.jvmargs="-Xmx2048m -XX:+UseG1GC -Dfile.encoding=UTF-8" test --stacktrace
 
       # 12. Assemble Debug APK & Signed Release APK
       - name: Assemble Debug & Release APKs

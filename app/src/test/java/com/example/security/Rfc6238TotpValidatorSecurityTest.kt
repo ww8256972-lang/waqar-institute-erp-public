@@ -84,4 +84,23 @@ class Rfc6238TotpValidatorSecurityTest {
         assertNotEquals(a, b)
         assertTrue(a.all { it in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" })
     }
+
+    @Test
+    fun `known weak or hardcoded placeholder secrets fail closed`() {
+        val now = 1_700_000_000_000L
+        val placeholders = listOf(
+            "JBSWY3DPEHPK3PXP",
+            "jbswy3dpehpk3pxp",
+            "  JBSWY3DPEHPK3PXP  ",
+            "WCI2026TOTP",
+            "wci2026totp"
+        )
+        for (secret in placeholders) {
+            val code = Rfc6238TotpValidator.generateCurrentCode(secret, now)
+            assertFalse(
+                "Placeholder secret '$secret' must be rejected (fail-closed)",
+                Rfc6238TotpValidator.verifyCode(secret, code, now, rejectReplay = false)
+            )
+        }
+    }
 }

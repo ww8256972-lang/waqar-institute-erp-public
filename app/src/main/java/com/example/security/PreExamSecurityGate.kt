@@ -42,7 +42,10 @@ data class PreExamSanitizationReport(
             !isEmulatorDetected &&
             !isVpnActive &&
             !isScreenMirroringActive &&
-            !hasSuspiciousAccessibilityServices
+            !hasSuspiciousAccessibilityServices &&
+            // Active Bluetooth audio OR failed clipboard scrubbing blocks exam clearance.
+            !isBluetoothAudioConnected &&
+            isClipboardScrubbed
 }
 
 object PreExamSecurityGate {
@@ -86,6 +89,9 @@ object PreExamSecurityGate {
         }
         if (btDevices.isNotEmpty()) {
             reasons.add("Bluetooth audio earpiece detected (${btDevices.joinToString()}). Disconnect Bluetooth audio during exam.")
+        }
+        if (!clipboardScrubbed) {
+            reasons.add("System clipboard could not be scrubbed. Clear clipboard before starting the exam.")
         }
 
         return PreExamSanitizationReport(

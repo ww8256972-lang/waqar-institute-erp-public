@@ -231,7 +231,7 @@ object SessionManager {
                     remoteDevice != deviceId &&
                     remoteTimestampMs > (loginEpochMs + 2_000L)
 
-                val revokedByAdmin = serverSyncConfirmed && !isActive && remoteTimestampMs > (loginEpochMs + 2_000L)
+                val revokedByAdmin = serverSyncConfirmed && !isActive
 
                 if (tokenMismatch || revokedByAdmin) {
                     val reason = if (tokenMismatch) {

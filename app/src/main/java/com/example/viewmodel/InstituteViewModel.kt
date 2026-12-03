@@ -57,6 +57,7 @@ data class InstituteUiState(
     val isLockedByBiometric: Boolean = false,
     val mfaChallengePending: Boolean = false,
     val isAuthenticating: Boolean = false,
+    val isAdminConfigured: Boolean? = null,
     val pendingAdminSetupUsername: String? = null,
     val provisioningStatus: ProvisioningStatus = ProvisioningStatus.IDLE,
     val provisioningMessage: String? = null,
@@ -155,6 +156,9 @@ class InstituteViewModel(
     }
 
     init {
+        // Resolve First-Run Admin setup state asynchronously without blocking Frame 0
+        refreshAdminConfiguredState()
+
         // Synchronize existing Admin credentials from Cloud Firestore (no hardcoded default passwords)
         viewModelScope.launch {
             runCatching {
@@ -639,8 +643,22 @@ class InstituteViewModel(
                             authLockoutUntilEpochMs = 0L
                             com.waqar.institute.biometric.TeacherBiometricGateManager.clearLoginVerificationOnAuthChange()
                             val effectiveRole = result.session.role
+                            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(effectiveRole.key.uppercase())
                             internal_compose_brahmastra.RoleCapabilityGate.refreshVerifiedJwtRoleFromFirebase()
                             prefsManager.setSelectedPortalRole(effectiveRole.key)
+                            val streamUid = auth.currentUser?.uid ?: result.profile.uid
+                            runCatching {
+                                com.waqar.institute.session.ConcurrentSessionManager.bindAndEnforceSingleDeviceSession(
+                                    context = activityContext.applicationContext ?: activityContext,
+                                    repository = repository,
+                                    username = result.profile.username,
+                                    uid = streamUid,
+                                    role = effectiveRole,
+                                    onForceSignOutWithReason = { reason ->
+                                        signOut(reasonMessage = reason)
+                                    }
+                                )
+                            }
                             _uiState.update {
                                 it.copy(
                                     userProfile = result.profile,
@@ -651,22 +669,9 @@ class InstituteViewModel(
                                     statusMessage = null
                                 )
                             }
-                            val streamUid = auth.currentUser?.uid ?: result.profile.uid
                             viewModelScope.launch(Dispatchers.IO) {
                                 runCatching { startRealtimeStreamsIfNeeded(streamUid) }
                                 recomputeRoleScopedData()
-                                runCatching {
-                                    com.waqar.institute.session.ConcurrentSessionManager.bindAndEnforceSingleDeviceSession(
-                                        context = activityContext.applicationContext,
-                                        repository = repository,
-                                        username = result.profile.username,
-                                        uid = streamUid,
-                                        role = effectiveRole,
-                                        onForceSignOutWithReason = { reason ->
-                                            signOut(reasonMessage = reason)
-                                        }
-                                    )
-                                }
                                 runCatching {
                                     val attToken = com.waqar.institute.security.ZeroTrustAttestationEngine.generateHardwareBoundToken(
                                         context = activityContext.applicationContext,
@@ -737,6 +742,16 @@ class InstituteViewModel(
         }
     }
 
+    fun refreshAdminConfiguredState() {
+        val ctx = appContext ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val configured = runCatching {
+                com.example.security.AdminEncryptedCredentialStore.isAdminConfigured(ctx)
+            }.getOrDefault(false)
+            _uiState.update { it.copy(isAdminConfigured = configured) }
+        }
+    }
+
     fun dismissFirstRunAdminSetup() {
         _uiState.update { it.copy(pendingAdminSetupUsername = null) }
     }
@@ -762,22 +777,45 @@ class InstituteViewModel(
                         is AuthPortalResult.Success -> {
                             failedAuthAttempts = 0
                             authLockoutUntilEpochMs = 0L
+                            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole("ADMIN")
                             internal_compose_brahmastra.RoleCapabilityGate.refreshVerifiedJwtRoleFromFirebase()
                             prefsManager.setSelectedPortalRole(PortalRole.ADMIN.key)
+                            val streamUid = auth.currentUser?.uid ?: result.profile.uid
+                            runCatching {
+                                com.waqar.institute.session.ConcurrentSessionManager.bindAndEnforceSingleDeviceSession(
+                                    context = activityContext.applicationContext ?: activityContext,
+                                    repository = repository,
+                                    username = result.profile.username,
+                                    uid = streamUid,
+                                    role = PortalRole.ADMIN,
+                                    onForceSignOutWithReason = { reason ->
+                                        signOut(reasonMessage = reason)
+                                    }
+                                )
+                            }
                             _uiState.update {
                                 it.copy(
                                     userProfile = result.profile,
                                     activePortalRole = PortalRole.ADMIN,
                                     mfaChallengePending = false,
                                     isAuthenticating = false,
+                                    isAdminConfigured = true,
                                     pendingAdminSetupUsername = null,
                                     statusMessage = null
                                 )
                             }
-                            val streamUid = auth.currentUser?.uid ?: result.profile.uid
                             viewModelScope.launch(Dispatchers.IO) {
                                 runCatching { startRealtimeStreamsIfNeeded(streamUid) }
                                 recomputeRoleScopedData()
+                                runCatching {
+                                    recordAudit(
+                                        action = "FIRST_RUN_ADMIN_SETUP_SUCCESS",
+                                        module = "M01_AUTH",
+                                        targetId = result.profile.username,
+                                        severity = "INFO",
+                                        details = "Created and signed in Master Admin '${result.profile.username}'"
+                                    )
+                                }
                             }
                             postMessage("Admin account '${result.profile.username}' created and signed in.")
                         }
@@ -1350,10 +1388,18 @@ class InstituteViewModel(
             postMessage(rateDecision.message)
             return false
         }
-        val secret = _uiState.value.userProfile?.totpSecret?.ifBlank { "JBSWY3DPEHPK3PXP" } ?: "JBSWY3DPEHPK3PXP"
+        // FAIL CLOSED: no predictable fallback secret. A missing/blank MFA secret rejects
+        // verification and forces proper MFA enrollment/provisioning.
+        val secret = _uiState.value.userProfile?.totpSecret?.takeIf { it.isNotBlank() }
+        if (secret == null) {
+            recordAudit("MFA_NOT_PROVISIONED", "M01_AUTH", actorKey, "CRITICAL", "TOTP secret missing or blank; MFA enrollment required before verification")
+            postMessage("MFA is not provisioned. Enroll a TOTP authenticator before verifying.")
+            return false
+        }
         val valid = com.example.security.Rfc6238TotpValidator.verifyCode(
             base32Secret = secret,
-            userCode = code
+            userCode = code,
+            context = appContext
         )
         if (valid) {
             _uiState.update { it.copy(mfaChallengePending = false) }
@@ -1434,6 +1480,7 @@ class InstituteViewModel(
                     ?: "Signed out of Waqar Computer Institute"
             )
         }
+        refreshAdminConfiguredState()
     }
 
     // =========================================================================

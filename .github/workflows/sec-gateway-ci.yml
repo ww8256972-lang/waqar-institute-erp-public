@@ -1,10 +1,17 @@
 name: sec-gateway-ci
 on:
+  push:
+    branches: [ "main", "security-phase-*" ]
+    paths:
+      - 'security-gateway/**'
+      - 'shared-crypto/**'
+      - 'enclave/**'
   pull_request:
     paths:
       - 'security-gateway/**'
       - 'shared-crypto/**'
       - 'enclave/**'
+  workflow_dispatch:
 permissions:
   contents: read
 

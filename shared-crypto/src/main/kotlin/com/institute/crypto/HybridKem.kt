@@ -79,12 +79,13 @@ object HybridKem {
         val eph = X25519PrivateKeyParameters(rng)
         val ephPub = eph.generatePublicKey().encoded
         val ssX = ByteArray(32)
-        X25519Agreement().apply { init(eph) }
-            .calculateAgreement(X25519PublicKeyParameters(to.x25519, 0), ssX, 0)
-
-        val key = derive(enc.secret, ssX, to.kid, enc.encapsulation, ephPub)
-        val nonce = ByteArray(12).also(rng::nextBytes)
+        var key: ByteArray? = null
         try {
+            X25519Agreement().apply { init(eph) }
+                .calculateAgreement(X25519PublicKeyParameters(to.x25519, 0), ssX, 0)
+
+            key = derive(enc.secret, ssX, to.kid, enc.encapsulation, ephPub)
+            val nonce = ByteArray(12).also(rng::nextBytes)
             return Sealed(
                 kid = to.kid,
                 kemCt = enc.encapsulation,
@@ -94,8 +95,9 @@ object HybridKem {
             )
         } finally {
             // Secret-byte zeroization in finally
+            java.util.Arrays.fill(enc.secret, 0.toByte())
             java.util.Arrays.fill(ssX, 0.toByte())
-            java.util.Arrays.fill(key, 0.toByte())
+            key?.let { java.util.Arrays.fill(it, 0.toByte()) }
         }
     }
 
@@ -131,10 +133,15 @@ object HybridKem {
         ephPub: ByteArray,
     ): ByteArray {
         val salt = MessageDigest.getInstance("SHA-256").digest(kemCt + ephPub)
-        val hkdf = HKDFBytesGenerator(SHA256Digest()).apply {
-            init(HKDFParameters(ssKem + ssX, salt, "$INFO|$kid".toByteArray(Charsets.UTF_8)))
+        val ikm = ssKem + ssX
+        return try {
+            val hkdf = HKDFBytesGenerator(SHA256Digest()).apply {
+                init(HKDFParameters(ikm, salt, "$INFO|$kid".toByteArray(Charsets.UTF_8)))
+            }
+            ByteArray(32).also { hkdf.generateBytes(it, 0, 32) }
+        } finally {
+            java.util.Arrays.fill(ikm, 0.toByte())
         }
-        return ByteArray(32).also { hkdf.generateBytes(it, 0, 32) }
     }
 
     private fun gcm(

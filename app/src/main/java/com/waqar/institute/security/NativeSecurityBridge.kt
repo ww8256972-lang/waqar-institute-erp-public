@@ -36,6 +36,30 @@ object NativeSecurityBridge {
     private val _tamperViolationReason = MutableStateFlow<String?>(null)
     val tamperViolationReason: StateFlow<String?> = _tamperViolationReason.asStateFlow()
 
+    /**
+     * `nativeUnavailable` means the C++ library could not load / native check failed.
+     * It is NOT `nativeTamperConfirmed`. Missing native libraries on API 24–29 / low-end devices
+     * trigger JVM software fallback; they never, by themselves, wipe keys or app-lockout.
+     */
+    private val _nativeUnavailable = MutableStateFlow(false)
+    val nativeUnavailable: StateFlow<Boolean> = _nativeUnavailable.asStateFlow()
+
+    /** True only for confirmed integrity tamper, not for native unavailability. */
+    private val _nativeTamperConfirmed = MutableStateFlow(false)
+    val nativeTamperConfirmed: StateFlow<Boolean> = _nativeTamperConfirmed.asStateFlow()
+
+    companion object {
+        /** Fatal native tamper codes. `nativeUnavailable` is intentionally absent. */
+        val FATAL_NATIVE_TAMPER_CODES = setOf(
+            "APK_SIGNATURE_SHA256_MISMATCH",
+            "APK_DEX_TAMPER_DETECTED",
+            "NATIVE_HOOK_OR_FRIDA_DETECTED",
+            "SELF_HEALING_CHECKSUM_TAMPER",
+            "CONTINUOUS_WATCHDOG_CERT_PIN_MISMATCH",
+            "CONTINUOUS_WATCHDOG_FRIDA_OR_DEBUGGER_DETECTED"
+        )
+    }
+
     init {
         isNativeLibraryLoaded = runCatching {
             System.loadLibrary("waqar_native_security")
@@ -47,18 +71,23 @@ object NativeSecurityBridge {
             System.loadLibrary("wci_native_security")
             true
         }.getOrDefault(false)
+        _nativeUnavailable.value = !isNativeLibraryLoaded
     }
+
+    fun isNativeLibraryLoaded(): Boolean = isNativeLibraryLoaded
+
+    fun isNativeTamperConfirmed(): Boolean = _nativeTamperConfirmed.value
 
     fun checkInlineFunctionHooks(): Boolean =
         if (isNativeLibraryLoaded) {
-            runCatching { inspectInlineFunctionHooks() }.getOrDefault(true)
+            runCatching { inspectInlineFunctionHooks() }.getOrDefault(hasJvmProcHookIndicators())
         } else {
             hasJvmProcHookIndicators()
         }
 
     fun verifyCodePolymorphism(): Boolean =
         if (isNativeLibraryLoaded) {
-            runCatching { verifySelfHealingCodePolymorphism() }.getOrDefault(false)
+            runCatching { verifySelfHealingCodePolymorphism() }.getOrDefault(!hasJvmProcHookIndicators())
         } else {
             !hasJvmProcHookIndicators()
         }
@@ -130,20 +159,23 @@ object NativeSecurityBridge {
             return null
         }
         val nativeTamper = if (isNativeLibraryLoaded) {
-            runCatching { isRuntimeTamperDetected() }.getOrDefault(true)
+            runCatching { isRuntimeTamperDetected() }.getOrDefault(hasJvmProcHookIndicators())
         } else {
+            // Native unavailable != tamper confirmed; JVM proc scan is the software fallback.
+            _nativeUnavailable.value = true
             hasJvmProcHookIndicators()
         }
         if (nativeTamper) {
             val reason = "CONTINUOUS_WATCHDOG_FRIDA_OR_DEBUGGER_DETECTED"
-            _tamperViolationReason.value = reason
+            setNativeTamper(reason)
             return reason
         }
         if (!verifySigningCertificateSha256(context.applicationContext ?: context)) {
             val reason = "CONTINUOUS_WATCHDOG_CERT_PIN_MISMATCH"
-            _tamperViolationReason.value = reason
+            setNativeTamper(reason)
             return reason
         }
+        clearNativeTamper()
         return null
     }
 
@@ -152,10 +184,17 @@ object NativeSecurityBridge {
         val hypervisorFlags: Int,
         val inlineHooksDetected: Boolean,
         val polymorphicCodeIntact: Boolean,
-        val debuggerWatchdogActive: Boolean
+        val debuggerWatchdogActive: Boolean,
+        /** C++ unavailable; software fallback active. Not tamper. */
+        val nativeUnavailable: Boolean = false,
+        /** Confirmed integrity tamper. Not native unavailability. */
+        val nativeTamperConfirmed: Boolean = false
     ) {
         val isCompromisedOnProductionDevice: Boolean
             get() = !apkSignatureIntact || inlineHooksDetected || !polymorphicCodeIntact
+        /** FULL_HARDWARE_CPP only when native loaded and no tamper; not required for app-open. */
+        val fullHardwareCpp: Boolean
+            get() = !nativeUnavailable && !nativeTamperConfirmed && debuggerWatchdogActive && !isCompromisedOnProductionDevice
     }
 
     /**
@@ -267,8 +306,9 @@ object NativeSecurityBridge {
         val signingCertMatches = verifySigningCertificateSha256(appCtx)
         val dexPinMatches = verifyExpectedDexCrc32Pin(appCtx)
         val apkIntact = signingCertMatches && dexPinMatches && if (isNativeLibraryLoaded) {
-            runCatching { verifyApkIntegrity(appCtx) }.getOrDefault(false)
+            runCatching { verifyApkIntegrity(appCtx) }.getOrDefault(verifyApkIntegrityJvmFallback(appCtx))
         } else {
+            // Native unavailable != tamper confirmed. Keep strict JVM APK signing/DEX checks.
             verifyApkIntegrityJvmFallback(appCtx)
         }
 
@@ -284,27 +324,73 @@ object NativeSecurityBridge {
 
         val polymorphicIntact = verifyCodePolymorphism()
 
+        val nativeUnavailable = !isNativeLibraryLoaded
+        _nativeUnavailable.value = nativeUnavailable
+
+        val nativeTamperConfirmed = !isRobolectric && !BuildConfig.DEBUG && enforceReleaseLockdown &&
+            (
+                !signingCertMatches ||
+                    !apkIntact ||
+                    inlineHooks ||
+                    !polymorphicIntact
+                )
+
         val status = DefenseIntegrityStatus(
             apkSignatureIntact = apkIntact,
             hypervisorFlags = hypervisorFlags,
             inlineHooksDetected = inlineHooks,
             polymorphicCodeIntact = polymorphicIntact,
-            debuggerWatchdogActive = isNativeLibraryLoaded
+            debuggerWatchdogActive = isNativeLibraryLoaded,
+            nativeUnavailable = nativeUnavailable,
+            nativeTamperConfirmed = nativeTamperConfirmed
         )
 
-        if (!isRobolectric && !BuildConfig.DEBUG && enforceReleaseLockdown && status.isCompromisedOnProductionDevice) {
+        if (nativeTamperConfirmed) {
             val reason = when {
                 !signingCertMatches -> "APK_SIGNATURE_SHA256_MISMATCH"
                 !apkIntact -> "APK_DEX_TAMPER_DETECTED"
                 inlineHooks -> "NATIVE_HOOK_OR_FRIDA_DETECTED"
                 else -> "SELF_HEALING_CHECKSUM_TAMPER"
             }
-            _tamperViolationReason.value = reason
+            setNativeTamper(reason)
             Log.w(TAG, "Release tamper violation detected ($reason): $status")
             MemoryScrubberLifecycleObserver.scrubAllRegisteredBuffersNow()
+        } else {
+            clearNativeTamper()
         }
 
         return status
+    }
+
+    fun setNativeTamper(reason: String) {
+        _tamperViolationReason.value = reason
+        _nativeTamperConfirmed.value = reason in FATAL_NATIVE_TAMPER_CODES
+    }
+
+    fun clearNativeTamper() {
+        _tamperViolationReason.value = null
+        _nativeTamperConfirmed.value = false
+    }
+
+    /** Native first, strict JVM fallback when native unavailable/error. Never plaintext. */
+    fun verifyApkIntegrityWithFallback(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        if (!isNativeLibraryLoaded) {
+            _nativeUnavailable.value = true
+            return verifySigningCertificateSha256(appCtx) && verifyApkIntegrityJvmFallback(appCtx)
+        }
+        return runCatching { verifyApkIntegrity(appCtx) }
+            .getOrDefault(verifyApkIntegrityJvmFallback(appCtx))
+    }
+
+    /** `!isRuntimeTamperDetected()` when native loaded; JVM proc scan when native unavailable. */
+    fun isRuntimeCleanWithFallback(context: Context): Boolean {
+        val appCtx = context.applicationContext ?: context
+        if (!isNativeLibraryLoaded) {
+            _nativeUnavailable.value = true
+            return !hasJvmProcHookIndicators() && verifySigningCertificateSha256(appCtx)
+        }
+        return runCatching { !isRuntimeTamperDetected() }.getOrDefault(!hasJvmProcHookIndicators())
     }
 
     private fun hasJvmProcHookIndicators(): Boolean = runCatching {

@@ -55,6 +55,7 @@ fun NeonWaveLoginScreen(
     instituteTagline: String,
     isAuthenticating: Boolean = false,
     externalStatusMessage: String? = null,
+    isAdminConfigured: Boolean = true,
     pendingAdminSetupUsername: String? = null,
     onRoleSelected: (PortalRole) -> Unit,
     onLanguageToggle: () -> Unit,
@@ -71,8 +72,16 @@ fun NeonWaveLoginScreen(
     var keepSignedIn by remember { mutableStateOf(true) }
     var localErrorMessage by remember { mutableStateOf<String?>(null) }
     var showRecoverySheet by remember { mutableStateOf(false) }
+    var manualFirstRunSetupOpen by remember { mutableStateOf(false) }
+    var setupSubmitted by remember { mutableStateOf(false) }
     var failedAttempts by remember { mutableIntStateOf(0) }
     var lockoutUntilEpochMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(isAdminConfigured) {
+        if (isAdminConfigured) {
+            manualFirstRunSetupOpen = false
+        }
+    }
 
     LaunchedEffect(externalStatusMessage) {
         if (!externalStatusMessage.isNullOrBlank()) {
@@ -465,7 +474,8 @@ fun NeonWaveLoginScreen(
                         onClick = {
                             val now = System.currentTimeMillis()
                             val cleanUser = usernameInput.trim().lowercase()
-                            val isAdminUser = cleanUser in setOf("admin", "waqar", "waqar_admin")
+                            val isAdminUser = selectedRole == PortalRole.ADMIN ||
+                                cleanUser in setOf("admin", "waqar", "waqar_admin")
                             if (now < lockoutUntilEpochMs) {
                                 val remSec = ((lockoutUntilEpochMs - now) / 1000L).coerceAtLeast(1L)
                                 localErrorMessage = "Too many failed attempts. Try again in ${remSec}s."
@@ -477,7 +487,9 @@ fun NeonWaveLoginScreen(
                             } else {
                                 localErrorMessage = null
                                 val effectiveRole = if (isAdminUser) {
-                                    onRoleSelected(PortalRole.ADMIN)
+                                    if (selectedRole != PortalRole.ADMIN) {
+                                        onRoleSelected(PortalRole.ADMIN)
+                                    }
                                     PortalRole.ADMIN
                                 } else {
                                     selectedRole
@@ -491,6 +503,37 @@ fun NeonWaveLoginScreen(
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "portal_credential_login_button"
                     )
+
+                    if (selectedRole == PortalRole.ADMIN && !isAdminConfigured) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = {
+                                localErrorMessage = null
+                                setupSubmitted = false
+                                manualFirstRunSetupOpen = true
+                            },
+                            enabled = !isAuthenticating,
+                            shape = RoundedCornerShape(WciRadius.md),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, palette.start),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("open_first_run_admin_setup_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = palette.start,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "First-Time Admin Setup — Create Credentials",
+                                color = palette.start,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -555,13 +598,23 @@ fun NeonWaveLoginScreen(
         )
     }
 
-    if (!pendingAdminSetupUsername.isNullOrBlank()) {
-        var setupPassword by remember(pendingAdminSetupUsername) { mutableStateOf("") }
-        var setupConfirmPassword by remember(pendingAdminSetupUsername) { mutableStateOf("") }
-        var setupError by remember(pendingAdminSetupUsername) { mutableStateOf<String?>(null) }
+    val showFirstRunAdminDialog = manualFirstRunSetupOpen || !pendingAdminSetupUsername.isNullOrBlank()
+    if (showFirstRunAdminDialog) {
+        val initialSetupUsername = remember(pendingAdminSetupUsername, manualFirstRunSetupOpen) {
+            pendingAdminSetupUsername?.takeIf { it.isNotBlank() } ?: usernameInput.trim()
+        }
+        var setupUsername by remember(initialSetupUsername) { mutableStateOf(initialSetupUsername) }
+        var setupPassword by remember(showFirstRunAdminDialog) { mutableStateOf("") }
+        var setupConfirmPassword by remember(showFirstRunAdminDialog) { mutableStateOf("") }
+        var setupError by remember(showFirstRunAdminDialog) { mutableStateOf<String?>(null) }
+        val visibleSetupError = setupError ?: externalStatusMessage?.takeIf { setupSubmitted && it.isNotBlank() }
 
         AlertDialog(
-            onDismissRequest = onDismissFirstRunAdminSetup,
+            onDismissRequest = {
+                manualFirstRunSetupOpen = false
+                setupSubmitted = false
+                onDismissFirstRunAdminSetup()
+            },
             containerColor = WciColors.elevatedSurface,
             titleContentColor = WciColors.textPrimary,
             textContentColor = WciColors.textSecondary,
@@ -575,16 +628,34 @@ fun NeonWaveLoginScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        "No Master Admin credential exists in Cloud Firestore yet for '$pendingAdminSetupUsername'. Create your Admin password (min 8 characters) to initialize and enter the Admin Portal.",
+                        "Create your Institute Master Admin username (at least 3 chars or 8 digits) and password (at least 8 chars) to save credentials locally and enter the Admin Portal.",
                         style = MaterialTheme.typography.bodySmall.copy(color = WciColors.textSecondary)
+                    )
+                    OutlinedTextField(
+                        value = setupUsername,
+                        onValueChange = {
+                            setupUsername = it
+                            setupError = null
+                            setupSubmitted = false
+                        },
+                        label = { Text("Admin Username (e.g. 12345678)") },
+                        singleLine = true,
+                        colors = wciOutlinedTextFieldColors(palette),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("first_run_admin_username_input")
                     )
                     OutlinedTextField(
                         value = setupPassword,
                         onValueChange = {
                             setupPassword = it
                             setupError = null
+                            setupSubmitted = false
                         },
                         label = { Text("New Admin Password (min 8 chars)") },
                         visualTransformation = PasswordVisualTransformation(),
@@ -599,6 +670,7 @@ fun NeonWaveLoginScreen(
                         onValueChange = {
                             setupConfirmPassword = it
                             setupError = null
+                            setupSubmitted = false
                         },
                         label = { Text("Confirm Admin Password") },
                         visualTransformation = PasswordVisualTransformation(),
@@ -608,26 +680,32 @@ fun NeonWaveLoginScreen(
                             .fillMaxWidth()
                             .testTag("first_run_admin_confirm_input")
                     )
-                    if (!setupError.isNullOrBlank()) {
+                    if (!visibleSetupError.isNullOrBlank()) {
                         Text(
-                            text = setupError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall.copy(color = WciColors.dangerColor)
+                            text = visibleSetupError,
+                            style = MaterialTheme.typography.bodySmall.copy(color = WciColors.dangerColor),
+                            modifier = Modifier.testTag("first_run_admin_error_text")
                         )
                     }
                 }
             },
             confirmButton = {
                 ShimmerButton(
-                    text = if (isAuthenticating) "Creating..." else "Create & Enter Admin",
+                    text = if (isAuthenticating) "Saving..." else "Create & Enter Admin",
                     onClick = {
+                        val cleanUser = setupUsername.trim()
                         val p1 = setupPassword.trim()
                         val p2 = setupConfirmPassword.trim()
+                        val usernameErr = com.example.auth.FirebaseAuthServiceProvider.validateAdminSetupUsername(cleanUser)
                         when {
+                            usernameErr != null -> setupError = usernameErr
                             p1.length < 8 -> setupError = "Password must be at least 8 characters."
                             p1 != p2 -> setupError = "Passwords do not match."
                             else -> {
+                                setupError = null
+                                setupSubmitted = true
                                 val act = context.findActivity() ?: context
-                                onCompleteFirstRunAdminSetup(act, pendingAdminSetupUsername, p1)
+                                onCompleteFirstRunAdminSetup(act, cleanUser, p1)
                             }
                         }
                     },
@@ -637,7 +715,13 @@ fun NeonWaveLoginScreen(
                 )
             },
             dismissButton = {
-                TextButton(onClick = onDismissFirstRunAdminSetup) {
+                TextButton(
+                    onClick = {
+                        manualFirstRunSetupOpen = false
+                        setupSubmitted = false
+                        onDismissFirstRunAdminSetup()
+                    }
+                ) {
                     Text("Cancel", color = WciColors.textSecondary, fontWeight = FontWeight.Bold)
                 }
             }

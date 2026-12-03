@@ -65,7 +65,7 @@ object TinkMaterialVault {
                         .build()
                         .keysetHandle
                 }.getOrElse {
-                    appCtx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE).edit().clear().commit()
+                    appCtx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE).edit().remove(KEYSET_NAME).commit()
                     AndroidKeysetManager.Builder()
                         .withSharedPref(appCtx, KEYSET_NAME, PREF_FILE)
                         .withKeyTemplate(keyTemplate)
@@ -95,30 +95,37 @@ object TinkMaterialVault {
                 AeadConfig.register()
                 val appCtx = context.applicationContext ?: context
                 val keyTemplate = KeyTemplates.get("AES256_GCM")
-                var hardwareBound = true
-                val handle = runCatching {
+                // FAIL CLOSED on real devices: never silently encrypt with an ephemeral,
+                // non-persistent key. On keyset failure, attempt one controlled recovery
+                // (clear corrupted keyset + rebuild); if that still fails, throw.
+                val handle = try {
                     AndroidKeysetManager.Builder()
                         .withSharedPref(appCtx, AEAD_KEYSET_NAME, PREF_FILE)
                         .withKeyTemplate(keyTemplate)
                         .withMasterKeyUri(MASTER_KEY_URI)
                         .build()
                         .keysetHandle
-                }.getOrElse {
+                } catch (first: Throwable) {
                     runCatching {
                         appCtx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
                             .edit().remove(AEAD_KEYSET_NAME).commit()
+                    }
+                    try {
                         AndroidKeysetManager.Builder()
                             .withSharedPref(appCtx, AEAD_KEYSET_NAME, PREF_FILE)
                             .withKeyTemplate(keyTemplate)
                             .withMasterKeyUri(MASTER_KEY_URI)
                             .build()
                             .keysetHandle
-                    }.getOrElse {
-                        hardwareBound = false
-                        KeysetHandle.generateNew(keyTemplate)
+                    } catch (second: Throwable) {
+                        isHardwareMasterKeyBound = false
+                        throw TinkVaultUnavailableException(
+                            "Tink AEAD keyset unavailable; refusing to encrypt with an ephemeral key (fail-closed).",
+                            second
+                        )
                     }
                 }
-                isHardwareMasterKeyBound = hardwareBound
+                isHardwareMasterKeyBound = true
                 @Suppress("DEPRECATION")
                 val created = handle.getPrimitive(Aead::class.java)
                 standardAead = created
@@ -203,4 +210,10 @@ object TinkMaterialVault {
             return out.toByteArray()
         }
     }
+
+    /** Fail-closed: Tink keyset could not be loaded; refusing to encrypt with an ephemeral key. */
+    class TinkVaultUnavailableException(
+        message: String,
+        cause: Throwable? = null
+    ) : RuntimeException(message, cause)
 }

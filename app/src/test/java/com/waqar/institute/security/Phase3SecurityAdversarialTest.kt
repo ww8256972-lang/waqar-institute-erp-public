@@ -65,6 +65,21 @@ class Phase3SecurityAdversarialTest {
 
         // Suspicious Accessibility service active -> MUST block
         assertFalse("Suspicious accessibility services must block exam", clean.copy(hasSuspiciousAccessibilityServices = true).isClearedToStartExam)
+
+        // Active Bluetooth audio output (earpiece / TWS) -> MUST block
+        assertFalse(
+            "Bluetooth audio must block exam",
+            clean.copy(
+                isBluetoothAudioConnected = true,
+                connectedBluetoothAudioDevices = listOf("Bluetooth Earbuds")
+            ).isClearedToStartExam
+        )
+
+        // Failed clipboard scrubbing -> MUST block
+        assertFalse(
+            "Failed clipboard scrub must block exam",
+            clean.copy(isClipboardScrubbed = false).isClearedToStartExam
+        )
     }
 
     // ========================================================================

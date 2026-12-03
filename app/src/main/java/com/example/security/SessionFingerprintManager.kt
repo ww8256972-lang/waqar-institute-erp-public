@@ -46,11 +46,28 @@ object SessionFingerprintManager {
     private val consumedNonces = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val revokedTokens = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /**
+     * Consumed nonces and revoked tokens are persisted in Android Keystore-backed
+     * `EncryptedSharedPreferences` so replayed nonces and revoked sessions cannot be
+     * reused after an app restart. Expired nonces are pruned.
+     */
+    private const val NONCE_PREF_KEY = "wci_session_consumed_nonces_v1"
+    private const val REVOKED_PREF_KEY = "wci_session_revoked_tokens_v1"
+    private const val NONCE_TTL_MS = DEFAULT_SESSION_TTL_MS
+    private val replayLock = Any()
+
+    @Volatile
+    private var appContextRef: Context? = null
+
+    @Volatile
+    private var persistentStateLoaded = false
+
     @Volatile
     private var inMemoryFallbackKey: SecretKey? = null
 
     @SuppressLint("HardwareIds")
     fun computeDeviceHardwareFingerprint(context: Context): String {
+        rememberContext(context)
         val androidId = runCatching {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         }.getOrDefault("unknown_android_id")
@@ -124,6 +141,8 @@ object SessionFingerprintManager {
         nowEpochMs: Long = System.currentTimeMillis(),
         rejectReplay: Boolean = true
     ): Boolean {
+        rememberContext(context)
+
         // 1. Role match: fail closed on role tampering / escalation
         if (!envelope.roleKey.equals(expectedRoleKey, ignoreCase = true)) return false
 
@@ -132,21 +151,12 @@ object SessionFingerprintManager {
             return false
         }
 
-        // 3. Revocation check
+        // 3. Revocation check (in-memory + persisted revokedTokens)
         if (revokedTokens.containsKey(envelope.nonce) || revokedTokens.containsKey(envelope.uid)) {
             return false
         }
 
-        // 4. Nonce replay protection
-        if (rejectReplay) {
-            if (envelope.nonce.isBlank()) return false
-            val prev = consumedNonces.putIfAbsent(envelope.nonce, nowEpochMs)
-            if (prev != null) {
-                return false // REPLAYED NONCE - reject
-            }
-        }
-
-        // 5. Device fingerprint match
+        // 4. Device fingerprint match
         val currentDeviceFp = computeDeviceHardwareFingerprint(context)
         if (!MessageDigest.isEqual(
                 currentDeviceFp.toByteArray(Charsets.UTF_8),
@@ -156,7 +166,7 @@ object SessionFingerprintManager {
             return false
         }
 
-        // 6. HMAC seal verification
+        // 5. HMAC seal verification
         val expectedSeal = computeEnvelopeHmac(
             context = context,
             uid = envelope.uid,
@@ -168,21 +178,135 @@ object SessionFingerprintManager {
             expiryEpochMs = envelope.expiryEpochMs,
             nonce = envelope.nonce
         )
-        return MessageDigest.isEqual(
-            expectedSeal.toByteArray(Charsets.UTF_8),
-            envelope.hmacSeal.toByteArray(Charsets.UTF_8)
-        )
+        if (!MessageDigest.isEqual(
+                expectedSeal.toByteArray(Charsets.UTF_8),
+                envelope.hmacSeal.toByteArray(Charsets.UTF_8)
+            )
+        ) {
+            return false
+        }
+
+        // 6. Nonce replay protection — consume/burn nonce ONLY AFTER full device
+        //    fingerprint + HMAC signature validation, so invalid/spoofed requests
+        //    cannot burn valid nonces. Persisted atomically.
+        if (rejectReplay) {
+            if (envelope.nonce.isBlank()) return false
+            if (!consumeNonce(envelope.nonce, nowEpochMs)) {
+                return false // REPLAYED NONCE - reject
+            }
+        }
+
+        return true
     }
 
-    fun revokeSession(nonceOrUid: String) {
-        if (nonceOrUid.isNotBlank()) {
-            revokedTokens[nonceOrUid] = System.currentTimeMillis()
-        }
+    /** Revoke a session by nonce or uid; persisted in encrypted local storage. */
+    fun revokeSession(nonceOrUid: String) = revokeSessionInternal(context = null, nonceOrUid = nonceOrUid)
+
+    /** Revoke a session by nonce or uid; persisted in encrypted local storage. */
+    fun revokeSession(context: Context, nonceOrUid: String) = revokeSessionInternal(context, nonceOrUid)
+
+    @Synchronized
+    private fun revokeSessionInternal(context: Context?, nonceOrUid: String) {
+        if (nonceOrUid.isBlank()) return
+        if (context != null) rememberContext(context)
+        revokedTokens[nonceOrUid] = System.currentTimeMillis()
+        synchronized(replayLock) { persistRevokedTokensLocked() }
     }
 
     fun clearReplayCacheForTests() {
-        consumedNonces.clear()
-        revokedTokens.clear()
+        synchronized(replayLock) {
+            consumedNonces.clear()
+            revokedTokens.clear()
+            persistentStateLoaded = false
+            appContextRef?.let { ctx ->
+                runCatching {
+                    HardwareKeystoreVault.openEncryptedPreferences(ctx)
+                        .edit()
+                        .remove(NONCE_PREF_KEY)
+                        .remove(REVOKED_PREF_KEY)
+                        .commit()
+                }
+            }
+        }
+    }
+
+    // ---- Persisted replay + revocation state (encrypted local storage) ----
+
+    @Synchronized
+    private fun rememberContext(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        appContextRef = appCtx
+        if (!persistentStateLoaded) {
+            synchronized(replayLock) {
+                loadPersistentStateLocked(appCtx)
+                persistentStateLoaded = true
+            }
+        }
+    }
+
+    private fun loadPersistentStateLocked(appCtx: Context) {
+        runCatching {
+            val prefs = HardwareKeystoreVault.openEncryptedPreferences(appCtx)
+            for ((k, v) in parseMap(prefs.getString(NONCE_PREF_KEY, null))) consumedNonces.putIfAbsent(k, v)
+            for ((k, v) in parseMap(prefs.getString(REVOKED_PREF_KEY, null))) revokedTokens.putIfAbsent(k, v)
+            pruneConsumedNoncesLocked(System.currentTimeMillis())
+        }
+    }
+
+    private fun persistConsumedNoncesLocked() {
+        val ctx = appContextRef ?: return
+        runCatching {
+            HardwareKeystoreVault.openEncryptedPreferences(ctx)
+                .edit()
+                .putString(NONCE_PREF_KEY, serializeMap(consumedNonces))
+                .commit()
+        }
+    }
+
+    private fun persistRevokedTokensLocked() {
+        val ctx = appContextRef ?: return
+        runCatching {
+            HardwareKeystoreVault.openEncryptedPreferences(ctx)
+                .edit()
+                .putString(REVOKED_PREF_KEY, serializeMap(revokedTokens))
+                .commit()
+        }
+    }
+
+    /** Atomically checks + consumes a nonce. Returns false if already consumed. Caller must have validated everything else. */
+    private fun consumeNonce(nonce: String, nowEpochMs: Long): Boolean {
+        if (nonce.isBlank()) return false
+        synchronized(replayLock) {
+            if (consumedNonces.containsKey(nonce)) return false
+            pruneConsumedNoncesLocked(nowEpochMs)
+            consumedNonces[nonce] = nowEpochMs
+            persistConsumedNoncesLocked()
+            return true
+        }
+    }
+
+    private fun pruneConsumedNoncesLocked(nowEpochMs: Long) {
+        val it = consumedNonces.entries.iterator()
+        while (it.hasNext()) {
+            if (nowEpochMs - it.next().value > NONCE_TTL_MS) it.remove()
+        }
+    }
+
+    /** Serializes map as `key\tvalue` rows separated by `\n`. Keys never contain `\t`/`\n`. */
+    private fun serializeMap(map: Map<String, Long>): String =
+        map.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+
+    private fun parseMap(raw: String?): Map<String, Long> {
+        if (raw.isNullOrEmpty()) return emptyMap()
+        val out = HashMap<String, Long>()
+        for (line in raw.split('\n')) {
+            if (line.isEmpty()) continue
+            val tab = line.lastIndexOf('\t')
+            if (tab <= 0) continue
+            val value = line.substring(tab + 1).toLongOrNull() ?: continue
+            out[line.substring(0, tab)] = value
+        }
+        return out
     }
 
     private fun getOrCreateSigningKey(context: Context): SecretKey {
@@ -218,7 +342,10 @@ object SessionFingerprintManager {
                     ).apply()
                 }
             }
-            return SecretKeySpec(keyBytes, SEAL_ALGO).also { inMemoryFallbackKey = it }
+            return SecretKeySpec(keyBytes, SEAL_ALGO).also {
+                java.util.Arrays.fill(keyBytes, 0.toByte())
+                inMemoryFallbackKey = it
+            }
         }
     }
 
@@ -233,6 +360,7 @@ object SessionFingerprintManager {
         expiryEpochMs: Long = issuedAtEpochMs + DEFAULT_SESSION_TTL_MS,
         nonce: String = ""
     ): String {
+        rememberContext(context)
         val canonicalRole = roleKey.trim().lowercase()
         val payload = "$canonicalRole|$uid|$username|$linkedEntityId|$deviceFp|$issuedAtEpochMs|$expiryEpochMs|$nonce"
         val mac = Mac.getInstance(SEAL_ALGO)
