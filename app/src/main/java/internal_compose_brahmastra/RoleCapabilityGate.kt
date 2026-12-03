@@ -134,7 +134,10 @@ object RoleCapabilityGate {
             } else {
                 ByteArray(32).also { SecureRandom().nextBytes(it) }
             }
-            SecretKeySpec(keyBytes, "HmacSHA256").also { fallbackSessionHmacKey = it }
+            SecretKeySpec(keyBytes, "HmacSHA256").also {
+                java.util.Arrays.fill(keyBytes, 0.toByte())
+                fallbackSessionHmacKey = it
+            }
         }
     }
 
@@ -175,7 +178,8 @@ object RoleCapabilityGate {
             }
         } else if (!isRobolectric()) {
             val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
-            if (currentUser != null && roleUpper == "ADMIN") {
+            if (roleUpper == "ADMIN") {
+                if (currentUser == null) return false
                 val verifiedOwnerEmail = isConfiguredLocalAdminEmail(currentUser.email) ||
                     (currentUser.email.equals("samdkhan8256972@gmail.com", ignoreCase = true) && currentUser.isEmailVerified)
                 if (!verifiedOwnerEmail) {

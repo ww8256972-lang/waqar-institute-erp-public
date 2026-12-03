@@ -12,6 +12,8 @@ import kotlinx.coroutines.withTimeout
  */
 object CodingSandboxCage {
 
+    private const val MAX_SOURCE_CODE_CHARS = 65_536
+
     private val FORBIDDEN_AST_PATTERNS = listOf(
         Regex("""\bRuntime\s*\.\s*getRuntime\b"""),
         Regex("""\bProcessBuilder\b"""),
@@ -19,6 +21,9 @@ object CodingSandboxCage {
         Regex("""\bSystem\s*\.\s*(exit|load|loadLibrary)\b"""),
         Regex("""\bjava\s*\.\s*lang\s*\.\s*reflect\b"""),
         Regex("""\bClass\s*\.\s*forName\b"""),
+        Regex("""\b(getDeclaredMethod|getDeclaredField|setAccessible)\b"""),
+        Regex("""\b(FileInputStream|FileOutputStream|RandomAccessFile|Socket|ServerSocket|HttpURLConnection)\b"""),
+        Regex("""(\.\./|\.\.\\|/data/data|/proc/self)"""),
         Regex("""\b(?:import|from)\s+(os|sys|subprocess|socket|shutil|ctypes|pty)\b"""),
         Regex("""\bsys\s*\.\s*(exit|modules)\b"""),
         Regex("""\b(__import__|__builtins__|__subclasses__|getattr|eval|exec|open)\s*(?:\(|$)"""),
@@ -40,6 +45,12 @@ object CodingSandboxCage {
     }
 
     fun scanSourceCodeAst(sourceCode: String): AstScanReport {
+        if (sourceCode.length > MAX_SOURCE_CODE_CHARS) {
+            return AstScanReport(
+                isSafeToExecute = false,
+                violatedRule = "AST_SOURCE_SIZE_LIMIT_EXCEEDED"
+            )
+        }
         val normalized = sourceCode.replace("\\\r\n", "").replace("\\\n", "")
         for (regex in FORBIDDEN_AST_PATTERNS) {
             val match = regex.find(normalized)
@@ -63,7 +74,7 @@ object CodingSandboxCage {
         if (!scan.isSafeToExecute) {
             return CagedExecutionResult.BlockedByAstScanner(scan.violatedRule ?: "AST_POLICY_VIOLATION")
         }
-        val startMs = System.currentTimeMillis()
+        val startNs = System.nanoTime()
         return try {
             val out = withContext(Dispatchers.Default) {
                 withTimeout(safeTimeoutMs) {
@@ -72,7 +83,7 @@ object CodingSandboxCage {
             }
             CagedExecutionResult.Success(
                 output = out,
-                elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
             )
         } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
             CagedExecutionResult.TimedOut(safeTimeoutMs)

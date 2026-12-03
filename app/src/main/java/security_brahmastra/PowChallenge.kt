@@ -14,9 +14,37 @@ object PowChallenge {
     private const val MAX_SOLVER_DIFFICULTY = 4
     private const val MAX_VERIFY_DIFFICULTY = 8
     private const val MAX_CONSUMED_NONCES = 1024
+    private const val DEFAULT_NONCE_TTL_MS = 120_000L
 
     // Thread-safe single-use replay cache. Bounded cap -> memory never leaks. Atomic `add` wins.
     private val consumedNonces: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val issuedNonces = ConcurrentHashMap<String, Long>()
+    private val secureRandom = java.security.SecureRandom()
+
+    fun issueChallengeNonce(ttlMs: Long = DEFAULT_NONCE_TTL_MS): String {
+        val nowNs = System.nanoTime()
+        if (issuedNonces.size >= MAX_CONSUMED_NONCES) {
+            issuedNonces.entries.removeIf { it.value < nowNs }
+            if (issuedNonces.size >= MAX_CONSUMED_NONCES) {
+                issuedNonces.clear()
+            }
+        }
+        val bytes = ByteArray(16)
+        secureRandom.nextBytes(bytes)
+        val nonce = "wci_pow_" + bytes.joinToString("") { "%02x".format(it) }
+        val safeTtlNs = ttlMs.coerceIn(5_000L, 600_000L) * 1_000_000L
+        issuedNonces[nonce] = nowNs + safeTtlNs
+        return nonce
+    }
+
+    fun isIssuedNonceValid(nonce: String): Boolean {
+        val expiryNs = issuedNonces[nonce] ?: return false
+        if (System.nanoTime() > expiryNs) {
+            issuedNonces.remove(nonce)
+            return false
+        }
+        return true
+    }
 
     data class PowSolution(
         val nonce: String,
@@ -41,7 +69,7 @@ object PowChallenge {
         val safeDifficulty = difficulty.coerceIn(1, MAX_SOLVER_DIFFICULTY)
         val safeMaxIter = maxIterations.coerceIn(1_000L, 2_000_000L)
         val targetPrefix = "0".repeat(safeDifficulty)
-        val startMs = System.currentTimeMillis()
+        val startNs = System.nanoTime()
         val digest = MessageDigest.getInstance("SHA-256")
 
         var counter = 0L
@@ -56,7 +84,7 @@ object PowChallenge {
                         difficulty = safeDifficulty,
                         counterSuffix = counter,
                         hashHex = hex,
-                        elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                        elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                     )
                 }
             }
@@ -69,7 +97,7 @@ object PowChallenge {
             difficulty = safeDifficulty,
             counterSuffix = counter,
             hashHex = fallbackHex,
-            elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
         )
     }
 

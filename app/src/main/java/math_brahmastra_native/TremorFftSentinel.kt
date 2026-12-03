@@ -98,8 +98,8 @@ object TremorFftSentinel {
      */
     fun computeRadix2Fft(real: DoubleArray, imag: DoubleArray) {
         val n = real.size
-        require(n > 0 && (n and (n - 1)) == 0 && imag.size == n) {
-            "FFT input length must be a power of 2."
+        require(n in 2..4096 && (n and (n - 1)) == 0 && imag.size == n) {
+            "FFT input length must be a power of 2 in 2..4096."
         }
 
         // Bit-reversal permutation

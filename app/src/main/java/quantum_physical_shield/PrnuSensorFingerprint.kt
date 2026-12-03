@@ -30,6 +30,9 @@ object PrnuSensorFingerprint {
         sampleDim: Int = 32,
         referencePrnuResidual: FloatArray? = null
     ): PrnuAuditResult {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+            return PrnuAuditResult("", 0.0, 0.0, false)
+        }
         val dim = sampleDim.coerceIn(8, 64)
         val scaled = runCatching {
             if (bitmap.width == dim && bitmap.height == dim) bitmap
@@ -114,6 +117,7 @@ object PrnuSensorFingerprint {
         val digestHex = md.digest().joinToString("") { "%02x".format(it) }
 
         val authentic = variance > 1e-6 && ncc >= 0.65
+        residual.fill(0f)
         return PrnuAuditResult(
             prnuDigestHex = digestHex,
             highPassResidualVariance = variance,

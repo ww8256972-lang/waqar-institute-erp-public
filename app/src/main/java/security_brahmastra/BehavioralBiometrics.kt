@@ -45,7 +45,10 @@ class BehavioralBiometrics(
     @Volatile
     private var baselineVector: BehavioralVector? = null
 
-    fun recordKeyDown(timestampMs: Long = System.currentTimeMillis()) {
+    private fun monotonicNowMs(): Long =
+        runCatching { android.os.SystemClock.elapsedRealtime() }.getOrElse { System.nanoTime() / 1_000_000L }
+
+    fun recordKeyDown(timestampMs: Long = monotonicNowMs()) {
         if (timestampMs <= 0L) return
         synchronized(sampleLock) {
             if (lastKeyUpMs > 0L && timestampMs >= lastKeyUpMs) {
@@ -55,7 +58,7 @@ class BehavioralBiometrics(
         }
     }
 
-    fun recordKeyUp(timestampMs: Long = System.currentTimeMillis()) {
+    fun recordKeyUp(timestampMs: Long = monotonicNowMs()) {
         if (timestampMs <= 0L) return
         synchronized(sampleLock) {
             if (lastKeyDownMs > 0L && timestampMs >= lastKeyDownMs) {

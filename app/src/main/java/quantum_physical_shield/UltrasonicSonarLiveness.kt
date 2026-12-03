@@ -193,6 +193,8 @@ object UltrasonicSonarLiveness {
         } catch (_: Throwable) {
             SonarEchoVerdict(0, 0.0, 0.0, false, SonarHardwareStatus.HARDWARE_UNAVAILABLE)
         } finally {
+            runCatching { player?.stop() }
+            runCatching { recorder?.stop() }
             runCatching { player?.release() }
             runCatching { recorder?.release() }
         }

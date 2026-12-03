@@ -102,16 +102,20 @@ object LorenzChaosCipher {
         seed: LorenzSeedState = deriveSeedFromEntropy()
     ): ChaoticCipherPacket {
         val plainBytes = plaintext.toByteArray(Charsets.UTF_8)
-        val aad = buildSeedAad(seed)
-        val cipherBytes = TinkMaterialVault.encryptBytes(
-            context = appContext,
-            plaintext = plainBytes,
-            associatedData = aad
-        )
-        return ChaoticCipherPacket(
-            seed = seed,
-            ciphertextBase64 = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
-        )
+        return try {
+            val aad = buildSeedAad(seed)
+            val cipherBytes = TinkMaterialVault.encryptBytes(
+                context = appContext,
+                plaintext = plainBytes,
+                associatedData = aad
+            )
+            ChaoticCipherPacket(
+                seed = seed,
+                ciphertextBase64 = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
+            )
+        } finally {
+            java.util.Arrays.fill(plainBytes, 0.toByte())
+        }
     }
 
     /**
@@ -126,7 +130,11 @@ object LorenzChaosCipher {
             ciphertext = cipherBytes,
             associatedData = aad
         )
-        return String(plainBytes, Charsets.UTF_8)
+        return try {
+            String(plainBytes, Charsets.UTF_8)
+        } finally {
+            java.util.Arrays.fill(plainBytes, 0.toByte())
+        }
     }
 
     private fun buildSeedAad(seed: LorenzSeedState): ByteArray =
