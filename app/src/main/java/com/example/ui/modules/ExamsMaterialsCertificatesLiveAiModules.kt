@@ -2001,7 +2001,7 @@ fun ExamsMaterialsCertificatesModuleScreen(
         LaunchedEffect(exam.id, isDeviceSecurityBlocked) {
             if (!isDeviceSecurityBlocked) {
                 when (val activation = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    com.waqar.institute.sandbox.MicroVmExamSandboxManager.activateIsolatedExamMicroVm()
+                    com.waqar.institute.sandbox.MicroVmExamSandboxManager.activateIsolatedExamMicroVmResult()
                 }) {
                     com.waqar.institute.sandbox.MicroVmExamSandboxManager.ActivationResult.Activated -> {
                         examSandboxActivated = true

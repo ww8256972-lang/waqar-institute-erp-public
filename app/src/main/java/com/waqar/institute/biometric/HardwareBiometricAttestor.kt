@@ -324,7 +324,8 @@ object HardwareBiometricAttestor {
         canonicalPayload: String,
         onSigned: (BiometricActionSignature) -> Unit,
         onFallback: (BiometricActionSignature) -> Unit = onSigned,
-        onCancelled: () -> Unit = {}
+        onCancelled: () -> Unit = {},
+        onFailure: (String) -> Unit = { onCancelled() }
     ) {
         if (activity == null || Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
             onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
@@ -386,7 +387,7 @@ object HardwareBiometricAttestor {
                             errorCode == androidx.biometric.BiometricPrompt.ERROR_LOCKOUT ||
                             errorCode == androidx.biometric.BiometricPrompt.ERROR_LOCKOUT_PERMANENT
                         ) {
-                            onCancelled()
+                            onFailure("Biometric authorization failed: $errString")
                         } else {
                             onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
                         }

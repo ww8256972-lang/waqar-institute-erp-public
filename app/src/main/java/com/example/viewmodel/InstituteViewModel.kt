@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -1508,17 +1509,6 @@ class InstituteViewModel(
         rawStudentFeesLedger = emptyList()
         rawInstituteAuditLogs = emptyList()
         rawExams = emptyList()
-        rawCourses = emptyList()
-        rawEnquiries = emptyList()
-        rawCertificates = emptyList()
-        rawGuardians = emptyList()
-        rawStaff = emptyList()
-        rawStudents = emptyList()
-        rawBatches = emptyList()
-        rawAttendance = emptyList()
-        rawTeacherAttendance = emptyList()
-        rawFees = emptyList()
-        rawExamResults = emptyList()
         InstituteRepository.localStudentsCache.clear()
         ZeroFeeUpiPaymentEngine.localUpiTransactionsCache.clear()
         ZeroFeeUpiPaymentEngine.localStudentFeesLedgerCache.clear()

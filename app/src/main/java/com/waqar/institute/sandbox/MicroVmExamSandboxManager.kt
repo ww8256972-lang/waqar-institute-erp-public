@@ -20,6 +20,11 @@ object MicroVmExamSandboxManager {
         }.getOrDefault(false)
     }
 
+    sealed class ActivationResult {
+        object Activated : ActivationResult()
+        data class Failed(val reason: String) : ActivationResult()
+    }
+
     @Keep
     private external fun nativeEnterMicroVmExamSandbox(): Boolean
 
@@ -28,6 +33,18 @@ object MicroVmExamSandboxManager {
         val ok = runCatching { nativeEnterMicroVmExamSandbox() }.getOrDefault(false)
         isSandboxActive = ok
         return ok
+    }
+
+    fun activateIsolatedExamMicroVmResult(): ActivationResult {
+        if (!nativeLoaded) {
+            return ActivationResult.Failed("Native exam micro-VM library unavailable.")
+        }
+        val ok = activateIsolatedExamMicroVm()
+        return if (ok) {
+            ActivationResult.Activated
+        } else {
+            ActivationResult.Failed("Native exam micro-VM sandbox activation failed.")
+        }
     }
 
     fun runSandboxedIntegrityCheck(payload: ByteArray, rollingSeed: Long): Boolean {
