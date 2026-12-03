@@ -154,11 +154,15 @@ object EnterpriseRaspShield {
      * Purges hardware keystore aliases and scrubs cached local preferences if active tampering is detected.
      */
     fun triggerSelfDestructKeyWipe(context: Context) {
+        runCatching { com.example.security.MemoryScrubberLifecycleObserver.scrubAllRegisteredBuffersNow() }
+        runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
         runCatching {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             val aliasesToWipe = listOf(
                 "wci_sqlcipher_master_key_v1",
-                "wci_strongbox_vault_key_v1"
+                "wci_strongbox_vault_key_v1",
+                "wci_tink_master_key",
+                "wci_session_envelope_hmac_v2"
             )
             aliasesToWipe.forEach { alias ->
                 if (ks.containsAlias(alias)) {
@@ -168,7 +172,7 @@ object EnterpriseRaspShield {
             context.getSharedPreferences("wci_secure_sqlcipher_vault", Context.MODE_PRIVATE)
                 .edit()
                 .clear()
-                .apply()
+                .commit()
         }
     }
 }

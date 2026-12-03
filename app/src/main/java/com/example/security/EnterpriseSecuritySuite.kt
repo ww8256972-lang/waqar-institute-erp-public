@@ -197,6 +197,7 @@ object EnterpriseRaspGuard {
         if (report.isCompromised && terminateOnReleaseCompromise && !BuildConfig.DEBUG) {
             Log.w(TAG, "Release RASP compromise enforced: $report")
             MemoryScrubberLifecycleObserver.scrubAllRegisteredBuffersNow()
+            runCatching { com.waqar.institute.security.NativeSecurityBridge.armAntiMemoryDumpVault() }
         }
         return report
     }

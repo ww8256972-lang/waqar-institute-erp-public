@@ -18,7 +18,8 @@ data class PlayIntegrityAttestationReport(
     val appLicensingVerdict: String,
     val ollvmNativeDigestHex: String,
     val cryptographicNonceBase64: String,
-    val timestampEpochMs: Long = System.currentTimeMillis()
+    val timestampEpochMs: Long = System.currentTimeMillis(),
+    val integrityToken: String? = null
 )
 
 /**
@@ -142,7 +143,8 @@ object PlayIntegrityEnforcer {
                 },
                 appLicensingVerdict = if (standaloneVerified) OFFICIAL_DIRECT_APK_HARDWARE_VERIFIED else "UNVERIFIED",
                 ollvmNativeDigestHex = ollvmHex,
-                cryptographicNonceBase64 = nonceBase64
+                cryptographicNonceBase64 = nonceBase64,
+                integrityToken = token.takeIf { it.isNotBlank() }
             )
         }.getOrElse { error ->
             PlayIntegrityAttestationReport(
@@ -154,7 +156,8 @@ object PlayIntegrityEnforcer {
                 },
                 appLicensingVerdict = if (standaloneVerified) OFFICIAL_DIRECT_APK_HARDWARE_VERIFIED else "UNVERIFIED_OFFLINE",
                 ollvmNativeDigestHex = ollvmHex,
-                cryptographicNonceBase64 = nonceBase64
+                cryptographicNonceBase64 = nonceBase64,
+                integrityToken = token.takeIf { it.isNotBlank() }
             )
         }
     }

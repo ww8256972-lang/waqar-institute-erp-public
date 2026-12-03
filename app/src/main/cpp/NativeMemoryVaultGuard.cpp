@@ -2,6 +2,7 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <unistd.h>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -36,9 +37,15 @@ Java_com_waqar_institute_security_NativeSecurityBridge_nativeArmAntiMemoryDumpVa
     }
 
     const int madvOk = madvise(guardMem, pageSize, MADV_DONTDUMP);
+    // Attempt mlock with graceful fallback when RLIMIT_MEMLOCK is restricted on Android
+    const bool locked = (mlock(guardMem, pageSize) == 0);
     volatile uint8_t* p = static_cast<volatile uint8_t*>(guardMem);
     for (size_t i = 0; i < pageSize; ++i) {
         p[i] = 0;
+    }
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    if (locked) {
+        munlock(guardMem, pageSize);
     }
     munmap(guardMem, pageSize);
 

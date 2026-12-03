@@ -21,10 +21,12 @@ object MemoryScrubberManager {
 
     fun registerSensitiveBuffer(buffer: ByteArray) {
         registeredSensitiveByteBuffers.add(buffer)
+        com.example.security.MemoryScrubberLifecycleObserver.registerSensitiveBytes(buffer)
     }
 
     fun registerSensitiveChars(chars: CharArray) {
         registeredSensitiveCharBuffers.add(chars)
+        com.example.security.MemoryScrubberLifecycleObserver.registerSensitiveChars(chars)
     }
 
     /**
@@ -108,5 +110,6 @@ object MemoryScrubberManager {
         registeredSensitiveCharBuffers.clear()
 
         com.example.security.MemoryScrubberLifecycleObserver.scrubAllRegisteredBuffersNow()
+        runCatching { NativeSecurityBridge.armAntiMemoryDumpVault() }
     }
 }

@@ -100,9 +100,38 @@ object DeviceRevocationGuard {
     }
 
     private const val ALLOWED_RECHECK_COOLDOWN_MS = 30_000L
+    private const val PREF_KEY_DEVICE_REVOKED = "wci_device_revoked_persisted_v1"
+    private const val PREF_KEY_DEVICE_REVOKED_REASON = "wci_device_revoked_reason_v1"
+    private const val PREF_KEY_DEVICE_REVOKED_AT_MS = "wci_device_revoked_at_ms_v1"
+    private const val PREF_KEY_DEVICE_REVOKED_FP = "wci_device_revoked_fp_v1"
 
     @Volatile
     private var lastAllowedCheckEpochMs: Long = 0L
+
+    private fun readPersistedRevocation(context: Context): DeviceLockdownState.DeviceRevoked? {
+        return runCatching {
+            val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+            if (!prefs.getBoolean(PREF_KEY_DEVICE_REVOKED, false)) return@runCatching null
+            DeviceLockdownState.DeviceRevoked(
+                deviceFingerprint = prefs.getString(PREF_KEY_DEVICE_REVOKED_FP, "").orEmpty(),
+                reason = prefs.getString(PREF_KEY_DEVICE_REVOKED_REASON, null)
+                    ?: "This device has been revoked by the Institute Administrator.",
+                revokedAtMs = prefs.getLong(PREF_KEY_DEVICE_REVOKED_AT_MS, 0L)
+            )
+        }.getOrNull()
+    }
+
+    private fun persistRevocation(context: Context, state: DeviceLockdownState.DeviceRevoked) {
+        runCatching {
+            com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+                .edit()
+                .putBoolean(PREF_KEY_DEVICE_REVOKED, true)
+                .putString(PREF_KEY_DEVICE_REVOKED_FP, state.deviceFingerprint)
+                .putString(PREF_KEY_DEVICE_REVOKED_REASON, state.reason)
+                .putLong(PREF_KEY_DEVICE_REVOKED_AT_MS, state.revokedAtMs)
+                .commit()
+        }
+    }
 
     /**
      * Runs both Remote Config `min_supported_version_code` check and Firestore `/revoked_devices/{fp}`
@@ -112,6 +141,14 @@ object DeviceRevocationGuard {
         val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         if (isRobolectric) {
             return@withContext _lockdownState.value
+        }
+
+        readPersistedRevocation(context)?.let { persistedRevoked ->
+            runCatching { FirebaseAuth.getInstance().signOut() }
+            runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
+            runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
+            _lockdownState.value = persistedRevoked
+            return@withContext persistedRevoked
         }
 
         val nowMs = System.currentTimeMillis()
@@ -184,12 +221,15 @@ object DeviceRevocationGuard {
 
             when (lookup) {
                 is RevocationLookup.Revoked -> {
-                    runCatching { FirebaseAuth.getInstance().signOut() }
                     val revokedState = DeviceLockdownState.DeviceRevoked(
                         deviceFingerprint = lookup.deviceFingerprint,
                         reason = lookup.reason,
                         revokedAtMs = lookup.revokedAtMs
                     )
+                    persistRevocation(context, revokedState)
+                    runCatching { FirebaseAuth.getInstance().signOut() }
+                    runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
+                    runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
                     _lockdownState.value = revokedState
                     return@withContext revokedState
                 }

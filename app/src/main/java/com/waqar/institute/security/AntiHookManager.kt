@@ -37,20 +37,24 @@ object AntiHookManager {
     private external fun nativeScanFridaAndHooks(): Int
 
     fun runComprehensiveHookScan(): HookInspectionReport {
+        var nativeCallFailed = false
         val nativeFlags = if (nativeLoaded) {
-            runCatching { nativeScanFridaAndHooks() }.getOrDefault(0)
+            runCatching { nativeScanFridaAndHooks() }.getOrElse {
+                nativeCallFailed = true
+                0
+            }
         } else {
             0
         }
 
-        val nativeInlineHook = NativeSecurityBridge.checkInlineFunctionHooks()
+        val nativeInlineHook = runCatching { NativeSecurityBridge.checkInlineFunctionHooks() }.getOrDefault(true)
         val mapsMatch = scanProcSelfMapsForHooks()
         val stackHook = detectXposedOrFridaInStackTrace()
         val fridaPortOpen = isLocalFridaPortListening()
 
         val fridaDetected = (nativeFlags and 0x01) != 0 || fridaPortOpen || (mapsMatch?.contains("frida") == true)
         val xposedDetected = (nativeFlags and 0x02) != 0 || stackHook || (mapsMatch != null && !mapsMatch.contains("frida"))
-        val trampolineDetected = (nativeFlags and 0x04) != 0 || nativeInlineHook
+        val trampolineDetected = nativeCallFailed || (nativeFlags and 0x04) != 0 || nativeInlineHook
 
         val isClean = !fridaDetected && !xposedDetected && !trampolineDetected
         return HookInspectionReport(
@@ -87,7 +91,9 @@ object AntiHookManager {
                 }
                 null
             }
-        }.getOrNull()
+        }.getOrElse {
+            "proc_maps_unreadable"
+        }
     }
 
     private fun detectXposedOrFridaInStackTrace(): Boolean {

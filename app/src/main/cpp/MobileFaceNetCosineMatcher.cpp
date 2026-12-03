@@ -1,15 +1,29 @@
 #include <jni.h>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <vector>
 
 namespace wci_biometric_cpp {
 
+static inline void zeroizeFloatVec(std::vector<float>& v) noexcept {
+    if (v.empty()) return;
+    volatile float* p = v.data();
+    for (size_t i = 0; i < v.size(); ++i) {
+        p[i] = 0.0f;
+    }
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+
 // High-Precision L2 Normalization of a 128-D Facial Feature Embedding Vector
 void normalizeL2Vector(float* vec, size_t len) noexcept {
     if (vec == nullptr || len == 0) return;
     double sumSq = 0.0;
     for (size_t i = 0; i < len; ++i) {
+        if (std::isnan(vec[i]) || std::isinf(vec[i])) {
+            for (size_t j = 0; j < len; ++j) vec[j] = 0.0f;
+            return;
+        }
         sumSq += static_cast<double>(vec[i]) * static_cast<double>(vec[i]);
     }
     double invNorm = (sumSq > 1e-12) ? (1.0 / std::sqrt(sumSq)) : 0.0;
@@ -27,6 +41,9 @@ float computeCosineSimilarity128D(const float* vecA, const float* vecB, size_t l
     for (size_t i = 0; i < len; ++i) {
         double a = static_cast<double>(vecA[i]);
         double b = static_cast<double>(vecB[i]);
+        if (std::isnan(a) || std::isinf(a) || std::isnan(b) || std::isinf(b)) {
+            return 0.0f;
+        }
         dot += a * b;
         normA += a * a;
         normB += b * b;
@@ -52,21 +69,26 @@ Java_com_waqar_institute_biometric_FaceBiometricVerificationEngine_nativeCompute
     if (env == nullptr || liveVec == nullptr || enrolledVec == nullptr) return 0.0f;
     jsize lenA = env->GetArrayLength(liveVec);
     jsize lenB = env->GetArrayLength(enrolledVec);
-    jsize len = (lenA < lenB) ? lenA : lenB;
-    if (len <= 0 || len > 16384) return 0.0f;
+    if (lenA != lenB || lenA <= 0 || lenA > 16384) return 0.0f;
+    jsize len = lenA;
     std::vector<float> bufA(static_cast<size_t>(len));
     std::vector<float> bufB(static_cast<size_t>(len));
     env->GetFloatArrayRegion(liveVec, 0, len, bufA.data());
     env->GetFloatArrayRegion(enrolledVec, 0, len, bufB.data());
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
+        wci_biometric_cpp::zeroizeFloatVec(bufA);
+        wci_biometric_cpp::zeroizeFloatVec(bufB);
         return 0.0f;
     }
-    return wci_biometric_cpp::computeCosineSimilarity128D(
+    float sim = wci_biometric_cpp::computeCosineSimilarity128D(
         bufA.data(),
         bufB.data(),
         static_cast<size_t>(len)
     );
+    wci_biometric_cpp::zeroizeFloatVec(bufA);
+    wci_biometric_cpp::zeroizeFloatVec(bufB);
+    return sim;
 }
 
 extern "C"
@@ -82,6 +104,7 @@ Java_com_waqar_institute_biometric_FaceBiometricVerificationEngine_nativeNormali
     env->GetFloatArrayRegion(rawVec, 0, len, buf.data());
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
+        wci_biometric_cpp::zeroizeFloatVec(buf);
         return env->NewFloatArray(0);
     }
     wci_biometric_cpp::normalizeL2Vector(buf.data(), static_cast<size_t>(len));
@@ -89,5 +112,6 @@ Java_com_waqar_institute_biometric_FaceBiometricVerificationEngine_nativeNormali
     if (out != nullptr) {
         env->SetFloatArrayRegion(out, 0, len, buf.data());
     }
+    wci_biometric_cpp::zeroizeFloatVec(buf);
     return out;
 }

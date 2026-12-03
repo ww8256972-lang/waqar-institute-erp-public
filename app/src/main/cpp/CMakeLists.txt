@@ -41,6 +41,7 @@ target_compile_options(
     -ffunction-sections
     -fdata-sections
     -fstack-protector-strong
+    -D_FORTIFY_SOURCE=2
     -O2
 )
 
@@ -50,6 +51,8 @@ target_link_options(
     -Wl,--gc-sections
     -Wl,--exclude-libs,ALL
     -Wl,-z,relro,-z,now
+    -Wl,-z,noexecstack
+    $<$<CONFIG:Release>:-Wl,-s>
 )
 
 find_library(
