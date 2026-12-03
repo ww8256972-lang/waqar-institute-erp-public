@@ -15,10 +15,8 @@
  *   - execMask group alignment correct (valid payloads decode + verify)
  *   - bounded instruction stream (pc always advances; terminates)
  *
- * KNOWN LIMITATION (reported, not faked): accumulator_ and referenceHash are both keyed digests
- * of the same decrypted stream, so this checks execution integrity, NOT independent payload
- * authenticity. Real tamper detection needs an external trust anchor. These tests assert only
- * what is actually true; none are weakened to force a pass.
+ * The exported JNI entry point requires an external HMAC before invoking the VM. Direct execute()
+ * cases below exercise parser safety; executeVerified() cases exercise authenticity rejection.
  *
  * Compile:
  *   clang++ -std=c++20 -O2 -I<prefix>/include -I<prefix>/include/aarch64-linux-android \

@@ -15,6 +15,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import org.lsposed.lsparanoid.Obfuscate
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
@@ -62,6 +63,10 @@ object OpenAiCloudFunctionSseClient {
     class CloudFunctionNotDeployedException(
         override val message: String = "AI proxy Cloud Function unavailable on Spark Plan."
     ) : IllegalStateException(message)
+
+    class IncompleteSseResponseException(
+        override val message: String = "AI proxy stream ended before its [DONE] marker."
+    ) : IOException(message)
 
     private val sseHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -199,6 +204,7 @@ object OpenAiCloudFunctionSseClient {
         )
 
         val accumulated = StringBuilder()
+        var terminatedByDone = false
         sseHttpClient.newCall(reqBuilder.build()).execute().use { response ->
             val contentType = response.header("Content-Type").orEmpty().lowercase()
             val body = response.body ?: throw IllegalStateException("Empty AI proxy response body")
@@ -255,7 +261,10 @@ object OpenAiCloudFunctionSseClient {
                                 message = frame.message
                             )
                         }
-                        is SseFrame.Done -> break
+                        is SseFrame.Done -> {
+                            terminatedByDone = true
+                            break
+                        }
                         is SseFrame.Error -> throw IllegalStateException(frame.message)
                         is SseFrame.Ignored -> Unit
                     }
@@ -263,6 +272,7 @@ object OpenAiCloudFunctionSseClient {
             }
         }
 
+        if (!terminatedByDone) throw IncompleteSseResponseException()
         if (accumulated.isEmpty()) {
             throw IllegalStateException("No SSE tokens received from Zero-Bill AI proxy.")
         }

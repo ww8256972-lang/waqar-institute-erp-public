@@ -41,6 +41,8 @@ data class PreExamSanitizationReport(
             !isDeveloperOptionsEnabled &&
             !isEmulatorDetected &&
             !isVpnActive &&
+            !isBluetoothAudioConnected &&
+            isClipboardScrubbed &&
             !isScreenMirroringActive &&
             !hasSuspiciousAccessibilityServices &&
             // Active Bluetooth audio OR failed clipboard scrubbing blocks exam clearance.

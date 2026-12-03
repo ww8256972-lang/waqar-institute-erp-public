@@ -23,7 +23,8 @@ data class AdminAuditTrailUiState(
     val lastRecordedChecksum: String = "",
     val serverHashChainStatus: String = "CHECKING",
     val serverHashChainCount: Int = 0,
-    val serverHashChainMessage: String = "Pending server verification..."
+    val serverHashChainMessage: String = "Pending server verification...",
+    val persistenceError: String? = null
 )
 
 /**
@@ -92,21 +93,26 @@ class AdminAuditTrailViewModel(
                 details = "$details [SHA256:$sha256Hex]",
                 createdAt = timestampNow
             )
-
-            _uiState.update { current ->
-                val updated = listOf(entry) + current.logs
-                current.copy(
-                    logs = updated,
-                    filteredLogs = applyFilter(updated, current.selectedModuleFilter, current.searchQuery),
-                    lastRecordedChecksum = sha256Hex
-                )
-            }
-
-            runCatching {
+            try {
                 firestore.collection("auditLogs")
                     .document(docId)
                     .set(entry.toMap())
                     .await()
+                _uiState.update { current ->
+                    val updated = listOf(entry) + current.logs
+                    current.copy(
+                        logs = updated,
+                        filteredLogs = applyFilter(updated, current.selectedModuleFilter, current.searchQuery),
+                        lastRecordedChecksum = sha256Hex,
+                        persistenceError = null
+                    )
+                }
+            } catch (error: Exception) {
+                _uiState.update { current ->
+                    current.copy(
+                        persistenceError = "Audit persistence failed: ${error.localizedMessage ?: error.javaClass.simpleName}"
+                    )
+                }
             }
         }
     }
@@ -114,7 +120,7 @@ class AdminAuditTrailViewModel(
     fun refreshFromFirestore() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            runCatching {
+            try {
                 val snap = firestore.collection("auditLogs")
                     .orderBy("createdAt", Query.Direction.DESCENDING)
                     .limit(100)
@@ -134,8 +140,15 @@ class AdminAuditTrailViewModel(
                     )
                 }
                 syncAuditLogs(loaded)
+                _uiState.update { it.copy(isLoading = false, persistenceError = null) }
+            } catch (error: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        persistenceError = "Audit load failed: ${error.localizedMessage ?: error.javaClass.simpleName}"
+                    )
+                }
             }
-            _uiState.update { it.copy(isLoading = false) }
         }
     }
 

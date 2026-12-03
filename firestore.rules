@@ -1040,7 +1040,8 @@ service cloud.firestore {
     // Cloud Functions update via Admin SDK; clients obey strict Zero-Trust RBAC.
     // ===============================================================
     match /ai_shared_cache/{hash} {
-      allow read: if request.auth != null;
+      allow read: if isAdmin() ||
+        (request.auth != null && resource.data.ownerUid == request.auth.uid);
       allow write: if isAdmin();
     }
 

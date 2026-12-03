@@ -87,21 +87,23 @@ object FaceBiometricVerificationEngine {
      * Pure-Kotlin fallback L2 Cosine Similarity if running in a unit test environment without JNI.
      */
     fun computeCosineSimilaritySafe(vecA: FloatArray, vecB: FloatArray): Float {
+        if (vecA.size != EMBEDDING_DIMENSION || vecB.size != EMBEDDING_DIMENSION) return 0f
         return runCatching {
             nativeComputeCosineSimilarity(vecA, vecB)
         }.getOrElse {
-            val n = minOf(vecA.size, vecB.size)
-            if (n == 0) return 0f
             var dot = 0.0
             var normA = 0.0
             var normB = 0.0
-            for (i in 0 until n) {
-                dot += vecA[i] * vecB[i]
-                normA += vecA[i] * vecA[i]
-                normB += vecB[i] * vecB[i]
+            for (i in 0 until EMBEDDING_DIMENSION) {
+                val a = vecA[i].toDouble()
+                val b = vecB[i].toDouble()
+                if (!a.isFinite() || !b.isFinite()) return 0f
+                dot += a * b
+                normA += a * a
+                normB += b * b
             }
             val denom = sqrt(normA) * sqrt(normB)
-            if (denom < 1e-12) 0f else (dot / denom).toFloat()
+            if (denom < 1e-12) 0f else (dot / denom).coerceIn(-1.0, 1.0).toFloat()
         }
     }
 

@@ -80,18 +80,18 @@ class EliteSecurityLayersTest {
     }
 
     @Test
-    fun layer3_biometricActionSigningFallback_producesNonEmptySignatureInHeadlessEnvironment() {
+    fun layer3_criticalBiometricSigning_failsClosedInHeadlessEnvironment() {
         var captured: HardwareBiometricAttestor.BiometricActionSignature? = null
+        var failure: String? = null
         HardwareBiometricAttestor.signCriticalAdminActionWithCryptoObject(
             activity = null,
             actionType = "UPI_FEE_APPROVED",
             canonicalPayload = "txn_123|stu_1|50000|UTR123456789012",
             onSigned = { captured = it },
-            onFallback = { captured = it }
+            onFailure = { failure = it }
         )
-        assertNotNull(captured)
-        assertEquals("UPI_FEE_APPROVED", captured!!.actionType)
-        assertTrue(captured!!.signatureHex.length >= 32)
+        assertEquals(null, captured)
+        assertTrue(failure?.contains("unavailable") == true)
     }
 
     @Test

@@ -28,7 +28,7 @@ class BoundSessionEnvelopeSecurityTest {
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
-        SessionFingerprintManager.clearReplayCacheForTests()
+        SessionFingerprintManager.clearReplayCacheForTests(context)
     }
 
     @Test

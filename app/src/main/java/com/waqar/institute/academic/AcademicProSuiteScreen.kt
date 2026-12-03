@@ -207,8 +207,6 @@ private fun QrAndFaceDualScannerTab(
             selectedStudent?.let { AcademicProSuiteEngine.generateSignedStudentQrPayload(it) }.orEmpty()
         )
     }
-    var blinkChecked by remember { mutableStateOf(true) }
-    var headYawDegrees by remember { mutableStateOf(14.5f) }
     var scanStatus by remember { mutableStateOf<String?>(null) }
 
     val liveStudentCameraLauncher = rememberLauncherForActivityResult(
@@ -247,7 +245,7 @@ private fun QrAndFaceDualScannerTab(
                 rawQrPayload = qrInput,
                 liveFaceEmbedding = liveEmb,
                 enrolledFaceEmbedding = enrolledEmb,
-                blinkVerified = blinkChecked,
+                blinkVerified = false,
                 markedByUid = state.userProfile?.uid ?: "admin_waqar"
             )
             when (res) {
@@ -340,14 +338,11 @@ private fun QrAndFaceDualScannerTab(
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = blinkChecked, onCheckedChange = { blinkChecked = it })
-                        Text(
-                            text = "Live Eye-Blink & Head-Turn Liveness Verified (${headYawDegrees}° Yaw)",
-                            color = Color.White,
-                            fontSize = 13.sp
-                        )
-                    }
+                    Text(
+                        text = "Liveness unverified: sequential blink and head-turn capture is unavailable. Attendance remains blocked.",
+                        color = Color.White,
+                        fontSize = 13.sp
+                    )
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(

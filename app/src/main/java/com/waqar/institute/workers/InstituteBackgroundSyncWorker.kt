@@ -34,7 +34,7 @@ class InstituteBackgroundSyncWorker(
         try {
             val offlineRepo = OfflineFirstRepository(applicationContext)
             val flushedAttendance = offlineRepo.flushUnsyncedOfflineQueue()
-            val flushedMutations = IdempotentSyncManager.flushPendingMutations()
+            val flushedMutations = IdempotentSyncManager.flushPendingMutations(applicationContext)
 
             Result.success(
                 workDataOf(

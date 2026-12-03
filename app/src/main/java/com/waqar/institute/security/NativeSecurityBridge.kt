@@ -32,7 +32,6 @@ import java.util.zip.ZipFile
 object NativeSecurityBridge {
     private const val TAG = "NativeSecurityBridge"
     private var isNativeLibraryLoaded = false
-    private var baselineJvmApkDigest: String? = null
     private val _tamperViolationReason = MutableStateFlow<String?>(null)
     val tamperViolationReason: StateFlow<String?> = _tamperViolationReason.asStateFlow()
 
@@ -290,6 +289,10 @@ object NativeSecurityBridge {
         }.getOrDefault(false)
     }
 
+    @Keep
+    fun verifyNativePinnedApkIntegrity(context: Context): Boolean =
+        verifySigningCertificateSha256(context) && verifyExpectedDexCrc32Pin(context)
+
     /**
      * Initializes both the Native APK Signature/DEX Integrity verification and the real-time
      * ptrace + inline-prologue debugger watchdog inside `MainActivity.onCreate()`.
@@ -433,46 +436,11 @@ object NativeSecurityBridge {
             val apkFile = File(resourcePath)
             if (!apkFile.exists()) return@runCatching false
 
-            val digest = MessageDigest.getInstance("SHA-256")
             ZipFile(apkFile).use { zip ->
                 val dexEntry = zip.getEntry("classes.dex") ?: return@runCatching false
-                digest.update(dexEntry.crc.toString().toByteArray(Charsets.UTF_8))
-                digest.update(dexEntry.size.toString().toByteArray(Charsets.UTF_8))
+                if (dexEntry.size <= 0L) return@runCatching false
             }
-
-            val pkgInfo: PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                context.packageManager.getPackageInfo(
-                    context.packageName,
-                    PackageManager.GET_SIGNING_CERTIFICATES
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(
-                    context.packageName,
-                    PackageManager.GET_SIGNATURES
-                )
-            }
-
-            val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
-            } else {
-                @Suppress("DEPRECATION")
-                pkgInfo.signatures?.firstOrNull()?.toByteArray()
-            } ?: return@runCatching false
-
-            digest.update(certBytes)
-
-            val computedHex = digest.digest().joinToString("") { "%02x".format(it) }
-            val existing = baselineJvmApkDigest
-            if (existing == null) {
-                baselineJvmApkDigest = computedHex
-                true
-            } else {
-                MessageDigest.isEqual(
-                    existing.toByteArray(Charsets.UTF_8),
-                    computedHex.toByteArray(Charsets.UTF_8)
-                )
-            }
+            verifySigningCertificateSha256(context) && verifyExpectedDexCrc32Pin(context)
         }.getOrDefault(false)
     }
 }

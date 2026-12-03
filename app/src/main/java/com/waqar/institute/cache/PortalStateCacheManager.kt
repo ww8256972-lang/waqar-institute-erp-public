@@ -11,8 +11,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
@@ -43,21 +41,18 @@ object PortalStateCacheManager {
 
     private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    // O(1) in-memory snapshot caches keyed by PortalRole
-    private val roleSnapshots = ConcurrentHashMap<PortalRole, PortalDashboardSnapshot>()
+    private data class VerifiedSession(val uid: String, val role: PortalRole)
 
-    // Reactive StateFlow pipelines for immediate UI consumption
+    @Volatile
+    private var verifiedSession: VerifiedSession? = null
+
+    private val roleSnapshots = ConcurrentHashMap<String, PortalDashboardSnapshot>()
+
+    // Kept private so callers cannot bypass UID/role checks through an unscoped flow.
     private val _adminDashboardFlow = MutableStateFlow(PortalDashboardSnapshot(PortalRole.ADMIN))
-    val adminDashboardFlow: StateFlow<PortalDashboardSnapshot> = _adminDashboardFlow.asStateFlow()
-
     private val _teacherDashboardFlow = MutableStateFlow(PortalDashboardSnapshot(PortalRole.TEACHER))
-    val teacherDashboardFlow: StateFlow<PortalDashboardSnapshot> = _teacherDashboardFlow.asStateFlow()
-
     private val _studentDashboardFlow = MutableStateFlow(PortalDashboardSnapshot(PortalRole.STUDENT))
-    val studentDashboardFlow: StateFlow<PortalDashboardSnapshot> = _studentDashboardFlow.asStateFlow()
-
     private val _parentDashboardFlow = MutableStateFlow(PortalDashboardSnapshot(PortalRole.PARENT))
-    val parentDashboardFlow: StateFlow<PortalDashboardSnapshot> = _parentDashboardFlow.asStateFlow()
 
     // Scoped entities cache for instant tab switching
     private val cachedStudents = ConcurrentHashMap<String, List<StudentRecord>>()
@@ -65,22 +60,48 @@ object PortalStateCacheManager {
     private val cachedCourses = ConcurrentHashMap<String, List<CourseRecord>>()
     private val cachedFees = ConcurrentHashMap<String, List<FeeInvoice>>()
 
-    /**
-     * Instantly emits cached state for the given portal role with zero network latency.
-     */
-    fun getSnapshotForRole(role: PortalRole): PortalDashboardSnapshot {
-        return roleSnapshots[role] ?: PortalDashboardSnapshot(role = role)
+    @Synchronized
+    fun bindVerifiedSession(profile: UserProfile?, role: PortalRole) {
+        val uid = profile?.uid?.trim().orEmpty()
+        val authenticatedUid = runCatching {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid?.trim()
+        }.getOrNull()
+        if (uid.isBlank() || uid != authenticatedUid || profile?.supportsRole(role) != true) {
+            clearCache()
+            return
+        }
+        val next = VerifiedSession(uid, role)
+        if (verifiedSession != next) {
+            clearCache()
+            verifiedSession = next
+        }
+    }
+
+    private fun isBound(uid: String, role: PortalRole): Boolean {
+        val activeUid = runCatching {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid?.trim()
+        }.getOrNull()
+        return activeUid == uid.trim() && verifiedSession == VerifiedSession(uid.trim(), role)
+    }
+
+    private fun sessionKey(uid: String, role: PortalRole): String = "${uid.trim()}|${role.key}"
+
+    fun getSnapshotForRole(uid: String, role: PortalRole): PortalDashboardSnapshot {
+        if (!isBound(uid, role)) return PortalDashboardSnapshot(role = role)
+        return roleSnapshots[sessionKey(uid, role)] ?: PortalDashboardSnapshot(role = role)
     }
 
     /**
      * Updates and broadcasts the reactive StateFlow pipeline for a role.
      */
     fun updateRoleSnapshot(
+        uid: String,
         role: PortalRole,
         students: List<StudentRecord>,
         batches: List<BatchRecord>,
         fees: List<FeeInvoice>
     ) {
+        if (!isBound(uid, role)) return
         cacheScope.launch {
             val totalRevenue = fees.filter { it.status == "PAID" }.sumOf { it.paidAmountPaise }
             val totalDues = students.sumOf { it.dueFeePaise }
@@ -98,7 +119,7 @@ object PortalStateCacheManager {
                 cachedAtEpochMs = System.currentTimeMillis()
             )
 
-            roleSnapshots[role] = snapshot
+            roleSnapshots[sessionKey(uid, role)] = snapshot
 
             when (role) {
                 PortalRole.ADMIN -> _adminDashboardFlow.value = snapshot
@@ -113,27 +134,35 @@ object PortalStateCacheManager {
      * Stores scoped records in the fast memory tier.
      */
     fun cacheScopedData(
-        roleKey: String,
+        uid: String,
+        role: PortalRole,
         students: List<StudentRecord>,
         batches: List<BatchRecord>,
         courses: List<CourseRecord>,
         fees: List<FeeInvoice>
     ) {
-        cachedStudents[roleKey] = students
-        cachedBatches[roleKey] = batches
-        cachedCourses[roleKey] = courses
-        cachedFees[roleKey] = fees
+        if (!isBound(uid, role)) return
+        val key = sessionKey(uid, role)
+        cachedStudents[key] = students
+        cachedBatches[key] = batches
+        cachedCourses[key] = courses
+        cachedFees[key] = fees
     }
 
-    fun getCachedStudents(roleKey: String): List<StudentRecord>? = cachedStudents[roleKey]
-    fun getCachedBatches(roleKey: String): List<BatchRecord>? = cachedBatches[roleKey]
-    fun getCachedCourses(roleKey: String): List<CourseRecord>? = cachedCourses[roleKey]
-    fun getCachedFees(roleKey: String): List<FeeInvoice>? = cachedFees[roleKey]
+    fun getCachedStudents(uid: String, role: PortalRole): List<StudentRecord>? =
+        if (isBound(uid, role)) cachedStudents[sessionKey(uid, role)] else null
+    fun getCachedBatches(uid: String, role: PortalRole): List<BatchRecord>? =
+        if (isBound(uid, role)) cachedBatches[sessionKey(uid, role)] else null
+    fun getCachedCourses(uid: String, role: PortalRole): List<CourseRecord>? =
+        if (isBound(uid, role)) cachedCourses[sessionKey(uid, role)] else null
+    fun getCachedFees(uid: String, role: PortalRole): List<FeeInvoice>? =
+        if (isBound(uid, role)) cachedFees[sessionKey(uid, role)] else null
 
     /**
      * Wipes memory on explicit sign-out.
      */
     fun clearCache() {
+        verifiedSession = null
         roleSnapshots.clear()
         cachedStudents.clear()
         cachedBatches.clear()

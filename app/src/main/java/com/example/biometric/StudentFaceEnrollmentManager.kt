@@ -35,7 +35,6 @@ data class EnrolledFaceTemplate(
 )
 
 object StudentFaceEnrollmentManager {
-    private const val PREFS_NAME = "wci_biometric_face_templates"
     private const val SECURE_KEY_PREFIX = "stu_bio_face_v2_"
     private const val MAX_HEAD_EULER_DEGREES = 22.0f
     private const val MIN_LIVE_EYE_OPEN = 0.45f
@@ -262,21 +261,16 @@ object StudentFaceEnrollmentManager {
     private fun saveTemplateToVault(context: Context, template: EnrolledFaceTemplate) {
         val serialized = template.featureVector.joinToString(",") { "%.4f".format(java.util.Locale.US, it) }
         val secPrefs = openSecurePrefs(context)
-        if (secPrefs != null) {
-            secPrefs.edit().putString("$SECURE_KEY_PREFIX${template.studentId}", serialized).apply()
-        } else {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().putString("face_v2_${template.studentId}", serialized).apply()
+            ?: throw SecurityException("Encrypted student biometric vault unavailable; refusing plaintext template storage.")
+        if (!secPrefs.edit().putString("$SECURE_KEY_PREFIX${template.studentId}", serialized).commit()) {
+            throw SecurityException("Failed to persist student face template in encrypted storage.")
         }
     }
 
     fun loadTemplateFromVault(context: Context, studentId: String): EnrolledFaceTemplate? {
         val secPrefs = openSecurePrefs(context)
-        var raw = secPrefs?.getString("$SECURE_KEY_PREFIX$studentId", null)
-        if (raw == null) {
-            val fallbackPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            raw = fallbackPrefs.getString("face_v2_$studentId", null)
-        }
+            ?: throw SecurityException("Encrypted student biometric vault unavailable; refusing plaintext template access.")
+        val raw = secPrefs.getString("$SECURE_KEY_PREFIX$studentId", null)
         raw ?: return null
         val floats = raw.split(",").mapNotNull { it.toFloatOrNull() }.toFloatArray()
         if (floats.size != 128 && floats.size != 12) return null

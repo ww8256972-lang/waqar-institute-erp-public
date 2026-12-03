@@ -76,6 +76,39 @@ class OpenAiSseAndRoomCacheTest {
     }
 
     @Test
+    fun incompleteProxyStreamIsSurfacedAndNotCached() = runBlocking {
+        val service = GeminiInstituteService(
+            context = context,
+            proxyStreamProvider = { _, _, _, _, _ ->
+                flow {
+                    emit("truncated partial answer")
+                    throw OpenAiCloudFunctionSseClient.IncompleteSseResponseException()
+                }
+            }
+        )
+
+        val error = runCatching {
+            service.streamTutorResponse(
+                role = "Admin",
+                languageCode = "EN",
+                featureType = "TUTOR_CHAT",
+                userPrompt = "Explain Python lists and tuples for an ADCA lesson",
+                userId = "admin_incomplete_sse"
+            ).toList()
+        }.exceptionOrNull()
+
+        assertTrue(error is OpenAiCloudFunctionSseClient.IncompleteSseResponseException)
+        assertEquals(
+            null,
+            AiLocalCacheRepository.getInstantL1CacheHit(
+                "TUTOR_CHAT",
+                "EN",
+                "Explain Python lists and tuples for an ADCA lesson"
+            )
+        )
+    }
+
+    @Test
     fun paidOpenAiCompletelyRemoved_andServerSecretsNeverInBuildConfig() {
         val endpoint = OpenAiCloudFunctionSseClient.DEFAULT_CLOUD_FUNCTION_SSE_URL
         assertTrue("Endpoint must target streamInstituteAiTutor", endpoint.endsWith("/streamInstituteAiTutor"))

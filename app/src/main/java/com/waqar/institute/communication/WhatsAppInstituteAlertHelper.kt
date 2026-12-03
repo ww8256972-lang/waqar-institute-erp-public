@@ -9,12 +9,15 @@ import java.net.URLEncoder
  * [C2] 1-Tap WhatsApp Fee Reminder, 4-Month Auto-EMI, Absent Alert & Exam Result Dispatcher.
  */
 object WhatsAppInstituteAlertHelper {
+    private const val SECURE_NOTIFICATION =
+        "Waqar Computer Institute: You have a new update. Sign in to the official app to view details securely."
 
+    @Suppress("UNUSED_PARAMETER")
     fun sendWhatsAppMessage(context: Context, rawPhone: String, message: String): Boolean {
         val digits = rawPhone.filter { it.isDigit() }
         if (digits.length < 10) return false
         val phoneWithCc = if (digits.length == 10) "91$digits" else digits
-        val encoded = URLEncoder.encode(message, "UTF-8")
+        val encoded = URLEncoder.encode(SECURE_NOTIFICATION, "UTF-8")
         val uri = Uri.parse("https://wa.me/$phoneWithCc?text=$encoded")
         return runCatching {
             context.startActivity(
@@ -38,7 +41,7 @@ object WhatsAppInstituteAlertHelper {
     ): Boolean = sendWhatsAppMessage(
         context = context,
         rawPhone = guardianPhone,
-        message = "Waqar Computer Institute Result Alert:\nStudent: $studentName\nExam: $examTitle\nScore: $marks/$total ($pct)\nGrade: $grade\n— Official ERP Notification"
+        message = ""
     )
 
     fun sendFeeOrAutoEmiAlert(
@@ -50,7 +53,7 @@ object WhatsAppInstituteAlertHelper {
     ): Boolean = sendWhatsAppMessage(
         context = context,
         rawPhone = guardianPhone,
-        message = "Waqar Computer Institute Fee Reminder:\nStudent: $studentName\nAmount Due: Rs. $amountInr (Due: $dueDateIso)\nPay via Official UPI: 9235528409@ptyes (Waqar computer institute)"
+        message = ""
     )
 
     fun sendAbsentAlert(
@@ -62,6 +65,6 @@ object WhatsAppInstituteAlertHelper {
     ): Boolean = sendWhatsAppMessage(
         context = context,
         rawPhone = guardianPhone,
-        message = "Waqar Computer Institute Attendance Alert:\nStudent: $studentName\nBatch: $batchName\nStatus: ABSENT on $dateIso.\nPlease ensure regular attendance."
+        message = ""
     )
 }

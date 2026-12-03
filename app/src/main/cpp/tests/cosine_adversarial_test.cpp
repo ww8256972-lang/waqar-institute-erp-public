@@ -99,12 +99,13 @@ int main() {
         CHECK(std::fabs(sumSq - 1.0) < 1e-4);
     }
 
-    // 9. Mismatched lengths -> uses min length, no out-of-bounds crash.
+    // 9. Truncated embeddings -> fail closed instead of comparing their shared prefix.
     {
         std::vector<float> a(128, 0.5f);
         std::vector<float> b(64, 0.5f);
         float c = wci_biometric_cpp::computeCosineSimilarity128D(a.data(), b.data(), 64);
-        CHECK(c > 0.999f && c <= 1.0f);
+        CHECK(c == 0.0f);
+        CHECK(wci_biometric_cpp::computeCosineSimilarity128D(a.data(), a.data(), 127) == 0.0f);
     }
 
     // 10. Null / zero length -> 0.0, no crash.

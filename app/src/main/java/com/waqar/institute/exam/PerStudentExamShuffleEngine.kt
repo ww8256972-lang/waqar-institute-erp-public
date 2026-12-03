@@ -1,10 +1,9 @@
 package com.waqar.institute.exam
 
-import java.nio.ByteBuffer
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 
 data class ExactExamGradingSummary(
     val totalQuestions: Int,
@@ -29,12 +28,17 @@ data class ExactExamGradingSummary(
  */
 object PerStudentExamShuffleEngine {
     private val LETTERS = listOf("A", "B", "C", "D")
+    private val sessionSeeds = ConcurrentHashMap<String, Long>()
 
     private fun deriveStudentExamSeed(examId: String, studentId: String): Long {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec("WCI_EXAM_SHUFFLE_KEY_2026".toByteArray(Charsets.UTF_8), "HmacSHA256"))
-        val digest = mac.doFinal("$examId|$studentId".toByteArray(Charsets.UTF_8))
-        return ByteBuffer.wrap(digest, 0, 8).long
+        val sessionKey = "$examId|$studentId"
+        return sessionSeeds.computeIfAbsent(sessionKey) {
+            SecureRandom().nextLong()
+        }
+    }
+
+    fun clearStudentExamSeed(examId: String, studentId: String) {
+        sessionSeeds.remove("$examId|$studentId")
     }
 
     /**

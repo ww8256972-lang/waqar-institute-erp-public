@@ -334,6 +334,7 @@ fun WaqarInstituteApp(
                     deviceFingerprint = lock.deviceFingerprint,
                     reason = lock.reason,
                     onExitApp = {
+                        runCatching { viewModel.signOut() }
                         runCatching { (context as? Activity)?.finishAffinity() }
                         kotlin.system.exitProcess(0)
                     }

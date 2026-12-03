@@ -185,6 +185,14 @@ class Phase4SecurityAdversarialTest {
         val empty2 = FloatArray(0)
         val sim = FaceBiometricVerificationEngine.computeCosineSimilaritySafe(empty1, empty2)
         assertEquals(0.0f, sim, 0.001f)
+        assertEquals(
+            0.0f,
+            FaceBiometricVerificationEngine.computeCosineSimilaritySafe(
+                FloatArray(128) { 1f },
+                FloatArray(64) { 1f }
+            ),
+            0.001f
+        )
     }
 
     // =========================================================================
@@ -299,6 +307,15 @@ class Phase4SecurityAdversarialTest {
         assertEquals(3, mismatch.strikeCount)
 
         assertEquals(3, MultiStageBiometricCoordinator.getExamProctoringStrikeCount(student))
+
+        val missingEmbeddingVerdict = MultiStageBiometricCoordinator.auditExamProctoringFrame(
+            studentId = student,
+            detectedFaceCount = 1
+        )
+        assertTrue(
+            missingEmbeddingVerdict is MultiStageBiometricCoordinator.ExamProctoringVerdict.VerificationRejected
+        )
+        assertEquals(4, MultiStageBiometricCoordinator.getExamProctoringStrikeCount(student))
     }
 
     @Test

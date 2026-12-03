@@ -34,7 +34,7 @@ void normalizeL2Vector(float* vec, size_t len) noexcept {
 
 // Aadhaar-Standard Cosine Similarity: cos(theta) = (A . B) / (||A|| * ||B||)
 float computeCosineSimilarity128D(const float* vecA, const float* vecB, size_t len) noexcept {
-    if (vecA == nullptr || vecB == nullptr || len == 0) return 0.0f;
+    if (vecA == nullptr || vecB == nullptr || len != 128) return 0.0f;
     double dot = 0.0;
     double normA = 0.0;
     double normB = 0.0;
@@ -99,7 +99,7 @@ Java_com_waqar_institute_biometric_FaceBiometricVerificationEngine_nativeNormali
     jfloatArray rawVec) {
     if (env == nullptr || rawVec == nullptr) return env != nullptr ? env->NewFloatArray(0) : nullptr;
     jsize len = env->GetArrayLength(rawVec);
-    if (len <= 0 || len > 16384) return env->NewFloatArray(0);
+    if (len != 128) return env->NewFloatArray(0);
     std::vector<float> buf(static_cast<size_t>(len));
     env->GetFloatArrayRegion(rawVec, 0, len, buf.data());
     if (env->ExceptionCheck()) {

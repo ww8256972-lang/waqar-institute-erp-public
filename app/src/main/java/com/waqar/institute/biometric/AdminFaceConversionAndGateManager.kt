@@ -761,17 +761,19 @@ object AdminFaceConversionAndGateManager {
         }
         val prefs = runCatching {
             HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
-        }.getOrElse {
-            context.getSharedPreferences(PREFS_ADMIN_VAULT, Context.MODE_PRIVATE)
+        }.getOrElse { error ->
+            throw SecurityException("Encrypted admin biometric vault unavailable; refusing plaintext face-template storage.", error)
         }
-        prefs.edit().putString(KEY_ADMIN_VAULT_JSON, arr.toString()).apply()
+        if (!prefs.edit().putString(KEY_ADMIN_VAULT_JSON, arr.toString()).commit()) {
+            throw SecurityException("Failed to persist admin biometric templates in encrypted storage.")
+        }
     }
 
     private fun loadLocalAdminVault(context: Context): List<AuthorizedAdminFaceProfile> {
         val prefs = runCatching {
             HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
-        }.getOrElse {
-            context.getSharedPreferences(PREFS_ADMIN_VAULT, Context.MODE_PRIVATE)
+        }.getOrElse { error ->
+            throw SecurityException("Encrypted admin biometric vault unavailable; refusing plaintext face-template read.", error)
         }
         val rawJson = prefs.getString(KEY_ADMIN_VAULT_JSON, null).orEmpty()
         if (rawJson.isBlank()) return emptyList()

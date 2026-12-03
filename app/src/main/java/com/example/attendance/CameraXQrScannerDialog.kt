@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -51,6 +52,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.designsystem.WciColors
+import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -73,7 +75,12 @@ fun CameraXQrScannerDialog(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val handled = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    var barcodeScanner by remember { mutableStateOf<BarcodeScanner?>(null) }
+    var imageAnalysis by remember { mutableStateOf<ImageAnalysis?>(null) }
+    var previewUseCase by remember { mutableStateOf<Preview?>(null) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -94,8 +101,18 @@ fun CameraXQrScannerDialog(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { analysisExecutor.shutdown() }
+    DisposableEffect(analysisExecutor) {
+        disposed.set(false)
+        onDispose {
+            disposed.set(true)
+            imageAnalysis?.clearAnalyzer()
+            barcodeScanner?.close()
+            val boundUseCases = listOfNotNull<UseCase>(previewUseCase, imageAnalysis)
+            if (boundUseCases.isNotEmpty()) {
+                cameraProvider?.unbind(*boundUseCases.toTypedArray())
+            }
+            analysisExecutor.shutdownNow()
+        }
     }
 
     Dialog(
@@ -169,25 +186,31 @@ fun CameraXQrScannerDialog(
                                 val scannerOptions = BarcodeScannerOptions.Builder()
                                     .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
                                     .build()
-                                val barcodeScanner = BarcodeScanning.getClient(scannerOptions)
+                                val scanner = BarcodeScanning.getClient(scannerOptions)
+                                barcodeScanner = scanner
 
                                 cameraProviderFuture.addListener({
-                                    val cameraProvider = cameraProviderFuture.get()
+                                    if (disposed.get()) return@addListener
+                                    val provider = cameraProviderFuture.get()
+                                    if (disposed.get()) return@addListener
+                                    cameraProvider = provider
                                     val preview = Preview.Builder().build().also {
                                         it.setSurfaceProvider(previewView.surfaceProvider)
                                     }
+                                    previewUseCase = preview
                                     val analysis = ImageAnalysis.Builder()
                                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                         .build()
-                                        .also { imageAnalysis ->
-                                            imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                                        .also { createdAnalysis ->
+                                            imageAnalysis = createdAnalysis
+                                            createdAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
                                                 val mediaImage = imageProxy.image
-                                                if (mediaImage != null && !handled.get()) {
+                                                if (mediaImage != null && !handled.get() && !disposed.get()) {
                                                     val inputImage = InputImage.fromMediaImage(
                                                         mediaImage,
                                                         imageProxy.imageInfo.rotationDegrees
                                                     )
-                                                    barcodeScanner.process(inputImage)
+                                                    scanner.process(inputImage)
                                                         .addOnSuccessListener { barcodes ->
                                                             val rawValue = barcodes
                                                                 .firstOrNull { !it.rawValue.isNullOrBlank() }
@@ -210,8 +233,8 @@ fun CameraXQrScannerDialog(
                                         }
 
                                     runCatching {
-                                        cameraProvider.unbindAll()
-                                        cameraProvider.bindToLifecycle(
+                                        provider.unbindAll()
+                                        provider.bindToLifecycle(
                                             lifecycleOwner,
                                             CameraSelector.DEFAULT_BACK_CAMERA,
                                             preview,

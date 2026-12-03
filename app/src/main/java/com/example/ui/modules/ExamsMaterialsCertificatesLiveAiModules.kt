@@ -54,6 +54,7 @@ import com.waqar.institute.certificate.CertificateGeneratorViewModel
 import com.waqar.institute.certificate.WaqarOfficialDynamicCertificateCard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -1131,15 +1132,8 @@ fun ExamsMaterialsCertificatesModuleScreen(
                                         biometricActionSignatureHex = sig.signatureHex
                                     )
                                 },
-                                onFallback = { sig ->
-                                    viewModel.issueCertificate(
-                                        certType = "COMPLETION",
-                                        studentId = model.studentId,
-                                        studentName = model.studentName,
-                                        courseName = model.courseTitle,
-                                        grade = model.grade,
-                                        biometricActionSignatureHex = sig.signatureHex
-                                    )
+                                onFailure = { message ->
+                                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                                 }
                             )
                         },
@@ -1710,11 +1704,11 @@ fun ExamsMaterialsCertificatesModuleScreen(
     }
 
     if (showAddResult) {
-        var examTitle by remember { mutableStateOf(state.exams.firstOrNull()?.title ?: "ADCA Mid-Term Exam") }
+        var examTitle by remember { mutableStateOf(state.exams.firstOrNull()?.title.orEmpty()) }
         var studentName by remember { mutableStateOf(state.students.firstOrNull()?.fullName ?: "") }
-        var marks by remember { mutableStateOf("88") }
-        var total by remember { mutableStateOf("100") }
-        var rank by remember { mutableStateOf("1") }
+        var marks by remember { mutableStateOf("") }
+        var total by remember { mutableStateOf("") }
+        var rank by remember { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { showAddResult = false },
@@ -1732,21 +1726,36 @@ fun ExamsMaterialsCertificatesModuleScreen(
                 }
             },
             confirmButton = {
+                val selectedExam = state.exams.firstOrNull()
+                val selectedStudent = state.students.singleOrNull { it.fullName.equals(studentName.trim(), ignoreCase = true) }
+                val obtainedMarks = marks.toIntOrNull()
+                val totalMarks = total.toIntOrNull()
+                val studentRank = rank.toIntOrNull()
+                val validMarks = obtainedMarks != null && totalMarks != null &&
+                    totalMarks > 0 && obtainedMarks in 0..totalMarks &&
+                    studentRank != null && studentRank > 0
                 ShimmerButton(
                     text = "Save Marks",
-                    enabled = studentName.isNotBlank(),
+                    enabled = selectedExam != null && selectedStudent != null &&
+                        examTitle.isNotBlank() && validMarks,
                     onClick = {
-                        viewModel.recordExamResult(
-                            examId = state.exams.firstOrNull()?.id ?: "exm_01",
-                            examTitle = examTitle,
-                            studentId = state.students.firstOrNull { it.fullName == studentName }?.id ?: "stu_01",
-                            studentName = studentName,
-                            marksObtained = marks.toIntOrNull() ?: 0,
-                            totalMarks = total.toIntOrNull() ?: 100,
-                            rank = rank.toIntOrNull() ?: 1,
-                            remarks = "Verified by Examination Cell"
-                        )
-                        showAddResult = false
+                        if (selectedExam != null && selectedStudent != null &&
+                            obtainedMarks != null && totalMarks != null && studentRank != null &&
+                            totalMarks > 0 && obtainedMarks in 0..totalMarks && studentRank > 0 &&
+                            examTitle.isNotBlank()
+                        ) {
+                            viewModel.recordExamResult(
+                                examId = selectedExam.id,
+                                examTitle = examTitle,
+                                studentId = selectedStudent.id,
+                                studentName = selectedStudent.fullName,
+                                marksObtained = obtainedMarks,
+                                totalMarks = totalMarks,
+                                rank = studentRank,
+                                remarks = "Verified by Examination Cell"
+                            )
+                            showAddResult = false
+                        }
                     }
                 )
             },
@@ -1922,20 +1931,12 @@ fun ExamsMaterialsCertificatesModuleScreen(
                                     enrollmentNo = rNo,
                                     biometricActionSignatureHex = sig.signatureHex
                                 )
+                                showIssueCertificate = false
                             },
-                            onFallback = { sig ->
-                                viewModel.issueCertificate(
-                                    certType = cType,
-                                    studentId = matchedId,
-                                    studentName = sName,
-                                    courseName = cName,
-                                    grade = cGrade,
-                                    enrollmentNo = rNo,
-                                    biometricActionSignatureHex = sig.signatureHex
-                                )
+                            onFailure = { message ->
+                                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                             }
                         )
-                        showIssueCertificate = false
                     }
                 )
             },
@@ -1993,30 +1994,43 @@ fun ExamsMaterialsCertificatesModuleScreen(
             mutableIntStateOf(exam.effectiveDurationSeconds)
         }
         var secondaryDisplayAlert by remember(exam.id) { mutableStateOf<String?>(null) }
+        var examSandboxActivated by remember(exam.id) { mutableStateOf(false) }
+        var examSandboxFailure by remember(exam.id) { mutableStateOf<String?>(null) }
+        val isExamStartBlocked = isDeviceSecurityBlocked || !examSandboxActivated
 
         LaunchedEffect(exam.id, isDeviceSecurityBlocked) {
             if (!isDeviceSecurityBlocked) {
-                runCatching {
+                when (val activation = withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.waqar.institute.sandbox.MicroVmExamSandboxManager.activateIsolatedExamMicroVm()
-                    com.waqar.institute.ipc.ZeroCopyIpcRingManager.publishPortalEventZeroCopy(
-                        portalTag = "M10_CBT_EXAM",
-                        eventSummary = "START:${exam.id}:$studentId:$paperWatermark"
+                }) {
+                    com.waqar.institute.sandbox.MicroVmExamSandboxManager.ActivationResult.Activated -> {
+                        examSandboxActivated = true
+                        com.waqar.institute.ipc.ZeroCopyIpcRingManager.publishPortalEventZeroCopy(
+                            portalTag = "M10_CBT_EXAM",
+                            eventSummary = "START:${exam.id}:$studentId:$paperWatermark"
+                        )
+                    }
+                    is com.waqar.institute.sandbox.MicroVmExamSandboxManager.ActivationResult.Failed -> {
+                        examSandboxFailure = activation.reason
+                        secondaryDisplayAlert = activation.reason
+                    }
+                }
+                if (examSandboxActivated) {
+                    val activity = com.example.media.SecureWindowController.tailrecFindActivity(context)
+                    proctoredExamViewModel.beginProctoredExamSession(
+                        activity = activity,
+                        exam = exam,
+                        studentId = studentId,
+                        studentName = studentName,
+                        questionCount = 50
                     )
                 }
-                val activity = com.example.media.SecureWindowController.tailrecFindActivity(context)
-                proctoredExamViewModel.beginProctoredExamSession(
-                    activity = activity,
-                    exam = exam,
-                    studentId = studentId,
-                    studentName = studentName,
-                    questionCount = 50
-                )
             }
         }
 
         // Maha Brahmastra #4: Continuous 2-Second Native C++ Anti-Frida / ptrace / /proc/self/maps Watchdog
-        LaunchedEffect(exam.id, faceVerified, isDeviceSecurityBlocked, isAdminPreview) {
-            if (isAdminPreview || isDeviceSecurityBlocked) return@LaunchedEffect
+        LaunchedEffect(exam.id, faceVerified, isExamStartBlocked, isAdminPreview) {
+            if (isAdminPreview || isExamStartBlocked) return@LaunchedEffect
             com.waqar.institute.security.NativeSecurityBridge.armHighSecurityExamWatchdog(true)
             try {
                 while (true) {
@@ -2091,12 +2105,12 @@ fun ExamsMaterialsCertificatesModuleScreen(
         }
 
         // Enforce 2-Strike ON_PAUSE/ON_STOP Auto-Submit, Multi-Window Block & Live DisplayManager Watcher
-        DisposableEffect(lifecycleOwner, exam.id, faceVerified, isDeviceSecurityBlocked) {
+        DisposableEffect(lifecycleOwner, exam.id, faceVerified, isExamStartBlocked) {
             val activity = com.example.media.SecureWindowController.tailrecFindActivity(context)
             AntiOverlayShield.applyWindowOverlayShield(activity, true)
             var strikeCountedInPauseCycle = false
 
-            val unregisterDisplayWatcher = if (!isAdminPreview && !isDeviceSecurityBlocked) {
+            val unregisterDisplayWatcher = if (!isAdminPreview && !isExamStartBlocked) {
                 AntiOverlayShield.observeSecondaryDisplays(context) { externalNames ->
                     secondaryDisplayAlert = "External/Virtual Display detected mid-exam (${externalNames.joinToString()})"
                     if (faceVerified) {
@@ -2114,7 +2128,7 @@ fun ExamsMaterialsCertificatesModuleScreen(
             }
 
             // [A1] Hardware Kiosk LockTask + Presentation/HDMI/Screen-Share Display Watchdog
-            if (activity != null && !isAdminPreview && !isDeviceSecurityBlocked) {
+            if (activity != null && !isAdminPreview && !isExamStartBlocked) {
                 com.waqar.institute.security.ExamDisplayAndKioskShield.engageExamKioskAndDisplayWatchdog(
                     activity = activity,
                     onExternalDisplayDetected = { reason ->
@@ -2217,8 +2231,8 @@ fun ExamsMaterialsCertificatesModuleScreen(
                 )
             } else 0L
         }
-        LaunchedEffect(exam.id, faceVerified, isDeviceSecurityBlocked) {
-            if (!faceVerified || isDeviceSecurityBlocked || examDeadlineElapsedMs <= 0L) return@LaunchedEffect
+        LaunchedEffect(exam.id, faceVerified, isExamStartBlocked) {
+            if (!faceVerified || isExamStartBlocked || examDeadlineElapsedMs <= 0L) return@LaunchedEffect
             launch { com.example.exam.TamperProofExamClock.syncServerTimeOffsetAsync() }
             while (true) {
                 val left = com.example.exam.TamperProofExamClock.computeRemainingSeconds(examDeadlineElapsedMs)
@@ -2272,13 +2286,13 @@ fun ExamsMaterialsCertificatesModuleScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = if (sanitizationReport.isClearedToStartExam && !proctoredState.isMultiWindowBlocked && secondaryDisplayAlert == null) {
+                                text = if (sanitizationReport.isClearedToStartExam && examSandboxActivated && !proctoredState.isMultiWindowBlocked && secondaryDisplayAlert == null) {
                                     "✓ Pre-Exam Sanitizer: Clipboard Scrubbed • Watchdog 2s & FLAG_SECURE Ready"
                                 } else {
-                                    "⚠ Security Alert: ${secondaryDisplayAlert ?: proctoredState.securityAlertBanner ?: sanitizationReport.blockingReasons.firstOrNull().orEmpty()}"
+                                    "⚠ Security Alert: ${secondaryDisplayAlert ?: examSandboxFailure ?: proctoredState.securityAlertBanner ?: sanitizationReport.blockingReasons.firstOrNull().orEmpty()}"
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (sanitizationReport.isClearedToStartExam && !proctoredState.isMultiWindowBlocked && secondaryDisplayAlert == null) {
+                                    color = if (sanitizationReport.isClearedToStartExam && examSandboxActivated && !proctoredState.isMultiWindowBlocked && secondaryDisplayAlert == null) {
                                         WciColors.Success
                                     } else {
                                         WciColors.Danger
@@ -2318,6 +2332,11 @@ fun ExamsMaterialsCertificatesModuleScreen(
                                     .testTag("recheck_exam_security_button")
                             )
                         }
+                    } else if (!examSandboxActivated) {
+                        Text(
+                            text = examSandboxFailure ?: "Required exam sandbox activation is pending. The exam cannot start until it is active.",
+                            style = MaterialTheme.typography.bodyMedium.copy(color = WciColors.Danger)
+                        )
                     } else if (!faceVerified) {
                         if (!frontCameraCheck.hasPhysicalFrontCamera && !isAdminPreview) {
                             Text(
@@ -2435,7 +2454,7 @@ fun ExamsMaterialsCertificatesModuleScreen(
                     } else {
                         "Submit CBT (${selectedAnswers.size}/${sanitizedQuestions.size})"
                     },
-                    enabled = !isDeviceSecurityBlocked && faceVerified && !proctoredState.isMultiWindowBlocked && sanitizedQuestions.isNotEmpty(),
+                    enabled = !isExamStartBlocked && faceVerified && !proctoredState.isMultiWindowBlocked && sanitizedQuestions.isNotEmpty(),
                     onClick = {
                         proctoredExamViewModel.submitExamNow(
                             ownerUid = ownerUid,
@@ -2879,7 +2898,19 @@ fun AiHubModuleScreen(
         }
     }
 
-    val totalTokensUsed = remember(state.aiLogs) { state.aiLogs.sumOf { it.tokensUsed } }
+    val visibleAiLogs = remember(state.aiLogs, state.userProfile?.uid, state.activePortalRole) {
+        if (state.activePortalRole == PortalRole.ADMIN) {
+            state.aiLogs
+        } else {
+            val activeUid = state.userProfile?.uid?.trim().orEmpty()
+            state.aiLogs.filter { log ->
+                activeUid.isNotBlank() &&
+                    log.userUid == activeUid &&
+                    log.userRole.equals(state.activePortalRole.key, ignoreCase = true)
+            }
+        }
+    }
+    val totalTokensUsed = remember(visibleAiLogs) { visibleAiLogs.sumOf { it.tokensUsed } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -2913,7 +2944,7 @@ fun AiHubModuleScreen(
                     if (state.activePortalRole == PortalRole.ADMIN) {
                         Column(horizontalAlignment = Alignment.End) {
                             CountUpInt(targetValue = totalTokensUsed, suffix = " tok", color = WciColors.Info, fontSizeSp = 18)
-                            Text("${state.aiLogs.size} AI sessions", style = MaterialTheme.typography.bodySmall.copy(color = WciColors.textMuted))
+                            Text("${visibleAiLogs.size} AI sessions", style = MaterialTheme.typography.bodySmall.copy(color = WciColors.textMuted))
                         }
                     }
                 }
@@ -3030,7 +3061,7 @@ fun AiHubModuleScreen(
             )
         }
 
-        if (state.aiLogs.isEmpty()) {
+        if (visibleAiLogs.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Default.Psychology,
@@ -3044,7 +3075,7 @@ fun AiHubModuleScreen(
                 )
             }
         } else {
-            items(state.aiLogs.take(10), key = { it.id }) { log ->
+            items(visibleAiLogs.take(10), key = { it.id }) { log ->
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

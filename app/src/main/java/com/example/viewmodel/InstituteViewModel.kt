@@ -108,6 +108,15 @@ class InstituteViewModel(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) : ViewModel() {
 
+    private fun isStrongProvisioningPassword(value: String): Boolean {
+        val password = value.trim()
+        return password.length >= 10 &&
+            password.any(Char::isUpperCase) &&
+            password.any(Char::isLowerCase) &&
+            password.any(Char::isDigit) &&
+            password.any { !it.isLetterOrDigit() }
+    }
+
     private val appContext: Context? = authServiceProvider.context?.applicationContext
     private val _uiState = MutableStateFlow(InstituteUiState(currentUser = auth.currentUser))
     val uiState: StateFlow<InstituteUiState> = _uiState.asStateFlow()
@@ -285,8 +294,32 @@ class InstituteViewModel(
     @Synchronized
     private fun recomputeRoleScopedData() {
         val state = _uiState.value
+        if (state.userProfile?.mfaEnabled == true && state.mfaChallengePending) {
+            com.waqar.institute.cache.PortalStateCacheManager.clearCache()
+            _uiState.update {
+                it.copy(
+                    students = emptyList(),
+                    staff = emptyList(),
+                    batches = emptyList(),
+                    attendance = emptyList(),
+                    teacherAttendance = emptyList(),
+                    fees = emptyList(),
+                    exams = emptyList(),
+                    examResults = emptyList(),
+                    certificates = emptyList(),
+                    guardians = emptyList(),
+                    payroll = emptyList(),
+                    portalCredentials = emptyList(),
+                    upiTransactions = emptyList(),
+                    studentFeesLedger = emptyList(),
+                    instituteAuditLogs = emptyList()
+                )
+            }
+            return
+        }
         val role = state.activePortalRole
         val profile = state.userProfile
+        com.waqar.institute.cache.PortalStateCacheManager.bindVerifiedSession(profile, role)
         val linkedId = profile?.linkedEntityId?.trim().orEmpty()
         val usernameKey = profile?.username?.trim()?.lowercase().orEmpty()
         val displayNameKey = profile?.displayName?.trim()?.lowercase().orEmpty()
@@ -538,7 +571,7 @@ class InstituteViewModel(
         _uiState.update {
             it.copy(
                 students = scopedStudents,
-                staff = allKnownStaff,
+                staff = if (role == PortalRole.ADMIN || role == PortalRole.TEACHER) allKnownStaff else emptyList(),
                 batches = scopedBatches,
                 attendance = scopedAttendance,
                 teacherAttendance = scopedTeacherAttendance,
@@ -565,13 +598,15 @@ class InstituteViewModel(
             }
         }
         com.waqar.institute.cache.PortalStateCacheManager.updateRoleSnapshot(
+            uid = profile?.uid.orEmpty(),
             role = role,
             students = scopedStudents,
             batches = scopedBatches,
             fees = scopedFees
         )
         com.waqar.institute.cache.PortalStateCacheManager.cacheScopedData(
-            roleKey = role.key,
+            uid = profile?.uid.orEmpty(),
+            role = role,
             students = scopedStudents,
             batches = scopedBatches,
             courses = _uiState.value.courses,
@@ -1139,6 +1174,11 @@ class InstituteViewModel(
     }
 
     private fun startRealtimeStreamsIfNeeded(uid: String) {
+        val activeProfile = _uiState.value.userProfile
+        if (activeProfile?.mfaEnabled == true && _uiState.value.mfaChallengePending) {
+            cancelRealtimeStreams()
+            return
+        }
         if (collectionJobsStartedForUid == uid && streamJobs.any { it.isActive }) return
         cancelRealtimeStreams()
         collectionJobsStartedForUid = uid
@@ -1403,6 +1443,8 @@ class InstituteViewModel(
         )
         if (valid) {
             _uiState.update { it.copy(mfaChallengePending = false) }
+            val uid = _uiState.value.userProfile?.uid ?: actorKey
+            startRealtimeStreamsIfNeeded(uid)
             postMessage("2FA RFC 6238 TOTP Verified successfully")
         } else {
             postMessage("Invalid 6-digit RFC 6238 TOTP authenticator code")
@@ -1462,8 +1504,37 @@ class InstituteViewModel(
         rawGuardians = emptyList()
         rawPayroll = emptyList()
         rawPortalCredentials = emptyList()
+        rawUpiTransactions = emptyList()
+        rawStudentFeesLedger = emptyList()
+        rawInstituteAuditLogs = emptyList()
+        rawExams = emptyList()
+        rawCourses = emptyList()
+        rawEnquiries = emptyList()
+        rawCertificates = emptyList()
+        rawGuardians = emptyList()
+        rawStaff = emptyList()
+        rawStudents = emptyList()
+        rawBatches = emptyList()
+        rawAttendance = emptyList()
+        rawTeacherAttendance = emptyList()
+        rawFees = emptyList()
+        rawExamResults = emptyList()
+        InstituteRepository.localStudentsCache.clear()
+        ZeroFeeUpiPaymentEngine.localUpiTransactionsCache.clear()
+        ZeroFeeUpiPaymentEngine.localStudentFeesLedgerCache.clear()
+        ZeroFeeUpiPaymentEngine.localInstituteAuditLogsCache.clear()
+        InstituteRepository.localStaffCache.clear()
+        InstituteRepository.localGuardiansCache.clear()
+        InstituteRepository.localCredentialsCache.clear()
         _uiState.update {
             it.copy(
+                activePortalRole = PortalRole.ADMIN,
+                isLockedByBiometric = false,
+                isAuthenticating = false,
+                pendingAdminSetupUsername = null,
+                isAiStreaming = false,
+                currentAiStreamText = "",
+                raspReport = null,
                 currentUser = null,
                 userProfile = null,
                 mfaChallengePending = false,
@@ -1476,6 +1547,28 @@ class InstituteViewModel(
                 teacherAttendance = emptyList(),
                 fees = emptyList(),
                 payroll = emptyList(),
+                staff = emptyList(),
+                exams = emptyList(),
+                examResults = emptyList(),
+                certificates = emptyList(),
+                guardians = emptyList(),
+                courses = emptyList(),
+                enquiries = emptyList(),
+                sessions = emptyList(),
+                ledger = emptyList(),
+                materials = emptyList(),
+                announcements = emptyList(),
+                liveClasses = emptyList(),
+                aiLogs = emptyList(),
+                assets = emptyList(),
+                tickets = emptyList(),
+                auditLogs = emptyList(),
+                backupsAndConfigs = emptyList(),
+                upiTransactions = emptyList(),
+                studentFeesLedger = emptyList(),
+                instituteAuditLogs = emptyList(),
+                cachedTimetable = emptyList(),
+                queuedOfflineAttendance = emptyList(),
                 statusMessage = reasonMessage?.takeIf { msg -> msg.isNotBlank() }
                     ?: "Signed out of Waqar Computer Institute"
             )
@@ -1512,24 +1605,32 @@ class InstituteViewModel(
         val uid = currentActorUid() ?: return
         val cleanStudentPass = studentPassword.trim()
         val cleanParentPass = parentPassword.trim()
-        if (cleanStudentPass.isNotEmpty() && cleanStudentPass.length < 6) {
+        if (cleanStudentPass.isNotEmpty() && !isStrongProvisioningPassword(cleanStudentPass)) {
             _uiState.update {
                 it.copy(
                     provisioningStatus = ProvisioningStatus.FAILED,
-                    provisioningMessage = "Student password must be at least 6 characters."
+                    provisioningMessage = "Student passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol."
                 )
             }
-            postMessage("Student password must be at least 6 characters.")
+            postMessage("Student passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol.")
             return
         }
-        if (cleanParentPass.isNotEmpty() && cleanParentPass.length < 6) {
+        if (existingId == null && studentUsername.isNotBlank() && cleanStudentPass.isBlank()) {
+            postMessage("Enter a strong student password to provision the requested login.")
+            return
+        }
+        if (cleanParentPass.isNotEmpty() && !isStrongProvisioningPassword(cleanParentPass)) {
             _uiState.update {
                 it.copy(
                     provisioningStatus = ProvisioningStatus.FAILED,
-                    provisioningMessage = "Parent password must be at least 6 characters."
+                    provisioningMessage = "Parent passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol."
                 )
             }
-            postMessage("Parent password must be at least 6 characters.")
+            postMessage("Parent passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol.")
+            return
+        }
+        if (existingId == null && parentUsername.isNotBlank() && cleanParentPass.isBlank()) {
+            postMessage("Enter a strong parent password to provision the requested login.")
             return
         }
         val photoValidation = com.example.security.EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri(photoUri)
@@ -1596,8 +1697,8 @@ class InstituteViewModel(
                 val effectiveStudentUsername = studentUsername.trim().ifBlank {
                     record.fullName.trim().lowercase().replace(Regex("[^a-z0-9]"), "") + "_wci"
                 }.lowercase()
-                val effectiveStudentPass = if (existingId == null && cleanStudentPass.isBlank()) "student123" else cleanStudentPass
-                if (effectiveStudentUsername.length >= 3 && effectiveStudentPass.length >= 6) {
+                val effectiveStudentPass = cleanStudentPass
+                if (effectiveStudentUsername.length >= 3 && effectiveStudentPass.isNotBlank()) {
                     val cred = authServiceProvider.provisionOrUpdateCredential(
                         username = effectiveStudentUsername,
                         rawPasswordChars = effectiveStudentPass.toCharArray(),
@@ -1612,11 +1713,13 @@ class InstituteViewModel(
                 }
 
                 // 3. Provision Parent Portal Username & Password only when supplied
-                val effectiveParentUsername = parentUsername.trim().ifBlank {
-                    "parent_" + (record.guardianName.ifBlank { record.fullName })
-                        .trim().lowercase().replace(Regex("[^a-z0-9]"), "")
-                }.lowercase()
-                if (effectiveParentUsername.length >= 3 && cleanParentPass.length >= 6) {
+                val effectiveParentUsername = if (cleanParentPass.isNotBlank()) {
+                    parentUsername.trim().ifBlank {
+                        "parent_" + (record.guardianName.ifBlank { record.fullName })
+                            .trim().lowercase().replace(Regex("[^a-z0-9]"), "")
+                    }.lowercase()
+                } else ""
+                if (effectiveParentUsername.length >= 3 && cleanParentPass.isNotBlank()) {
                     val pCred = authServiceProvider.provisionOrUpdateCredential(
                         username = effectiveParentUsername,
                         rawPasswordChars = cleanParentPass.toCharArray(),
@@ -2250,14 +2353,15 @@ class InstituteViewModel(
         biometricActionSignatureHex: String = ""
     ) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (txn.status.uppercase() in setOf("VERIFIED_PAID", "APPROVED")) {
+            postMessage("UPI transaction ${txn.utr_number} is already approved")
+            return
+        }
         val adminUid = currentActorUid() ?: "admin_root"
         val approvedTxn = txn.copy(
             status = "VERIFIED_PAID",
             verified_by_uid = adminUid
         )
-        ZeroFeeUpiPaymentEngine.localUpiTransactionsCache[approvedTxn.id] = approvedTxn
-        rawUpiTransactions = listOf(approvedTxn) + rawUpiTransactions.filterNot { it.id == approvedTxn.id }
-
         // Update StudentRecord paidFeePaise
         val targetStudent = (InstituteRepository.localStudentsCache.values + rawStudents)
             .firstOrNull {
@@ -2269,10 +2373,6 @@ class InstituteViewModel(
         val updatedStudent = targetStudent?.let { stu ->
             val newPaid = (stu.paidFeePaise + txn.amount_paise).coerceAtMost(stu.totalFeePaise.coerceAtLeast(stu.paidFeePaise + txn.amount_paise))
             stu.copy(paidFeePaise = newPaid)
-        }
-        if (updatedStudent != null) {
-            InstituteRepository.localStudentsCache[updatedStudent.id] = updatedStudent
-            rawStudents = listOf(updatedStudent) + rawStudents.filterNot { it.id == updatedStudent.id }
         }
 
         // Update StudentFeesLedgerRecord
@@ -2303,10 +2403,6 @@ class InstituteViewModel(
                 updatedAt = System.currentTimeMillis()
             )
         }
-        if (updatedLedger != null) {
-            ZeroFeeUpiPaymentEngine.localStudentFeesLedgerCache[updatedLedger.student_id] = updatedLedger
-            rawStudentFeesLedger = listOf(updatedLedger) + rawStudentFeesLedger.filterNot { it.student_id == updatedLedger.student_id }
-        }
 
         // Generate Official GST Fee Receipt
         val receiptNo = "WCI-UPI-${txn.utr_number.takeLast(6).ifBlank { "1001" }}"
@@ -2328,23 +2424,36 @@ class InstituteViewModel(
             ownerUid = adminUid,
             createdAt = Timestamp(Date(System.currentTimeMillis() - 1000))
         )
-        rawFees = listOf(feeInvoice) + rawFees.filterNot { it.id == feeInvoice.id }
-        recomputeRoleScopedData()
-
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching {
+            try {
+                withContext(Dispatchers.IO) {
                     val db = repository.firestoreDb()
-                    db.collection("upi_transactions").document(approvedTxn.id)
-                        .set(approvedTxn.toFirestoreMap())
-                    if (updatedStudent != null) {
-                        repository.saveStudent(updatedStudent)
-                    }
-                    if (updatedLedger != null) {
-                        db.collection("student_fees_ledger").document(updatedLedger.student_id)
-                            .set(updatedLedger.toFirestoreMap())
-                    }
-                    repository.saveFeeInvoice(feeInvoice)
+                    db.runTransaction { transaction ->
+                        val upiRef = db.collection("upi_transactions").document(approvedTxn.id)
+                        val existing = transaction.get(upiRef)
+                        val persistedStatus = existing.getString("status")?.uppercase().orEmpty()
+                        if (persistedStatus in setOf("VERIFIED_PAID", "APPROVED")) {
+                            throw IllegalStateException("UPI transaction ${txn.utr_number} was already approved")
+                        }
+                        transaction.set(upiRef, approvedTxn.toFirestoreMap())
+                        updatedStudent?.let {
+                            transaction.set(
+                                db.collection("students").document(it.id),
+                                it.toMap()
+                            )
+                        }
+                        updatedLedger?.let {
+                            transaction.set(
+                                db.collection("student_fees_ledger").document(it.student_id),
+                                it.toFirestoreMap()
+                            )
+                        }
+                        transaction.set(
+                            db.collection("fees").document(feeInvoice.id),
+                            feeInvoice.toMap()
+                        )
+                    }.await()
+
                     ZeroFeeUpiPaymentEngine.logAuditEventInternal(
                         context = appContext,
                         actorUid = adminUid,
@@ -2372,16 +2481,32 @@ class InstituteViewModel(
                         biometricSignatureHex = biometricActionSignatureHex
                     )
                 }
+
+                ZeroFeeUpiPaymentEngine.localUpiTransactionsCache[approvedTxn.id] = approvedTxn
+                rawUpiTransactions = listOf(approvedTxn) + rawUpiTransactions.filterNot { it.id == approvedTxn.id }
+                if (updatedStudent != null) {
+                    InstituteRepository.localStudentsCache[updatedStudent.id] = updatedStudent
+                    rawStudents = listOf(updatedStudent) + rawStudents.filterNot { it.id == updatedStudent.id }
+                }
+                if (updatedLedger != null) {
+                    ZeroFeeUpiPaymentEngine.localStudentFeesLedgerCache[updatedLedger.student_id] = updatedLedger
+                    rawStudentFeesLedger = listOf(updatedLedger) + rawStudentFeesLedger.filterNot { it.student_id == updatedLedger.student_id }
+                }
+                rawFees = listOf(feeInvoice) + rawFees.filterNot { it.id == feeInvoice.id }
+                recomputeRoleScopedData()
+
+                recordAudit(
+                    action = "APPROVE_UPI_PAYMENT",
+                    module = "M08_FEES",
+                    targetId = txn.id,
+                    severity = "INFO",
+                    details = "1-Tap Confirmed UPI UTR ${txn.utr_number} (₹${txn.amount_paise / 100}) for ${txn.student_name}" +
+                        if (biometricActionSignatureHex.isNotBlank()) " [BioSig:${biometricActionSignatureHex.take(16)}]" else ""
+                )
+                postMessage("Verified UTR ${txn.utr_number} • Credited ₹${txn.amount_paise / 100} & Generated Receipt $receiptNo ✓")
+            } catch (error: Exception) {
+                postMessage("UPI approval failed: ${error.localizedMessage ?: "Firestore persistence rejected the update"}")
             }
-            recordAudit(
-                action = "APPROVE_UPI_PAYMENT",
-                module = "M08_FEES",
-                targetId = txn.id,
-                severity = "INFO",
-                details = "1-Tap Confirmed UPI UTR ${txn.utr_number} (₹${txn.amount_paise / 100}) for ${txn.student_name}" +
-                    if (biometricActionSignatureHex.isNotBlank()) " [BioSig:${biometricActionSignatureHex.take(16)}]" else ""
-            )
-            postMessage("Verified UTR ${txn.utr_number} • Credited ₹${txn.amount_paise / 100} & Generated Receipt $receiptNo ✓")
         }
     }
 
@@ -2901,17 +3026,17 @@ class InstituteViewModel(
     ) {
         if (!ensureActiveSessionOrSignOut()) return
         val uid = currentActorUid() ?: return
-        val cleanTeacherPass = teacherPassword.trim().ifBlank {
-            if (existingId == null) "teacher123" else ""
-        }
-        if (existingId != null && cleanTeacherPass.isNotEmpty() && cleanTeacherPass.length < 6) {
+        val cleanTeacherPass = teacherPassword.trim()
+        if ((existingId == null && !isStrongProvisioningPassword(cleanTeacherPass)) ||
+            (existingId != null && cleanTeacherPass.isNotEmpty() && !isStrongProvisioningPassword(cleanTeacherPass))
+        ) {
             _uiState.update {
                 it.copy(
                     provisioningStatus = ProvisioningStatus.FAILED,
-                    provisioningMessage = "New password must be at least 6 characters (or leave blank to keep existing)."
+                    provisioningMessage = "New passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol (or leave blank to keep existing)."
                 )
             }
-            postMessage("New password must be at least 6 characters.")
+            postMessage("Use a 10+ character password with upper/lowercase, a number, and a symbol.")
             return
         }
         val staffPhotoValidation = com.example.security.EnterpriseInputUploadValidator.validatePhotoOrAttachmentUri(photoUri)
@@ -2962,7 +3087,7 @@ class InstituteViewModel(
             }
             runCatching {
                 // 1. Provision Teacher Portal Login Credentials
-                if (effectiveTeacherUsername.length >= 3 && cleanTeacherPass.length >= 6) {
+                if (effectiveTeacherUsername.length >= 3 && cleanTeacherPass.isNotBlank()) {
                     val cred = authServiceProvider.provisionOrUpdateCredential(
                         username = effectiveTeacherUsername,
                         rawPasswordChars = cleanTeacherPass.toCharArray(),
@@ -3069,14 +3194,14 @@ class InstituteViewModel(
         if (!ensureActiveSessionOrSignOut()) return
         val uid = currentActorUid() ?: return
         val cleanParentPass = parentPassword.trim()
-        if (cleanParentPass.length < 6) {
+        if (!isStrongProvisioningPassword(cleanParentPass)) {
             _uiState.update {
                 it.copy(
                     provisioningStatus = ProvisioningStatus.FAILED,
-                    provisioningMessage = "Parent login password must be at least 6 characters."
+                    provisioningMessage = "Parent passwords must be at least 10 characters and include upper/lowercase, a number, and a symbol."
                 )
             }
-            postMessage("Parent login password must be at least 6 characters.")
+            postMessage("Use a 10+ character password with upper/lowercase, a number, and a symbol.")
             return
         }
 
@@ -3113,7 +3238,7 @@ class InstituteViewModel(
                 )
             }
             runCatching {
-                if (effectiveParentUsername.length >= 3) {
+                if (effectiveParentUsername.length >= 3 && isStrongProvisioningPassword(cleanParentPass)) {
                     val cred = authServiceProvider.provisionOrUpdateCredential(
                         username = effectiveParentUsername,
                         rawPasswordChars = cleanParentPass.toCharArray(),
@@ -3611,6 +3736,10 @@ class InstituteViewModel(
         session: String,
         gst: String
     ) {
+        if (_uiState.value.activePortalRole != PortalRole.ADMIN) {
+            postMessage("Only an administrator can change institute branding or tax settings.")
+            return
+        }
         val uid = currentActorUid() ?: return
         viewModelScope.launch {
             prefsManager.updateInstituteBranding(name, tagline, branch, session, gst)
