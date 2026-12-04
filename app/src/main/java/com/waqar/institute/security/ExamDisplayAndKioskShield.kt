@@ -3,6 +3,9 @@ package com.waqar.institute.security
 import android.app.Activity
 import android.content.Context
 import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Display
 
 /**
@@ -23,11 +26,29 @@ object ExamDisplayAndKioskShield {
         }
     }
 
+    fun isMultiWindowOrPipActive(activity: Activity): Boolean {
+        val multiWindow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching { activity.isInMultiWindowMode }.getOrDefault(false)
+        } else {
+            false
+        }
+        val pip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { activity.isInPictureInPictureMode }.getOrDefault(false)
+        } else {
+            false
+        }
+        return multiWindow || pip
+    }
+
     fun engageExamKioskAndDisplayWatchdog(
         activity: Activity,
         onExternalDisplayDetected: (String) -> Unit
     ) {
+        runCatching { com.example.security.PreExamSecurityGate.scrubSystemClipboard(activity) }
         runCatching { activity.startLockTask() }
+        if (isMultiWindowOrPipActive(activity)) {
+            onExternalDisplayDetected("Split-screen / Picture-in-Picture mode is blocked during exams.")
+        }
         val dm = activity.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
         // Unregister any stale listener before registering a fresh one
         displayListener?.let { old -> runCatching { dm.unregisterDisplayListener(old) } }
@@ -53,7 +74,7 @@ object ExamDisplayAndKioskShield {
             }
         }
         displayListener = listener
-        runCatching { dm.registerDisplayListener(listener, null) }
+        runCatching { dm.registerDisplayListener(listener, Handler(Looper.getMainLooper())) }
     }
 
     fun releaseExamKioskAndDisplayWatchdog(activity: Activity) {

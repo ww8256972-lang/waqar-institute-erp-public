@@ -18,6 +18,7 @@
         <domain includeSubdomains="true">firestore.googleapis.com</domain>
         <domain includeSubdomains="true">identitytoolkit.googleapis.com</domain>
         <domain includeSubdomains="true">securetoken.googleapis.com</domain>
+        <domain includeSubdomains="true">cloudfunctions.net</domain>
         <certificateTransparency enabled="true" />
         <pin-set expiration="2028-12-31">
             <pin digest="SHA-256">hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc=</pin>

@@ -1,5 +1,6 @@
 package quantum_physical_shield
 
+import android.os.Build
 import android.view.MotionEvent
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -53,7 +54,10 @@ object KolmogorovTouchTopology {
 
     fun evaluateTouchSample(sample: TouchKinematicSample): KolmogorovVerdict {
         val obscured = (sample.motionFlags and MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0 ||
-            (sample.motionFlags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                (sample.motionFlags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                (sample.motionFlags and 0x800) != 0)
         if (obscured) {
             return KolmogorovVerdict(
                 splineActivationScore = 0.0,

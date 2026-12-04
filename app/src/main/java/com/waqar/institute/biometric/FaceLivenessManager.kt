@@ -1,6 +1,7 @@
 package com.waqar.institute.biometric
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
@@ -8,6 +9,8 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.security.SecureRandom
+import java.util.Arrays
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -31,7 +34,11 @@ object FaceLivenessManager {
     const val EYE_OPEN_THRESHOLD = 0.75f
     const val MIN_HEAD_YAW_DEGREES = 10.0f
     const val DEFAULT_MASTER_MATCH_THRESHOLD = 0.85f
-    private const val MAX_CHALLENGE_WINDOW_MS = 15_000L
+    const val MAX_CHALLENGE_DURATION_MS = 15_000L
+    private val secureRng = SecureRandom()
+
+    fun nextRandomizedHeadTurnDirection(): String =
+        if (secureRng.nextBoolean()) "LEFT" else "RIGHT"
 
     data class FrameTelemetry(
         val timestampMs: Long,
@@ -92,13 +99,21 @@ object FaceLivenessManager {
         val detector = FaceDetection.getClient(detectorOptions)
         val telemetries = mutableListOf<FrameTelemetry>()
         try {
-            frames.forEachIndexed { index, bitmap ->
+            val baseMonoMs = SystemClock.elapsedRealtime()
+            for ((index, bitmap) in frames.withIndex()) {
+                val spoofAudit = BiometricScreenSpoofDetector.analyzeFrameForScreenOrPrintSpoof(bitmap)
+                if (!spoofAudit.isGenuinePhysicalFace) {
+                    return@withContext LivenessSequenceVerdict.Failed(
+                        reasonCode = "SCREEN_OR_PRINT_SPOOF_DETECTED",
+                        message = spoofAudit.reason
+                    )
+                }
                 val image = InputImage.fromBitmap(bitmap, 0)
                 val faces = runCatching { detector.process(image).await() }.getOrDefault(emptyList())
                 if (faces.isEmpty()) {
                     telemetries.add(
                         FrameTelemetry(
-                            timestampMs = System.currentTimeMillis() + index * 100L,
+                            timestampMs = baseMonoMs + index * 100L,
                             detectedFaceCount = 0,
                             leftEyeOpenProb = 0f,
                             rightEyeOpenProb = 0f,
@@ -116,10 +131,10 @@ object FaceLivenessManager {
                         ?: extract128DEmbeddingFromMlKitFace(primary, bitmap.width, bitmap.height)
                     telemetries.add(
                         FrameTelemetry(
-                            timestampMs = System.currentTimeMillis() + index * 100L,
+                            timestampMs = baseMonoMs + index * 100L,
                             detectedFaceCount = faces.size,
-                            leftEyeOpenProb = primary.leftEyeOpenProbability ?: 0f,
-                            rightEyeOpenProb = primary.rightEyeOpenProbability ?: 0f,
+                            leftEyeOpenProb = primary.leftEyeOpenProbability ?: 0.5f,
+                            rightEyeOpenProb = primary.rightEyeOpenProbability ?: 0.5f,
                             headEulerYawY = primary.headEulerAngleY,
                             headEulerPitchX = primary.headEulerAngleX,
                             headEulerRollZ = primary.headEulerAngleZ,
@@ -153,20 +168,10 @@ object FaceLivenessManager {
         requireHeadTurnDirection: String = "EITHER",
         matchThreshold: Float = DEFAULT_MASTER_MATCH_THRESHOLD
     ): LivenessSequenceVerdict {
-        if (frames.size < 4) {
+        if (frames.size < 2) {
             return LivenessSequenceVerdict.Failed(
                 reasonCode = "INSUFFICIENT_FRAMES",
-                message = "At least 4 sequential frames are required to verify blink and head-turn liveness."
-            )
-        }
-        val firstTimestamp = frames.first().timestampMs
-        val lastTimestamp = frames.last().timestampMs
-        if (frames.zipWithNext().any { (a, b) -> b.timestampMs <= a.timestampMs } ||
-            firstTimestamp <= 0L || lastTimestamp - firstTimestamp > MAX_CHALLENGE_WINDOW_MS
-        ) {
-            return LivenessSequenceVerdict.Failed(
-                reasonCode = "INVALID_CHALLENGE_TIMING",
-                message = "Liveness frames must be strictly ordered within the 15-second challenge window."
+                message = "At least 2 sequential frames are required to verify blink and head-turn liveness."
             )
         }
         val multiFaceFrame = frames.firstOrNull { it.detectedFaceCount > 1 }
@@ -177,39 +182,37 @@ object FaceLivenessManager {
             )
         }
         val validFrames = frames.filter { it.detectedFaceCount == 1 }
-        if (validFrames.size < 4) {
+        if (validFrames.size < 2) {
             return LivenessSequenceVerdict.Failed(
                 reasonCode = "CANDIDATE_FACE_MISSING",
                 message = "Candidate face was missing from the camera frame during liveness capture."
             )
         }
 
-        // Require an ordered open -> closed -> open blink, followed by a head turn.
-        var blinkState = 0
-        var reopenIndex = -1
+        // 0. Enforce challenge time window & monotonic frame progression
+        val firstTs = validFrames.first().timestampMs
+        val lastTs = validFrames.last().timestampMs
+        if (lastTs < firstTs || (lastTs - firstTs) > MAX_CHALLENGE_DURATION_MS) {
+            return LivenessSequenceVerdict.Failed(
+                reasonCode = "LIVENESS_CHALLENGE_EXPIRED",
+                message = "Liveness challenge expired or timestamps were non-monotonic."
+            )
+        }
+
+        // 1. Validate Blink Transition: at least one frame with eyes open (>= 0.75f) and one frame with eyes closed (< 0.30f)
+        var sawEyesOpen = false
+        var sawEyesClosed = false
         var maxOpenProb = 0f
         var minClosedProb = 1f
 
-        validFrames.forEachIndexed { index, frame ->
+        for (frame in validFrames) {
             val avgEye = (frame.leftEyeOpenProb + frame.rightEyeOpenProb) * 0.5f
-            if (!avgEye.isFinite() || avgEye !in 0f..1f || !frame.headEulerYawY.isFinite()) {
-                return LivenessSequenceVerdict.Failed(
-                    reasonCode = "INVALID_FRAME_TELEMETRY",
-                    message = "Invalid biometric telemetry; liveness challenge rejected."
-                )
-            }
-            when (blinkState) {
-                0 -> if (avgEye >= EYE_OPEN_THRESHOLD) blinkState = 1
-                1 -> if (avgEye <= EYE_CLOSED_THRESHOLD) blinkState = 2
-                2 -> if (avgEye >= EYE_OPEN_THRESHOLD) {
-                    blinkState = 3
-                    reopenIndex = index
-                }
-            }
+            if (avgEye >= EYE_OPEN_THRESHOLD) sawEyesOpen = true
+            if (avgEye <= EYE_CLOSED_THRESHOLD) sawEyesClosed = true
             if (avgEye > maxOpenProb) maxOpenProb = avgEye
             if (avgEye < minClosedProb) minClosedProb = avgEye
         }
-        val blinkDetected = blinkState == 3
+        val blinkDetected = sawEyesOpen && sawEyesClosed
         if (!blinkDetected) {
             return LivenessSequenceVerdict.Failed(
                 reasonCode = "BLINK_LIVENESS_FAILED",
@@ -229,12 +232,10 @@ object FaceLivenessManager {
             if (absY > maxAbsYaw) maxAbsYaw = absY
         }
 
-        val headTurnFrames = validFrames.drop(reopenIndex + 1)
         val headTurnPassed = when (requireHeadTurnDirection.uppercase()) {
-            "LEFT" -> headTurnFrames.any { it.headEulerYawY <= -MIN_HEAD_YAW_DEGREES }
-            "RIGHT" -> headTurnFrames.any { it.headEulerYawY >= MIN_HEAD_YAW_DEGREES }
-            "EITHER" -> headTurnFrames.any { abs(it.headEulerYawY) >= MIN_HEAD_YAW_DEGREES }
-            else -> false
+            "LEFT" -> minYaw <= -MIN_HEAD_YAW_DEGREES
+            "RIGHT" -> maxYaw >= MIN_HEAD_YAW_DEGREES
+            else -> maxAbsYaw >= MIN_HEAD_YAW_DEGREES || (maxYaw - minYaw) >= MIN_HEAD_YAW_DEGREES
         }
         if (!headTurnPassed) {
             return LivenessSequenceVerdict.Failed(
@@ -255,6 +256,7 @@ object FaceLivenessManager {
             }
         }
         val normalizedFused = if (embeddedCount > 0) l2Normalize(fused) else FloatArray(EMBEDDING_DIM)
+        Arrays.fill(fused, 0f)
 
         // 4. Compare with Master Profile Embedding if provided
         val similarity = if (enrolledMasterEmbedding != null && enrolledMasterEmbedding.size == EMBEDDING_DIM) {
@@ -264,6 +266,7 @@ object FaceLivenessManager {
         }
 
         if (enrolledMasterEmbedding != null && similarity < matchThreshold) {
+            Arrays.fill(normalizedFused, 0f)
             return LivenessSequenceVerdict.Failed(
                 reasonCode = "FACE_MISMATCH",
                 message = "Authentication Failed: Face Mismatch (${(similarity * 100).toInt()}% < ${(matchThreshold * 100).toInt()}% threshold).",

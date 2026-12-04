@@ -176,7 +176,7 @@ class SecurityHardeningVerificationTest {
     @Test
     fun binaryVirtualizationBridge_verifiesValidPayloadAndRejectsEmpty() {
         assertFalse(BinaryVirtualizationBridge.verifyCriticalPayloadInVm(ByteArray(0)))
-        assertTrue(BinaryVirtualizationBridge.verifySessionBinding("admin_1", "ADMIN", "nonce_abc123"))
+        assertFalse("Fail-closed when native integrity library is not loaded", BinaryVirtualizationBridge.verifySessionBinding("admin_1", "ADMIN", "nonce_abc123"))
         assertEquals(
             """{"a":1,"b":2}""",
             ServerAuditHashChainClient.canonicalizeJsonValue(mapOf("b" to 2, "a" to 1))

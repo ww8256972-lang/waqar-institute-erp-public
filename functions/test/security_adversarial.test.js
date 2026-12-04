@@ -336,3 +336,21 @@ test('derivePortalAuthSecret and toPortalAuthEmail match Android client derivati
   assert.equal(secret1, secret2);
   assert.notEqual(secret1, P.derivePortalAuthSecret('WrongPass@2026'));
 });
+
+test('validateFirstRunAdminInput: accepts 8-digit username/password and legacy names, rejects weak/invalid input', () => {
+  assert.equal(typeof P.validateFirstRunAdminInput, 'function', 'missing _pure.validateFirstRunAdminInput');
+
+  const eightDigit = P.validateFirstRunAdminInput({ username: ' 12345678 ', password: ' 87654321 ' });
+  assert.equal(eightDigit.ok, true);
+  assert.equal(eightDigit.cleanUsername, '12345678');
+  assert.equal(eightDigit.rawPassword, '87654321');
+
+  const legacy = P.validateFirstRunAdminInput({ username: 'Waqar', password: 'StrongPassword1' });
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.cleanUsername, 'waqar');
+
+  assert.equal(P.validateFirstRunAdminInput({ username: '12', password: '87654321' }).ok, false);
+  assert.equal(P.validateFirstRunAdminInput({ username: 'bad user!', password: '87654321' }).ok, false);
+  assert.equal(P.validateFirstRunAdminInput({ username: '12345678', password: '1234567' }).ok, false);
+  assert.equal(P.validateFirstRunAdminInput({ username: '', password: '' }).ok, false);
+});

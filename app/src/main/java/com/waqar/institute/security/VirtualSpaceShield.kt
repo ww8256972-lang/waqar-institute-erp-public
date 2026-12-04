@@ -71,10 +71,11 @@ object VirtualSpaceShield {
             )
         }
 
-        // 3. Check if the path contains another package name before our own package name
+        // 3. Verify canonical Android app sandbox path structure (allows primary user 0 & work profiles,
+        //    blocks any nested cloner/container directories regardless of host package name)
         val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-        val expectedDataTail = "/$pkgName/files"
-        if (!isRobolectric && !filesDirPath.endsWith(expectedDataTail)) {
+        val standardSandboxRegex = Regex("^/data/(?:user/\\d+|data)/" + Regex.escape(pkgName) + "/files$")
+        if (!isRobolectric && !standardSandboxRegex.matches(filesDirPath)) {
             return VirtualSpaceVerdict(
                 isClonedOrVirtualized = true,
                 canonicalDataDir = filesDirPath,

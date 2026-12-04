@@ -48,8 +48,14 @@ object DeviceRevocationGuard {
             val revokedAtMs: Long = 0L
         ) : DeviceLockdownState()
 
-        data class RevocationLookupUnverified(
-            val reason: String
+        /**
+         * FAIL-CLOSED / restricted state: revocation cannot be verified because the
+         * device fingerprint is missing OR the revocation lookup failed / timed out.
+         * NOT `Allowed`. Sensitive actions should be restricted.
+         */
+        data class RevocationUnverified(
+            val reason: String,
+            val deviceFingerprint: String = ""
         ) : DeviceLockdownState()
     }
 
@@ -94,9 +100,38 @@ object DeviceRevocationGuard {
     }
 
     private const val ALLOWED_RECHECK_COOLDOWN_MS = 30_000L
+    private const val PREF_KEY_DEVICE_REVOKED = "wci_device_revoked_persisted_v1"
+    private const val PREF_KEY_DEVICE_REVOKED_REASON = "wci_device_revoked_reason_v1"
+    private const val PREF_KEY_DEVICE_REVOKED_AT_MS = "wci_device_revoked_at_ms_v1"
+    private const val PREF_KEY_DEVICE_REVOKED_FP = "wci_device_revoked_fp_v1"
 
     @Volatile
     private var lastAllowedCheckEpochMs: Long = 0L
+
+    private fun readPersistedRevocation(context: Context): DeviceLockdownState.DeviceRevoked? {
+        return runCatching {
+            val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+            if (!prefs.getBoolean(PREF_KEY_DEVICE_REVOKED, false)) return@runCatching null
+            DeviceLockdownState.DeviceRevoked(
+                deviceFingerprint = prefs.getString(PREF_KEY_DEVICE_REVOKED_FP, "").orEmpty(),
+                reason = prefs.getString(PREF_KEY_DEVICE_REVOKED_REASON, null)
+                    ?: "This device has been revoked by the Institute Administrator.",
+                revokedAtMs = prefs.getLong(PREF_KEY_DEVICE_REVOKED_AT_MS, 0L)
+            )
+        }.getOrNull()
+    }
+
+    private fun persistRevocation(context: Context, state: DeviceLockdownState.DeviceRevoked) {
+        runCatching {
+            com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+                .edit()
+                .putBoolean(PREF_KEY_DEVICE_REVOKED, true)
+                .putString(PREF_KEY_DEVICE_REVOKED_FP, state.deviceFingerprint)
+                .putString(PREF_KEY_DEVICE_REVOKED_REASON, state.reason)
+                .putLong(PREF_KEY_DEVICE_REVOKED_AT_MS, state.revokedAtMs)
+                .commit()
+        }
+    }
 
     /**
      * Runs both Remote Config `min_supported_version_code` check and Firestore `/revoked_devices/{fp}`
@@ -106,6 +141,14 @@ object DeviceRevocationGuard {
         val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         if (isRobolectric) {
             return@withContext _lockdownState.value
+        }
+
+        readPersistedRevocation(context)?.let { persistedRevoked ->
+            runCatching { FirebaseAuth.getInstance().signOut() }
+            runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
+            runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
+            _lockdownState.value = persistedRevoked
+            return@withContext persistedRevoked
         }
 
         val nowMs = System.currentTimeMillis()
@@ -138,16 +181,20 @@ object DeviceRevocationGuard {
             SessionFingerprintManager.captureCurrentDeviceFingerprint(context.applicationContext ?: context)
         }.getOrDefault("")
 
+        // FAIL CLOSED: a missing device fingerprint must NOT silently transition to Allowed.
+        if (deviceFp.isBlank()) {
+            val restricted = DeviceLockdownState.RevocationUnverified(
+                reason = "Device fingerprint unavailable; device revocation cannot be verified.",
+                deviceFingerprint = ""
+            )
+            _lockdownState.value = restricted
+            return@withContext restricted
+        }
+
         if (currentUser != null) {
-            if (deviceFp.isBlank()) {
-                val restricted = DeviceLockdownState.RevocationLookupUnverified(
-                    reason = "Device identity could not be established. Restart on a supported device or sign in again."
-                )
-                _lockdownState.value = restricted
-                return@withContext restricted
-            }
             val safeFp = deviceFp.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(120)
-            val lookup = runCatching {
+            // FAIL CLOSED: distinguish "not revoked" from "lookup failed / timed out".
+            val lookup: RevocationLookup = try {
                 withTimeoutOrNull(3_500L) {
                     val snap = InstituteRepository.getConfiguredFirestore()
                         .collection("revoked_devices")
@@ -158,34 +205,60 @@ object DeviceRevocationGuard {
                         val reason = snap.getString("reason")
                             ?: "Device access was revoked by the Institute Administrator."
                         val updatedMs = snap.getLong("updatedAtMs") ?: System.currentTimeMillis()
-                        runCatching { FirebaseAuth.getInstance().signOut() }
-                        DeviceLockdownState.DeviceRevoked(
+                        RevocationLookup.Revoked(
                             deviceFingerprint = safeFp,
                             reason = reason,
                             revokedAtMs = updatedMs
                         )
                     } else {
-                        null
+                        RevocationLookup.NotRevoked
                     }
-                }
-            }.getOrNull()
-
-            if (lookup == null) {
-                val restricted = DeviceLockdownState.RevocationLookupUnverified(
-                    reason = "Revocation status could not be verified due to a timeout or lookup failure."
-                )
-                _lockdownState.value = restricted
-                return@withContext restricted
+                } ?: RevocationLookup.Unavailable("Revocation lookup timed out.")
+            } catch (err: Throwable) {
+                Log.d(TAG, "Revocation lookup failed: ${err.localizedMessage}")
+                RevocationLookup.Unavailable(err.localizedMessage ?: "Revocation lookup failed.")
             }
-            if (lookup is DeviceLockdownState.DeviceRevoked) {
-                _lockdownState.value = lookup
-                return@withContext lookup
+
+            when (lookup) {
+                is RevocationLookup.Revoked -> {
+                    val revokedState = DeviceLockdownState.DeviceRevoked(
+                        deviceFingerprint = lookup.deviceFingerprint,
+                        reason = lookup.reason,
+                        revokedAtMs = lookup.revokedAtMs
+                    )
+                    persistRevocation(context, revokedState)
+                    runCatching { FirebaseAuth.getInstance().signOut() }
+                    runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
+                    runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
+                    _lockdownState.value = revokedState
+                    return@withContext revokedState
+                }
+                is RevocationLookup.Unavailable -> {
+                    // FAIL CLOSED: failed/timed-out revocation lookup must NOT silently transition to Allowed.
+                    val restricted = DeviceLockdownState.RevocationUnverified(
+                        reason = "Revocation check could not be completed: ${lookup.reason}",
+                        deviceFingerprint = safeFp
+                    )
+                    _lockdownState.value = restricted
+                    return@withContext restricted
+                }
+                RevocationLookup.NotRevoked -> Unit // verified not revoked; proceed
             }
         }
 
         lastAllowedCheckEpochMs = System.currentTimeMillis()
         _lockdownState.value = DeviceLockdownState.Allowed
         DeviceLockdownState.Allowed
+    }
+
+    private sealed class RevocationLookup {
+        data class Revoked(
+            val deviceFingerprint: String,
+            val reason: String,
+            val revokedAtMs: Long
+        ) : RevocationLookup()
+        data object NotRevoked : RevocationLookup()
+        data class Unavailable(val reason: String) : RevocationLookup()
     }
 
     /**

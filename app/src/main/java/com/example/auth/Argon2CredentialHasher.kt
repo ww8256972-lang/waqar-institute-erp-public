@@ -30,8 +30,16 @@ object Argon2CredentialHasher {
     const val WEB_PARITY_PBKDF2_ITERATIONS = 12_000
     private const val LEGACY_PBKDF2_BITS = 256
 
+    private const val MAX_CACHE_ENTRIES = 128
     private val secureRandom = SecureRandom()
     private val verifiedDigestCache = ConcurrentHashMap<String, Boolean>()
+
+    private fun cacheVerificationResult(key: String, matched: Boolean) {
+        if (verifiedDigestCache.size >= MAX_CACHE_ENTRIES) {
+            verifiedDigestCache.clear()
+        }
+        verifiedDigestCache[key] = matched
+    }
     private val urlSafeBase64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL)
 
     data class Argon2Digest(
@@ -67,7 +75,8 @@ object Argon2CredentialHasher {
             spec.clearPassword()
             val computedHex = hashBytes.joinToString("") { "%02x".format(it) }
             java.util.Arrays.fill(hashBytes, 0.toByte())
-            verifiedDigestCache[computeCacheKey(passwordChars, computedHex)] = true
+            java.util.Arrays.fill(saltBytes, 0.toByte())
+            cacheVerificationResult(computeCacheKey(passwordChars, computedHex), true)
             return Pbkdf2HexDigest(
                 hashHex = computedHex,
                 saltHex = cleanSaltHex,
@@ -123,7 +132,7 @@ object Argon2CredentialHasher {
             val hashB64 = urlSafeBase64.encode(output)
             java.util.Arrays.fill(output, 0.toByte())
             val formatted = "\$argon2id\$v=19\$m=$MEMORY_KB,t=$ITERATIONS,p=$PARALLELISM\$$saltB64\$$hashB64"
-            verifiedDigestCache[computeCacheKey(passwordChars, formatted)] = true
+            cacheVerificationResult(computeCacheKey(passwordChars, formatted), true)
             return Argon2Digest(encodedHash = formatted, saltBase64 = saltB64)
         } finally {
             java.util.Arrays.fill(passwordChars, '\u0000')
@@ -155,9 +164,12 @@ object Argon2CredentialHasher {
                     val kv = it.split('=')
                     kv[0] to kv.getOrElse(1) { "0" }.toIntOrNull()
                 }
-                val memoryKb = paramMap["m"] ?: MEMORY_KB
-                val iterations = paramMap["t"] ?: ITERATIONS
-                val parallelism = paramMap["p"] ?: PARALLELISM
+                val memoryKb = paramMap["m"] ?: return false
+                val iterations = paramMap["t"] ?: return false
+                val parallelism = paramMap["p"] ?: return false
+                if (memoryKb !in 1024..65_536 || iterations !in 1..20 || parallelism !in 1..8) {
+                    return false
+                }
 
                 val saltBytes = runCatching {
                     urlSafeBase64.decode(parts[3])
@@ -169,23 +181,28 @@ object Argon2CredentialHasher {
                 }.getOrNull() ?: return false
                 if (expectedHashBytes.size < 16) return false
 
-                val params = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
-                    .withVersion(Argon2Parameters.ARGON2_VERSION_13)
-                    .withMemoryAsKB(memoryKb)
-                    .withIterations(iterations)
-                    .withParallelism(parallelism)
-                    .withSalt(saltBytes)
-                    .build()
+                val matched = runCatching {
+                    val params = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+                        .withVersion(Argon2Parameters.ARGON2_VERSION_13)
+                        .withMemoryAsKB(memoryKb)
+                        .withIterations(iterations)
+                        .withParallelism(parallelism)
+                        .withSalt(saltBytes)
+                        .build()
 
-                val generator = Argon2BytesGenerator()
-                generator.init(params)
-                val candidateHashBytes = ByteArray(expectedHashBytes.size)
-                generator.generateBytes(passwordChars, candidateHashBytes)
-                params.clear()
+                    val generator = Argon2BytesGenerator()
+                    generator.init(params)
+                    val candidateHashBytes = ByteArray(expectedHashBytes.size)
+                    generator.generateBytes(passwordChars, candidateHashBytes)
+                    params.clear()
 
-                val matched = MessageDigest.isEqual(expectedHashBytes, candidateHashBytes)
-                java.util.Arrays.fill(candidateHashBytes, 0.toByte())
-                verifiedDigestCache[cacheKey] = matched
+                    val eq = MessageDigest.isEqual(expectedHashBytes, candidateHashBytes)
+                    java.util.Arrays.fill(candidateHashBytes, 0.toByte())
+                    eq
+                }.getOrDefault(false)
+                java.util.Arrays.fill(saltBytes, 0.toByte())
+                java.util.Arrays.fill(expectedHashBytes, 0.toByte())
+                cacheVerificationResult(cacheKey, matched)
                 return matched
             }
 
@@ -216,7 +233,7 @@ object Argon2CredentialHasher {
                         MessageDigest.isEqual(targetBytes, hashHex.toByteArray(Charsets.UTF_8))
                     }
                 }.getOrDefault(false)
-                verifiedDigestCache[cacheKey] = matched
+                cacheVerificationResult(cacheKey, matched)
                 return matched
             }
 

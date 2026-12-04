@@ -70,12 +70,17 @@ object EnterpriseRateLimiter {
         val message: String
     )
 
+    private const val MAX_TRACKED_BUCKETS = 4096
     private val memoryBuckets = ConcurrentHashMap<String, BucketState>()
     private val persistentFallbackStore = ConcurrentHashMap<String, String>()
     private val bucketLocks = ConcurrentHashMap<String, Any>()
 
-    private fun lockFor(bucketKey: String): Any =
-        bucketLocks.computeIfAbsent(bucketKey) { Any() }
+    private fun lockFor(bucketKey: String): Any {
+        if (bucketLocks.size >= MAX_TRACKED_BUCKETS) {
+            bucketLocks.clear()
+        }
+        return bucketLocks.computeIfAbsent(bucketKey) { Any() }
+    }
 
     fun normalizeIdentityKey(raw: String): String =
         raw.trim().lowercase().replace(Regex("[^a-z0-9_.\\-@:]"), "_").ifBlank { "anonymous" }
@@ -203,7 +208,7 @@ object EnterpriseRateLimiter {
         context: Context?,
         scope: RateLimitScope,
         identityKey: String,
-        nowEpochMs: Long = System.currentTimeMillis()
+        nowEpochMs: Long = getMonotonicTimeMs()
     ): RateLimitDecision {
         val bucketKey = buildBucketKey(scope, identityKey)
         val effectiveLimit = resolveEffectiveLimit(scope, bucketKey)
@@ -286,6 +291,10 @@ object EnterpriseRateLimiter {
     }
 
     private fun saveBucketState(prefs: SharedPreferences?, bucketKey: String, state: BucketState) {
+        if (memoryBuckets.size >= MAX_TRACKED_BUCKETS) {
+            val now = getMonotonicTimeMs()
+            memoryBuckets.entries.removeIf { it.value.blockedUntilEpochMs <= now && (now - it.value.windowStartEpochMs) > WINDOW_MS }
+        }
         memoryBuckets[bucketKey] = state
         val prefKey = PREF_KEY_PREFIX + bucketKey
         val serialized = state.serialize()

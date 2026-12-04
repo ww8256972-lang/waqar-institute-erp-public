@@ -39,7 +39,7 @@ object RecentAppsBlurController {
             )
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.setRecentsScreenshotEnabled(!enforceFlagSecure)
+            runCatching { activity.setRecentsScreenshotEnabled(!enforceFlagSecure) }
         }
     }
 
@@ -71,6 +71,7 @@ fun LifecyclePrivacyBlurContainer(
             }
             when (event) {
                 Lifecycle.Event.ON_RESUME -> isAppInBackgroundOrRecents = false
+                Lifecycle.Event.ON_PAUSE -> isAppInBackgroundOrRecents = true
                 Lifecycle.Event.ON_STOP -> {
                     isAppInBackgroundOrRecents = true
                     MemoryScrubberManager.scrubAllRegisteredBuffers()

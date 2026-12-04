@@ -279,7 +279,7 @@ object ServerAuditHashChainClient {
                 if (seq <= 0L || !validPreviousHash || !validCurrentHash) {
                     error("sealAuditChainEvent returned malformed 200 JSON: $raw")
                 }
-                SealedAuditBlock(
+                val sealed = SealedAuditBlock(
                     seq = seq,
                     previousHash = previousHash,
                     currentHash = currentHash,
@@ -288,6 +288,8 @@ object ServerAuditHashChainClient {
                     canonicalPayload = canonicalizeJsonValue(payload),
                     serverTimestampMs = json.optLong("serverTimestampMs", System.currentTimeMillis())
                 )
+                persistVerifiedChainHead(context, sealed.seq, sealed.currentHash)
+                sealed
             }
         }.onFailure { err ->
             Log.d(TAG, "Server audit hash-chain seal deferred: ${err.localizedMessage}")
@@ -364,17 +366,22 @@ object ServerAuditHashChainClient {
                 val brokenAt = if (json.has("brokenAtSeq") && !json.isNull("brokenAtSeq")) {
                     json.optLong("brokenAtSeq")
                 } else null
+                val regressedOrForked = valid && isChainHeadRegressedOrForked(context, headSeq, headHash)
+                val finalValid = valid && !regressedOrForked
+                if (finalValid) {
+                    persistVerifiedChainHead(context, headSeq, headHash)
+                }
                 ChainVerificationReport(
-                    valid = valid,
-                    statusLabel = if (valid) "VERIFIED" else "TAMPERED",
+                    valid = finalValid,
+                    statusLabel = if (finalValid) "VERIFIED" else "TAMPERED",
                     checkedCount = checked,
                     headSeq = headSeq,
                     headHash = headHash,
-                    brokenAtSeq = brokenAt,
-                    message = if (valid) {
-                        "VERIFIED ($checked server blocks • Head #$headSeq)"
-                    } else {
-                        "TAMPERED at sequence #${brokenAt ?: -1}"
+                    brokenAtSeq = brokenAt ?: if (regressedOrForked) headSeq else null,
+                    message = when {
+                        regressedOrForked -> "TAMPERED: Local chain head regression/fork detected at #$headSeq"
+                        finalValid -> "VERIFIED ($checked server blocks • Head #$headSeq)"
+                        else -> "TAMPERED at sequence #${brokenAt ?: -1}"
                     }
                 )
             }
@@ -413,5 +420,33 @@ object ServerAuditHashChainClient {
         }
         return com.example.BuildConfig.EXPECTED_RELEASE_CERT_SHA256
             .replace(":", "").trim().lowercase().takeIf { it.length == 64 }.orEmpty()
+    }
+
+    private fun persistVerifiedChainHead(context: Context?, seq: Long, hash: String) {
+        if (context == null || seq <= 0L || hash.isBlank()) return
+        runCatching {
+            val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+            val prevSeq = prefs.getLong("wci_audit_head_seq", 0L)
+            if (seq >= prevSeq) {
+                prefs.edit()
+                    .putLong("wci_audit_head_seq", seq)
+                    .putString("wci_audit_head_hash", hash)
+                    .commit()
+            }
+        }
+    }
+
+    private fun isChainHeadRegressedOrForked(context: Context?, seq: Long, hash: String): Boolean {
+        if (context == null) return false
+        return runCatching {
+            val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+            val prevSeq = prefs.getLong("wci_audit_head_seq", 0L)
+            val prevHash = prefs.getString("wci_audit_head_hash", null)
+            if (seq < prevSeq) return@runCatching true
+            if (seq == prevSeq && !prevHash.isNullOrBlank() && !prevHash.equals(hash, ignoreCase = true)) {
+                return@runCatching true
+            }
+            false
+        }.getOrDefault(false)
     }
 }

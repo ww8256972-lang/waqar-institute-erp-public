@@ -26,7 +26,23 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
--keepclassmembers class com.waqar.institute.security.NativeSecurityBridge {
+# Keep exact class names for RegisterNatives (FindClass) and JNI bridge classes
+-keep class com.example.security.NativeSecurityBridge {
+    native <methods>;
+}
+-keep class com.waqar.institute.security.NativeSecurityBridge {
+    native <methods>;
+}
+-keep class com.waqar.institute.security.BinaryVirtualizationBridge {
+    native <methods>;
+}
+-keep class com.waqar.institute.sandbox.MicroVmExamSandboxManager {
+    native <methods>;
+}
+-keep class com.waqar.institute.biometric.MobileFaceNetCosineMatcher {
+    native <methods>;
+}
+-keep class com.waqar.institute.ipc.** {
     native <methods>;
 }
 -keepclassmembers class com.waqar.institute.security.FridaShieldDetector {
@@ -38,6 +54,10 @@
 -keepclassmembers class com.waqar.institute.biometric.FaceBiometricVerificationEngine {
     native <methods>;
 }
+# AndroidX App Startup Initializer & Post-Quantum ML-KEM-768 module
+-keep class * implements androidx.startup.Initializer { *; }
+-keep class com.institute.security.SecurityInitializer { *; }
+-keep class com.institute.crypto.** { *; }
 -keep class com.waqar.institute.universal.WaqarUniversalAppBootstrapper { *; }
 -keep class io.agora.** { *; }
 -dontwarn io.agora.**

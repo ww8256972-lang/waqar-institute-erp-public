@@ -50,7 +50,17 @@ object GitHubOtaUpdater {
     )
 
     private val httpClient: OkHttpClient by lazy {
+        val tlsSpec = okhttp3.ConnectionSpec.Builder(okhttp3.ConnectionSpec.MODERN_TLS)
+            .tlsVersions(okhttp3.TlsVersion.TLS_1_3, okhttp3.TlsVersion.TLS_1_2)
+            .build()
+        val ctInterceptor = com.appmattus.certificatetransparency.certificateTransparencyInterceptor {
+            +"*.github.com"
+            +"*.githubusercontent.com"
+            failOnError = true
+        }
         OkHttpClient.Builder()
+            .connectionSpecs(listOf(tlsSpec))
+            .addNetworkInterceptor(ctInterceptor)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()

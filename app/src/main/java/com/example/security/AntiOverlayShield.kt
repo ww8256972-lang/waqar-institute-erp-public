@@ -8,7 +8,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import android.view.MotionEvent
 import android.view.View
+import android.view.Window
 import android.view.accessibility.AccessibilityManager
 
 /**
@@ -41,11 +43,40 @@ object AntiOverlayShield {
      */
     fun applyWindowOverlayShield(activity: Activity?, enabled: Boolean = true) {
         val window = activity?.window ?: return
-        val decorView: View = window.decorView
-        decorView.filterTouchesWhenObscured = enabled
+        applyWindowOverlayShield(window, enabled)
+    }
+
+    fun applyWindowOverlayShield(window: Window?, enabled: Boolean = true) {
+        window ?: return
+        runCatching {
+            val decorView: View = window.decorView
+            decorView.filterTouchesWhenObscured = enabled
+            if (enabled) {
+                decorView.setOnTouchListener { _, event ->
+                    isTouchEventObscured(event)
+                }
+            } else {
+                decorView.setOnTouchListener(null)
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { window.setHideOverlayWindows(enabled) }
         }
+    }
+
+    /**
+     * Checks both full (`FLAG_WINDOW_IS_OBSCURED`) and partial (`FLAG_WINDOW_IS_PARTIALLY_OBSCURED` on API 29+)
+     * overlay obscuration flags on incoming MotionEvents.
+     */
+    fun isTouchEventObscured(event: MotionEvent?): Boolean {
+        event ?: return false
+        if ((event.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            (event.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+        ) {
+            return true
+        }
+        return false
     }
 
     /**

@@ -82,14 +82,17 @@ Java_com_waqar_institute_security_PlayIntegrityEnforcer_nativeComputeOllvmFlatte
         jobject /* thiz */,
         jstring payload_jstr,
         jlong salt) {
-    if (payload_jstr == nullptr) {
+    if (env == nullptr || payload_jstr == nullptr) {
         return 0L;
     }
     const char* rawChars = env->GetStringUTFChars(payload_jstr, nullptr);
-    if (rawChars == nullptr) {
+    if (rawChars == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (rawChars != nullptr) env->ReleaseStringUTFChars(payload_jstr, rawChars);
         return 0L;
     }
     size_t len = std::strlen(rawChars);
+    if (len > 1048576U) len = 1048576U;
     uint64_t digest = wci_ollvm::executeFlattenedIntegrityMachine(
             reinterpret_cast<const uint8_t*>(rawChars),
             len,

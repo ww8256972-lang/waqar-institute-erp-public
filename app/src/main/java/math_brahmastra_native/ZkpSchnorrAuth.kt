@@ -42,7 +42,11 @@ object ZkpSchnorrAuth {
 
     fun deriveSecretScalar(seedSecret: String): BigInteger {
         val hash = MessageDigest.getInstance("SHA-256").digest(seedSecret.toByteArray(Charsets.UTF_8))
-        return BigInteger(1, hash).mod(SUBGROUP_Q.subtract(BigInteger.ONE)).add(BigInteger.ONE)
+        return try {
+            BigInteger(1, hash).mod(SUBGROUP_Q.subtract(BigInteger.ONE)).add(BigInteger.ONE)
+        } finally {
+            java.util.Arrays.fill(hash, 0.toByte())
+        }
     }
 
     /**
@@ -93,7 +97,7 @@ object ZkpSchnorrAuth {
             // small-subgroup order-2 elements (y == p-1 / t == p-1), and out-of-range values.
             if (t.signum() <= 0 || t == BigInteger.ONE || t >= PRIME_P) return false
             if (y.signum() <= 0 || y == BigInteger.ONE || y >= PRIME_P) return false
-            if (s.signum() < 0 || s >= SUBGROUP_Q) return false
+            if (s.signum() <= 0 || s >= SUBGROUP_Q) return false
             if (y.modPow(SUBGROUP_Q, PRIME_P) != BigInteger.ONE) return false
             if (t.modPow(SUBGROUP_Q, PRIME_P) != BigInteger.ONE) return false
             val c = computeFiatShamirChallenge(y, t, cleanChallenge)

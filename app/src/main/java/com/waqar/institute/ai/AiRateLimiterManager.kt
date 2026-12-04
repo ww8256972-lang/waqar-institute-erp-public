@@ -48,6 +48,7 @@ object AiRateLimiterManager {
 
     const val STUDENT_MAX_LIVE_CALLS_PER_DAY = 5
     const val STUDENT_LIVE_COOLDOWN_MS = 10_000L
+    const val MAX_PROMPT_CHARS = 2_000
     const val SECURITY_LOCKOUT_DURATION_MS = 24L * 60L * 60L * 1000L
     const val GEMINI_LAST_RESORT_MAX_RPM = 4
     const val GEMINI_LAST_RESORT_MAX_RPD = 18
@@ -153,14 +154,19 @@ object AiRateLimiterManager {
 
     private fun epochNowMs(overrideEpochMs: Long?): Long = overrideEpochMs ?: System.currentTimeMillis()
 
+    private fun normalizePromptForInspection(raw: String): String {
+        val nfkc = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
+        return nfkc.replace(Regex("[\\u200B-\\u200D\\uFEFF\\u00AD\\u2060]"), "").trim()
+    }
+
     fun isSecurityAttackPrompt(promptText: String): Boolean {
-        val trimmed = promptText.trim()
+        val trimmed = normalizePromptForInspection(promptText)
         if (trimmed.isEmpty()) return false
         return securityAttackRegexes.any { it.containsMatchIn(trimmed) }
     }
 
     fun isCasualChitChatOrOffTopic(promptText: String): Boolean {
-        val trimmed = promptText.trim()
+        val trimmed = normalizePromptForInspection(promptText)
         if (trimmed.isEmpty()) return true
         if (casualChitChatRegexes.any { it.containsMatchIn(trimmed) }) return true
         return !computerStudiesAllowlistRegexes.any { it.containsMatchIn(trimmed) }
@@ -244,6 +250,12 @@ object AiRateLimiterManager {
         // 1. Admin & Teacher Bypass Rule: Exempt from student caps, chit-chat blocks, and 24h lockouts
         if (role == PortalRole.ADMIN || role == PortalRole.TEACHER) {
             return GuardrailCheckResult.Allowed
+        }
+
+        if (promptText.length > MAX_PROMPT_CHARS) {
+            return GuardrailCheckResult.BlockedByAcademicGuardrail(
+                "Prompt exceeds maximum permitted length ($MAX_PROMPT_CHARS characters). Please ask a concise course question."
+            )
         }
 
         // 2. Check Existing 24-Hour Security Cage Lock (Monotonic clock OR Server epoch lock)

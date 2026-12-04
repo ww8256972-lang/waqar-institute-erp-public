@@ -70,6 +70,16 @@ object RoleCapabilityGate {
         verifiedFirebaseJwtRole = null
     }
 
+    private fun isConfiguredLocalAdminEmail(email: String?): Boolean {
+        val cleanEmail = email?.trim().orEmpty()
+        if (cleanEmail.isBlank()) return false
+        if (cleanEmail.equals("waqar@portal.waqarinstitute.in", ignoreCase = true)) return true
+        val ctx = appContextRef ?: return false
+        if (!com.example.security.AdminEncryptedCredentialStore.isAdminConfigured(ctx)) return false
+        val activeAdmin = com.example.security.AdminEncryptedCredentialStore.getActiveAdminUsername(ctx)
+        return cleanEmail.equals("$activeAdmin@portal.waqarinstitute.in", ignoreCase = true)
+    }
+
     /**
      * Asynchronously refreshes the bound Firebase Auth JWT `role` custom claim from the active user.
      */
@@ -84,7 +94,7 @@ object RoleCapabilityGate {
                 val claimRole = (result.claims["role"] as? String)?.trim()?.uppercase()
                 if (!claimRole.isNullOrBlank()) {
                     verifiedFirebaseJwtRole = claimRole
-                } else if (user.email.equals("waqar@portal.waqarinstitute.in", ignoreCase = true) ||
+                } else if (isConfiguredLocalAdminEmail(user.email) ||
                     (user.email.equals("samdkhan8256972@gmail.com", ignoreCase = true) && user.isEmailVerified)
                 ) {
                     verifiedFirebaseJwtRole = "ADMIN"
@@ -124,7 +134,10 @@ object RoleCapabilityGate {
             } else {
                 ByteArray(32).also { SecureRandom().nextBytes(it) }
             }
-            SecretKeySpec(keyBytes, "HmacSHA256").also { fallbackSessionHmacKey = it }
+            SecretKeySpec(keyBytes, "HmacSHA256").also {
+                java.util.Arrays.fill(keyBytes, 0.toByte())
+                fallbackSessionHmacKey = it
+            }
         }
     }
 
@@ -165,8 +178,9 @@ object RoleCapabilityGate {
             }
         } else if (!isRobolectric()) {
             val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
-            if (currentUser != null && roleUpper == "ADMIN") {
-                val verifiedOwnerEmail = currentUser.email.equals("waqar@portal.waqarinstitute.in", ignoreCase = true) ||
+            if (roleUpper == "ADMIN") {
+                if (currentUser == null) return false
+                val verifiedOwnerEmail = isConfiguredLocalAdminEmail(currentUser.email) ||
                     (currentUser.email.equals("samdkhan8256972@gmail.com", ignoreCase = true) && currentUser.isEmailVerified)
                 if (!verifiedOwnerEmail) {
                     return false

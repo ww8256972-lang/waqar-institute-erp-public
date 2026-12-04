@@ -1,5 +1,6 @@
 package com.example.exam
 
+import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -57,8 +58,9 @@ object ActiveExamAntiCheatGuard {
      */
     fun shouldBlockAiCheatingQuery(userId: String, promptText: String): Boolean {
         if (!isStudentExamActive(userId)) return false
+        if (promptText.isBlank()) return true
         val promptTokens = tokenizeQuestion(promptText)
-        if (promptTokens.isEmpty()) return false
+        if (promptTokens.isEmpty()) return true
 
         // While a student is actively inside a proctored exam, block any academic solving query
         for ((_, qTokens) in activeQuestionTokens) {
@@ -71,16 +73,34 @@ object ActiveExamAntiCheatGuard {
         return true
     }
 
+    private fun normalizeText(raw: String): String {
+        val nfkc = Normalizer.normalize(raw, Normalizer.Form.NFKC)
+        val strippedInvisible = nfkc.replace(Regex("[\\u200B-\\u200D\\uFEFF\\u00AD\\u2060]"), "")
+        return strippedInvisible.lowercase()
+            .replace('0', 'o')
+            .replace('1', 'i')
+            .replace('3', 'e')
+            .replace('4', 'a')
+            .replace('5', 's')
+            .replace('7', 't')
+            .replace('@', 'a')
+            .replace('$', 's')
+    }
+
     private fun tokenizeQuestion(raw: String): Set<String> {
         val stopWords = setOf(
             "what", "which", "who", "whom", "whose", "where", "when", "why", "how",
             "the", "is", "are", "was", "were", "in", "on", "at", "of", "to", "for",
             "and", "or", "with", "from", "that", "this", "used", "into", "each", "answer"
         )
-        return raw.lowercase()
+        val baseTokens = normalizeText(raw)
             .replace(Regex("[^a-z0-9\\u0900-\\u097F\\s]"), " ")
             .split(Regex("\\s+"))
             .filter { it.length >= 2 && it !in stopWords }
-            .toSet()
+        val result = LinkedHashSet<String>(baseTokens)
+        for (i in 0 until baseTokens.size - 1) {
+            result.add("${baseTokens[i]}_${baseTokens[i + 1]}")
+        }
+        return result
     }
 }

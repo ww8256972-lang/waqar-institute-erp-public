@@ -1,8 +1,10 @@
 #include <jni.h>
 #include <string>
+#include <vector>
 #include <cstring>
 #include <cstdlib>
 #include <cstdint>
+#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -18,7 +20,11 @@ namespace {
     }
 
     [[gnu::always_inline]] inline ssize_t raw_sys_read(int fd, void* buf, size_t count) noexcept {
-        return syscall(__NR_read, fd, buf, count);
+        ssize_t r;
+        do {
+            r = syscall(__NR_read, fd, buf, count);
+        } while (r < 0 && errno == EINTR);
+        return r;
     }
 
     [[gnu::always_inline]] inline int raw_sys_close(int fd) noexcept {
@@ -31,18 +37,21 @@ namespace {
         if (fd < 0) {
             return false;
         }
-        char buf[65536]; // 64 KB micro-chunks
+        std::vector<char> buf(65536); // 64 KB micro-chunks on heap (stack-safe)
         std::string currentLine;
         currentLine.reserve(512);
         ssize_t n;
-        while ((n = raw_sys_read(fd, buf, sizeof(buf))) > 0) { // 64 KB micro-chunks
+        while ((n = raw_sys_read(fd, buf.data(), buf.size())) > 0) { // 64 KB micro-chunks
             for (ssize_t i = 0; i < n; ++i) {
-                char c = buf[i];
+                char c = buf[static_cast<size_t>(i)];
                 if (c == '\n') {
                     if (currentLine.find("rwxp") != std::string::npos) {
                         if (currentLine.find("frida") != std::string::npos ||
                             currentLine.find("substrate") != std::string::npos ||
                             currentLine.find("lsplant") != std::string::npos ||
+                            currentLine.find("lsposed") != std::string::npos ||
+                            currentLine.find("zygisk") != std::string::npos ||
+                            currentLine.find("xposed") != std::string::npos ||
                             currentLine.find("gameguardian") != std::string::npos ||
                             currentLine.find("mt_hook") != std::string::npos ||
                             currentLine.find("memfd:") != std::string::npos) {

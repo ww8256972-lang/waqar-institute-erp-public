@@ -48,8 +48,20 @@ object HoneypotSentinel {
     @Volatile
     private var appContext: Context? = null
 
+    private fun isRobolectricRuntime(): Boolean =
+        android.os.Build.FINGERPRINT.contains("robolectric", ignoreCase = true)
+
     fun bindContext(context: Context) {
-        appContext = context.applicationContext ?: context
+        val ctx = context.applicationContext ?: context
+        appContext = ctx
+        if (!isRobolectricRuntime()) {
+            runCatching {
+                val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(ctx)
+                if (prefs.getBoolean("wci_honeypot_shadow_active", false)) {
+                    shadowSessionActive.set(true)
+                }
+            }
+        }
     }
 
     val isShadowSession: Boolean
@@ -60,6 +72,16 @@ object HoneypotSentinel {
         metadata: Map<String, String> = emptyMap()
     ): IntrusionHoneypotLog {
         shadowSessionActive.set(true)
+        appContext?.let { ctx ->
+            if (!isRobolectricRuntime()) {
+                runCatching {
+                    com.example.security.HardwareKeystoreVault.openEncryptedPreferences(ctx)
+                        .edit()
+                        .putBoolean("wci_honeypot_shadow_active", true)
+                        .apply()
+                }
+            }
+        }
         val now = System.currentTimeMillis()
         val entry = IntrusionHoneypotLog(
             id = "hp_${now}_${appendOnlyHoneypotLogs.size + 1}",
@@ -135,5 +157,13 @@ object HoneypotSentinel {
     fun resetForTests() {
         shadowSessionActive.set(false)
         appendOnlyHoneypotLogs.clear()
+        appContext?.let { ctx ->
+            runCatching {
+                com.example.security.HardwareKeystoreVault.openEncryptedPreferences(ctx)
+                    .edit()
+                    .remove("wci_honeypot_shadow_active")
+                    .apply()
+            }
+        }
     }
 }

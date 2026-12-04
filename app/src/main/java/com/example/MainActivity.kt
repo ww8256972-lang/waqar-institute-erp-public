@@ -212,11 +212,21 @@ fun WaqarInstituteApp(
 
     val raspViolation by RaspAndRootShieldManager.securityViolation.collectAsStateWithLifecycle()
     val nativeTamperViolation by NativeSecurityBridge.tamperViolationReason.collectAsStateWithLifecycle()
+    val nativeTamperConfirmed by NativeSecurityBridge.nativeTamperConfirmed.collectAsStateWithLifecycle()
+    val nativeUnavailable by NativeSecurityBridge.nativeUnavailable.collectAsStateWithLifecycle()
     val deviceLockdownState by com.waqar.institute.security.DeviceRevocationGuard.lockdownState.collectAsStateWithLifecycle()
 
     // Non-Play-Store Signed Release APK policy: ignore RASP_UNTRUSTED_INSTALLER while strictly
     // blocking APK signature mismatches, repackaging, Frida/Xposed hooks, Root/Magisk, & PC Emulators.
-    val fatalRaspReason = remember(raspViolation, nativeTamperViolation, state.raspReport) {
+    // Adaptive Tiered Security: `nativeUnavailable` triggers JVM software fallback, NOT app-level lockout.
+    // `nativeTamperConfirmed` is separate and remains fatal. No security check is removed.
+    val fatalRaspReason = remember(
+        raspViolation,
+        nativeTamperViolation,
+        nativeTamperConfirmed,
+        nativeUnavailable,
+        state.raspReport
+    ) {
         val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         if (BuildConfig.DEBUG || isRobolectric) {
             null
@@ -228,11 +238,14 @@ fun WaqarInstituteApp(
                 "RASP_EMULATOR_BLOCKED",
                 "RASP_APK_REPACKAGED_MT_MANAGER",
                 "RASP_FRIDA_LSPOSED_HOOK_DETECTED",
-                "RASP_DUAL_SPACE_CLONE_DETECTED"
+                "RASP_DUAL_SPACE_CLONE_DETECTED",
+                "RASP_DEVICE_CLONE_DETECTED"
             )
             val audit = state.raspReport
             when {
-                !nativeTamperViolation.isNullOrBlank() -> nativeTamperViolation
+                // `nativeUnavailable` intentionally NOT fatal. Only confirmed native tamper blocks app-open.
+                nativeTamperConfirmed && !nativeTamperViolation.isNullOrBlank() -> nativeTamperViolation
+                nativeTamperConfirmed -> "NATIVE_TAMPER_CONFIRMED"
                 raspViolation in fatalCodes -> raspViolation
                 audit?.isCompromised == true -> when {
                     audit.rootBeerDetected -> "RASP_ROOT_DETECTED"
@@ -242,6 +255,7 @@ fun WaqarInstituteApp(
                     audit.nativeRaspFlags != 0 -> "RASP_NATIVE_FLAGS_${audit.nativeRaspFlags}"
                     else -> "ENVIRONMENT_INTEGRITY_COMPROMISED"
                 }
+                // nativeUnavailable == true -> `nativeUnavailable` software fallback, not lockdown.
                 else -> null
             }
         }
@@ -314,9 +328,10 @@ fun WaqarInstituteApp(
                 )
                 return@WaqarInstituteTheme
             }
-            is com.waqar.institute.security.DeviceRevocationGuard.DeviceLockdownState.RevocationLookupUnverified -> {
+            is com.waqar.institute.security.DeviceRevocationGuard.DeviceLockdownState.RevocationUnverified -> {
+                // FAIL-CLOSED / restricted: revocation could not be verified; do not silently allow.
                 RevokedDeviceLockdownScreen(
-                    deviceFingerprint = "UNKNOWN",
+                    deviceFingerprint = lock.deviceFingerprint,
                     reason = lock.reason,
                     onExitApp = {
                         runCatching { viewModel.signOut() }
@@ -347,6 +362,7 @@ fun WaqarInstituteApp(
                         instituteTagline = state.preferences.instituteTagline,
                         isAuthenticating = state.isAuthenticating,
                         externalStatusMessage = forceLogoutMsg ?: state.statusMessage,
+                        isAdminConfigured = state.isAdminConfigured ?: true,
                         pendingAdminSetupUsername = state.pendingAdminSetupUsername,
                         onRoleSelected = { role -> viewModel.switchPortalRole(role) },
                         onLanguageToggle = {

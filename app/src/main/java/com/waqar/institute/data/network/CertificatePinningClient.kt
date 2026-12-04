@@ -41,13 +41,8 @@ object CertificatePinningClient {
         "cloudfunctions.net"
     )
 
-    fun buildCertificatePinner(): CertificatePinner {
-        return CertificatePinner.Builder()
-            .add("*.googleapis.com", GTS_ROOT_R1_PIN, GTS_ROOT_R2_PIN, GTS_CA_1C3_PIN, GTS_WR2_PIN)
-            .add("*.firebaseio.com", GTS_ROOT_R1_PIN, GTS_ROOT_R2_PIN, GTS_CA_1C3_PIN, GTS_WR2_PIN)
-            .add("*.cloudfunctions.net", GTS_ROOT_R1_PIN, GTS_ROOT_R2_PIN, GTS_CA_1C3_PIN, GTS_WR2_PIN, DIGICERT_GLOBAL_ROOT_G2_PIN)
-            .build()
-    }
+    fun buildCertificatePinner(): CertificatePinner =
+        com.example.security.CertificatePinningClient.buildCertificatePinner()
 
     /**
      * Validates that a dynamic endpoint URL strictly uses `https://` and targets an approved

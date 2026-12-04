@@ -1,8 +1,10 @@
 #include <jni.h>
 #include <string>
+#include <vector>
 #include <cstring>
 #include <cstdio>
 #include <cstdint>
+#include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -18,7 +20,11 @@ namespace {
 }
 
 [[gnu::always_inline]] inline ssize_t raw_sys_read(int fd, void* buf, size_t count) noexcept {
-    return syscall(__NR_read, fd, buf, count);
+    ssize_t r;
+    do {
+        r = syscall(__NR_read, fd, buf, count);
+    } while (r < 0 && errno == EINTR);
+    return r;
 }
 
 [[gnu::always_inline]] inline int raw_sys_close(int fd) noexcept {
@@ -29,11 +35,11 @@ bool scanMapsForFridaOrXposed(int& outFlags) noexcept {
     int fd = raw_sys_openat("/proc/self/maps", O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
 
-    char buf[65536]; // 64 KB micro-chunks
+    std::vector<char> buf(65536); // 64 KB micro-chunks on heap (stack-safe)
     std::string window;
     window.reserve(65536 + 128);
     ssize_t n;
-    while ((n = raw_sys_read(fd, buf, sizeof(buf))) > 0) { // 64 KB micro-chunks // 64 KB micro-chunks
+    while ((n = raw_sys_read(fd, buf.data(), buf.size())) > 0) { // 64 KB micro-chunks // 64 KB micro-chunks
         for (ssize_t i = 0; i < n; ++i) {
             char c = buf[i];
             if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
@@ -94,11 +100,11 @@ bool scanProcNetTcpForPort(const char* procNetPath) noexcept {
     int fd = raw_sys_openat(procNetPath, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
 
-    char buf[65536]; // 64 KB micro-chunks
+    std::vector<char> buf(65536); // 64 KB micro-chunks on heap (stack-safe)
     std::string text;
     text.reserve(65536 + 256);
     ssize_t n;
-    while ((n = raw_sys_read(fd, buf, sizeof(buf))) > 0) { // 64 KB micro-chunks // 64 KB micro-chunks
+    while ((n = raw_sys_read(fd, buf.data(), buf.size())) > 0) { // 64 KB micro-chunks // 64 KB micro-chunks
         for (ssize_t i = 0; i < n; ++i) {
             char c = buf[i];
             if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 'a' + 'A');

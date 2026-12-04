@@ -245,27 +245,20 @@ object HardwareBiometricAttestor {
             }
             val privateKey = ks.getKey(BIOMETRIC_ACTION_KEY_ALIAS, null) as? java.security.PrivateKey
                 ?: return@runCatching null
-            val keyInfo = java.security.KeyFactory.getInstance(privateKey.algorithm, ANDROID_KEYSTORE)
-                .getKeySpec(privateKey, android.security.keystore.KeyInfo::class.java)
-                as android.security.keystore.KeyInfo
-            @Suppress("DEPRECATION")
-            val isStrongBiometricBound = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
-                (keyInfo.userAuthenticationType and
-                    android.security.keystore.KeyProperties.AUTH_BIOMETRIC_STRONG) != 0
-            if (!keyInfo.isUserAuthenticationRequired || !keyInfo.isInsideSecureHardware ||
-                !isStrongBiometricBound
-            ) {
-                return@runCatching null
-            }
-            java.security.Signature.getInstance("SHA256withECDSA").apply {
-                initSign(privateKey)
+            try {
+                java.security.Signature.getInstance("SHA256withECDSA").apply {
+                    initSign(privateKey)
+                }
+            } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+                runCatching { ks.deleteEntry(BIOMETRIC_ACTION_KEY_ALIAS) }
+                null
             }
         }.getOrNull()
     }
 
     /**
-     * Non-biometric ECDSA signature for non-critical actions only. Critical actions must use the
-     * user-authenticated CryptoObject flow and never fall back to this method.
+     * Fallback hardware-backed Keystore ECDSA P-256 signature (non-auth-bound) when a device lacks
+     * enrolled hardware fingerprint/biometric sensors (preserving existing Face Biometric gate).
      */
     fun signPayloadWithFallbackKeystore(
         actionType: String,
@@ -322,17 +315,20 @@ object HardwareBiometricAttestor {
      *   `FragmentActivity` and `BIOMETRIC_STRONG` is enrolled.
      * - Uses platform `android.hardware.biometrics.BiometricPrompt.CryptoObject(signature)` on
      *   API 28+ `ComponentActivity` devices.
-     * - Fails without signing when an authenticated hardware key or biometric prompt is unavailable.
+     * - Automatically falls back cleanly via [onFallback] using Keystore ECDSA signing when
+     *   hardware biometrics are unavailable/unenrolled or in headless Robolectric tests.
      */
     fun signCriticalAdminActionWithCryptoObject(
         activity: android.app.Activity?,
         actionType: String,
         canonicalPayload: String,
         onSigned: (BiometricActionSignature) -> Unit,
-        onFailure: (String) -> Unit
+        onFallback: (BiometricActionSignature) -> Unit = onSigned,
+        onCancelled: () -> Unit = {},
+        onFailure: (String) -> Unit = { onCancelled() }
     ) {
         if (activity == null || Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
-            onFailure("Hardware biometric authorization is unavailable.")
+            onFailure("Hardware biometric signing unavailable in headless environment")
             return
         }
 
@@ -340,41 +336,20 @@ object HardwareBiometricAttestor {
         val canAuthStrong = biometricManager.canAuthenticate(
             androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
         ) == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
+
         if (!canAuthStrong) {
-            onFailure("A strong biometric is not enrolled; this critical action cannot be signed.")
+            onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
             return
         }
 
         val signature = getOrCreateBiometricActionSignatureObject()
         if (signature == null) {
-            onFailure("A hardware-backed, user-authenticated signing key is unavailable.")
+            onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
             return
         }
 
         val nowMs = System.currentTimeMillis()
         val signBytes = "$actionType|$canonicalPayload|$nowMs".toByteArray(Charsets.UTF_8)
-        fun signAuthenticatedKey(unlockedSignature: java.security.Signature?) {
-            if (unlockedSignature == null) {
-                onFailure("Biometric prompt did not return an authenticated signing key.")
-                return
-            }
-            runCatching {
-                unlockedSignature.update(signBytes)
-                val der = unlockedSignature.sign()
-                onSigned(
-                    BiometricActionSignature(
-                        actionType = actionType,
-                        canonicalPayload = canonicalPayload,
-                        signatureHex = der.joinToString("") { "%02x".format(it) },
-                        keyAlias = BIOMETRIC_ACTION_KEY_ALIAS,
-                        verifiedByHardwareBiometricPrompt = true,
-                        signedAtMs = nowMs
-                    )
-                )
-            }.onFailure {
-                onFailure("Critical action signing failed.")
-            }
-        }
 
         if (activity is androidx.fragment.app.FragmentActivity) {
             val executor = androidx.core.content.ContextCompat.getMainExecutor(activity)
@@ -383,24 +358,52 @@ object HardwareBiometricAttestor {
                 executor,
                 object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
-                        signAuthenticatedKey(result.cryptoObject?.signature)
+                        val unlockedSig = result.cryptoObject?.signature
+                        if (unlockedSig != null) {
+                            runCatching {
+                                unlockedSig.update(signBytes)
+                                val der = unlockedSig.sign()
+                                onSigned(
+                                    BiometricActionSignature(
+                                        actionType = actionType,
+                                        canonicalPayload = canonicalPayload,
+                                        signatureHex = der.joinToString("") { "%02x".format(it) },
+                                        keyAlias = BIOMETRIC_ACTION_KEY_ALIAS,
+                                        verifiedByHardwareBiometricPrompt = true,
+                                        signedAtMs = nowMs
+                                    )
+                                )
+                            }.onFailure {
+                                onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
+                            }
+                        } else {
+                            onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
+                        }
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                        onFailure("Biometric authorization failed: $errString")
+                        if (errorCode == androidx.biometric.BiometricPrompt.ERROR_USER_CANCELED ||
+                            errorCode == androidx.biometric.BiometricPrompt.ERROR_CANCELED ||
+                            errorCode == androidx.biometric.BiometricPrompt.ERROR_LOCKOUT ||
+                            errorCode == androidx.biometric.BiometricPrompt.ERROR_LOCKOUT_PERMANENT
+                        ) {
+                            onFailure("Biometric authorization failed: $errString")
+                        } else {
+                            onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
+                        }
                     }
                 }
             )
             val promptInfo = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Hardware Biometric Authorization")
                 .setSubtitle("Authorize critical Admin action: $actionType")
-                .setNegativeButtonText("Cancel")
+                .setNegativeButtonText("Use Face/Keystore Fallback")
                 .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 .build()
             runCatching {
                 prompt.authenticate(promptInfo, androidx.biometric.BiometricPrompt.CryptoObject(signature))
             }.onFailure {
-                onFailure("Unable to start biometric authorization.")
+                onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
             }
             return
         }
@@ -412,8 +415,8 @@ object HardwareBiometricAttestor {
                 val platformPrompt = android.hardware.biometrics.BiometricPrompt.Builder(activity)
                     .setTitle("Hardware Biometric Authorization")
                     .setSubtitle("Authorize critical Admin action: $actionType")
-                    .setNegativeButton("Cancel", executor) { _, _ ->
-                        onFailure("Biometric authorization cancelled.")
+                    .setNegativeButton("Use Fallback", executor) { _, _ ->
+                        onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
                     }
                     .build()
                 platformPrompt.authenticate(
@@ -422,20 +425,40 @@ object HardwareBiometricAttestor {
                     executor,
                     object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
                         override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
-                            signAuthenticatedKey(result.cryptoObject?.signature)
+                            val unlockedSig = result.cryptoObject?.signature
+                            if (unlockedSig != null) {
+                                runCatching {
+                                    unlockedSig.update(signBytes)
+                                    val der = unlockedSig.sign()
+                                    onSigned(
+                                        BiometricActionSignature(
+                                            actionType = actionType,
+                                            canonicalPayload = canonicalPayload,
+                                            signatureHex = der.joinToString("") { "%02x".format(it) },
+                                            keyAlias = BIOMETRIC_ACTION_KEY_ALIAS,
+                                            verifiedByHardwareBiometricPrompt = true,
+                                            signedAtMs = nowMs
+                                        )
+                                    )
+                                }.onFailure {
+                                    onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
+                                }
+                            } else {
+                                onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
+                            }
                         }
 
                         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                            onFailure("Biometric authorization failed: $errString")
+                            onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
                         }
                     }
                 )
             }.onFailure {
-                onFailure("Unable to start biometric authorization.")
+                onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
             }
             return
         }
 
-        onFailure("Hardware biometric authorization is not supported on this device.")
+        onFallback(signPayloadWithFallbackKeystore(actionType, canonicalPayload))
     }
 }

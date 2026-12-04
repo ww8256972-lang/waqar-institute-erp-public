@@ -228,19 +228,45 @@ class PortalAuthRepository(
      * Checks in parallel whether any Admin credential already exists in Cloud Firestore (server/cache)
      * or the local credential vault so startup seeding never overwrites a customized Admin password.
      */
-    suspend fun hasAnyAdminCredential(): Boolean {
+    suspend fun hasAnyAdminCredential(context: Context? = null): Boolean {
+        if (context != null && com.example.security.AdminEncryptedCredentialStore.isAdminConfigured(context)) {
+            return true
+        }
         if (InstituteRepository.localCredentialsCache.values.any {
                 it.active && (it.isAdmin || it.role.equals(PortalRole.ADMIN.key, ignoreCase = true))
             }
         ) {
             return true
         }
+        if (isRobolectricRuntime()) {
+            return false
+        }
         return withContext(Dispatchers.IO) {
+            val activeAdminSnapshot = runCatching {
+                getQueryServerAndCache(
+                    db.collection("portalCredentials")
+                        .whereEqualTo("isAdmin", true)
+                        .limit(5),
+                    timeoutMs = 3_000L
+                )
+            }.getOrNull()
+            if (activeAdminSnapshot?.documents?.any { it.getBoolean("active") != false } == true) {
+                return@withContext true
+            }
+            val fallbackKeys = buildList {
+                add("waqar")
+                add("admin")
+                add("waqar_admin")
+                if (context != null && com.example.security.AdminEncryptedCredentialStore.isAdminConfigured(context)) {
+                    add(com.example.security.AdminEncryptedCredentialStore.getActiveAdminUsername(context))
+                }
+            }.distinct()
             coroutineScope {
-                listOf("waqar", "admin", "waqar_admin").map { key ->
+                fallbackKeys.map { key ->
                     async {
                         runCatching {
-                            fetchPortalCredentialCrossDeviceWithStatus(key, serverTimeoutMs = 3_000L) is CredentialLookupResult.Found
+                            val res = fetchPortalCredentialCrossDeviceWithStatus(key, serverTimeoutMs = 3_000L)
+                            res is CredentialLookupResult.Found && res.credential.active && res.credential.supportsRole(PortalRole.ADMIN)
                         }.getOrDefault(false)
                     }
                 }.awaitAll().any { it }

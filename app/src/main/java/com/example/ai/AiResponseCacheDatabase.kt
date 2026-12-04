@@ -85,34 +85,29 @@ abstract class AiResponseCacheDatabase : RoomDatabase() {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE?.let { return@synchronized it }
                 val appCtx = context.applicationContext ?: context
-<<<<<<< HEAD
+                val isMainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+                val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
                 val passphraseBytes = HardwareKeystoreVault.getOrCreateSqlCipherPassphrase(appCtx)
                 val passphraseCopy = passphraseBytes.copyOf()
                 val instance = try {
-=======
-                val isMainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
-                val instance = runCatching {
->>>>>>> 1cace1aca1f7468959999ff0832c14ee77657a6d
-                    System.loadLibrary("sqlcipher")
-                    val supportFactory = SupportOpenHelperFactory(passphraseCopy)
-                    val encryptedDb = Room.databaseBuilder(
+                    val builder = Room.databaseBuilder(
                         appCtx,
                         AiResponseCacheDatabase::class.java,
                         "waqar_ai_tutor_cache_encrypted.db"
                     )
-                        .openHelperFactory(supportFactory)
-                        .build()
-<<<<<<< HEAD
-                    encryptedDb.openHelper.writableDatabase
-=======
+                    if (!isRobolectric) {
+                        System.loadLibrary("sqlcipher")
+                        val supportFactory = SupportOpenHelperFactory(passphraseCopy)
+                        builder.openHelperFactory(supportFactory)
+                    }
+                    val encryptedDb = builder.build()
                     if (!isMainThread) {
                         encryptedDb.openHelper.writableDatabase
                     }
-                    Arrays.fill(passphraseBytes, 0.toByte())
->>>>>>> 1cace1aca1f7468959999ff0832c14ee77657a6d
                     encryptedDb
                 } finally {
                     Arrays.fill(passphraseBytes, 0.toByte())
+                    Arrays.fill(passphraseCopy, 0.toByte())
                 }
                 INSTANCE = instance
                 instance

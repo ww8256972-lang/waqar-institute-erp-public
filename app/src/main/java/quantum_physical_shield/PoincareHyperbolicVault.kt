@@ -82,9 +82,13 @@ object PoincareHyperbolicVault {
         mobiusKey: MobiusDiskKey = MobiusDiskKey(ComplexPoint(0.35, -0.28))
     ): HyperbolicVaultEntry {
         val plainBytes = secretText.toByteArray(Charsets.UTF_8)
-        val aad = buildAad(keyAlias, mobiusKey)
-        // Real Google Tink AES-256-GCM AEAD encryption backed by Android Keystore
-        val ciphertext = TinkMaterialVault.encryptBytes(appContext, plainBytes, aad)
+        val ciphertext = try {
+            val aad = buildAad(keyAlias, mobiusKey)
+            // Real Google Tink AES-256-GCM AEAD encryption backed by Android Keystore
+            TinkMaterialVault.encryptBytes(appContext, plainBytes, aad)
+        } finally {
+            java.util.Arrays.fill(plainBytes, 0.toByte())
+        }
 
         // Project AEAD ciphertext bytes (never plaintext!) onto the Poincaré unit disk
         val points = ciphertext.mapIndexed { idx, b ->
@@ -120,6 +124,10 @@ object PoincareHyperbolicVault {
             }
         }
         val decrypted = TinkMaterialVault.decryptBytes(appContext, ciphertext, aad)
-        return String(decrypted, Charsets.UTF_8)
+        return try {
+            String(decrypted, Charsets.UTF_8)
+        } finally {
+            java.util.Arrays.fill(decrypted, 0.toByte())
+        }
     }
 }

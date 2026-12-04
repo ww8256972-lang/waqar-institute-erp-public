@@ -47,7 +47,6 @@ const ADMIN_ROTATION_PBKDF2_ITERATIONS = 120000;
 const PBKDF2_KEYLEN_BYTES = 32;
 const PORTAL_INTERNAL_DOMAIN = "portal.waqarinstitute.in";
 const PORTAL_SECRET_DERIVATION_DOMAIN = "wci_portal_auth_v2";
-const FIRST_RUN_ADMIN_USERNAMES = new Set(["waqar", "admin", "waqar_admin"]);
 const DPOP_CLOCK_SKEW_SECONDS = 120;
 const EXAM_GRACE_PERIOD_MS = 30 * 1000;
 const AUDIT_CHAIN_GENESIS_HASH = "GENESIS_WCI_SERVER_AUDIT_CHAIN_V1";
@@ -304,6 +303,25 @@ function validateAdminRotationInput(body) {
   if (newUsername.length < 3) return { ok: false, error: "New admin username must be at least 3 characters." };
   if (newPassword.length < 8) return { ok: false, error: "New admin password must be at least 8 characters." };
   return { ok: true, currentPassword, newUsername, newPassword };
+}
+
+function validateFirstRunAdminInput(body) {
+  const rawUsername = String(body?.username || "").trim();
+  const rawPassword = String(body?.password || "").trim();
+  if (!/^[A-Za-z0-9_.\-@]{3,64}$/.test(rawUsername)) {
+    return {
+      ok: false,
+      error: "Admin username must be 3-64 characters using only letters, digits, '.', '_', '-', or '@'.",
+    };
+  }
+  const cleanUsername = normalizeAdminUsername(rawUsername);
+  if (cleanUsername.length < 3) {
+    return { ok: false, error: "Admin username must be at least 3 characters." };
+  }
+  if (rawPassword.length < 8) {
+    return { ok: false, error: "First-run Admin password must be at least 8 characters." };
+  }
+  return { ok: true, cleanUsername, rawPassword };
 }
 
 function computeAdminPasswordHashes(password, saltHex) {
@@ -919,16 +937,13 @@ async function handleFirstRunAdminSetup(req, res) {
   }
 
   const body = req.body || {};
-  const cleanUsername = normalizeAdminUsername(body.username || "");
-  const rawPassword = String(body.password || "").trim();
+  const firstRunValidation = validateFirstRunAdminInput(body);
+  if (!firstRunValidation.ok) {
+    return res.status(400).json({ error: firstRunValidation.error });
+  }
+  const cleanUsername = firstRunValidation.cleanUsername;
+  const rawPassword = firstRunValidation.rawPassword;
   const displayName = String(body.displayName || "Waqar Khan (Admin)").trim().slice(0, 100) || "Waqar Khan (Admin)";
-
-  if (!FIRST_RUN_ADMIN_USERNAMES.has(cleanUsername)) {
-    return res.status(400).json({ error: "Master Admin username must be 'waqar' or 'admin'." });
-  }
-  if (rawPassword.length < 8) {
-    return res.status(400).json({ error: "First-run Admin password must be at least 8 characters." });
-  }
 
   const clientIp = String(req.ip || (req.headers["x-forwarded-for"] || "ip_unknown").toString().split(",").pop() || "ip_unknown").trim();
   const rateDecision = await checkAndConsumeServerRateLimit(
@@ -1499,7 +1514,7 @@ exports.issuePortalCustomToken = onRequest(
             });
           }
         }
-        if (requestedRole === "admin" && FIRST_RUN_ADMIN_USERNAMES.has(cleanUsername) && !adminAlreadyProvisioned(activeAdminDocs)) {
+        if (requestedRole === "admin" && cleanUsername.length >= 3 && !adminAlreadyProvisioned(activeAdminDocs)) {
           return res.status(401).json({
             error: "First-run Admin setup required. No Admin account has been created yet.",
             code: "FIRST_RUN_ADMIN_SETUP_REQUIRED",
@@ -2740,6 +2755,7 @@ module.exports._pure = {
   evaluateAuthoritativeExamGrading,
   normalizeAdminUsername,
   validateAdminRotationInput,
+  validateFirstRunAdminInput,
   computeAdminPasswordHashes,
   isAdminAuthorized,
   derivePortalAuthSecret,

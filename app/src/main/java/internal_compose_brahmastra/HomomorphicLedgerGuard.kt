@@ -34,6 +34,12 @@ class HomomorphicLedgerGuard(
         invA = multiplierA.modInverse(primeP)
         val keyDigest = MessageDigest.getInstance("SHA-256").digest(seedBytes)
         localHmacFallbackKey = SecretKeySpec(keyDigest, "HmacSHA256")
+        java.util.Arrays.fill(keyDigest, 0.toByte())
+    }
+
+    fun maskNonNegativeFeePaise(amountPaise: Long, blindingNonce: Long = SecureRandom().nextLong()): MaskedValue {
+        require(amountPaise in 0L..1_000_000_000_000L) { "Fee amount out of safe bounds: $amountPaise" }
+        return maskInteger(amountPaise, blindingNonce)
     }
 
     data class MaskedValue(

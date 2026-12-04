@@ -43,6 +43,7 @@ class AdminPersistenceAndAuthFlowTest {
         Argon2CredentialHasher.clearCacheForTests()
         InstituteRepository.localCredentialsCache.clear()
         SessionManager.clearLocalSession(context)
+        com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context).edit().clear().commit()
     }
 
     @After
@@ -52,6 +53,7 @@ class AdminPersistenceAndAuthFlowTest {
         Argon2CredentialHasher.clearCacheForTests()
         InstituteRepository.localCredentialsCache.clear()
         SessionManager.clearLocalSession(context)
+        com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context).edit().clear().commit()
     }
 
     @Test

@@ -66,6 +66,7 @@ object ThermalClockDriftEngine {
         val sysfsTempPlausible = sysfsTempMilliC == null || (sysfsTempMilliC in -10_000..115_000)
 
         val valid = monotonicConsistent &&
+            clockDriftRatio.isFinite() &&
             coldNs > 0L &&
             stressedNs > 0L &&
             cooldownNs > 0L &&

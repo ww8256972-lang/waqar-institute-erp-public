@@ -110,7 +110,7 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
             runCatching { RoleCapabilityGate.bindContext(appCtx) }
 
             // Module Group A: Internal Compose Brahmastra (6 modules)
-            runCatching { InternalShieldAutoPlug.ArmInternalComposeShield() }
+            runCatching { InternalShieldAutoPlug.ArmInternalComposeShield(appCtx) }
             runCatching { MonotonicCausalityClock.recalibrateAnchor() }
 
             // Module Group B: Math Brahmastra Native (6 modules)
@@ -130,12 +130,15 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
             }
             runCatching {
                 val freshSecret = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
-                masterShamirShares = ShamirMemoryVault.splitSecretIntoShares(
-                    secret = freshSecret,
-                    totalShares = 5,
-                    threshold = 3
-                )
-                freshSecret.fill(0.toByte())
+                try {
+                    masterShamirShares = ShamirMemoryVault.splitSecretIntoShares(
+                        secret = freshSecret,
+                        totalShares = 5,
+                        threshold = 3
+                    )
+                } finally {
+                    freshSecret.fill(0.toByte())
+                }
             }
             runCatching {
                 val zkpScalar = ZkpSchnorrAuth.deriveSecretScalar(pufResult.siliconFingerprint256Hex)
@@ -171,7 +174,8 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
                 SecurityBridge.initBrahmastraShield(
                     userId = "system_bootstrap",
                     role = "SYSTEM",
-                    sessionId = "boot_${System.currentTimeMillis()}"
+                    sessionId = "boot_${System.currentTimeMillis()}",
+                    context = appCtx
                 )
             }
             val bootStep = runCatching { auditHashChain.recordQuestionStep("BOOTSTRAP_INIT", 1) }
@@ -200,7 +204,7 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
             _status.value = UnifiedShieldStatus(
                 bootstrapped = true,
                 siliconPufDigestHex = mathState.siliconFingerprintHex.ifBlank { pufResult.siliconFingerprint256Hex },
-                thermalDriftValid = quantumStatus.thermalDriftVerified || (thermalProof?.isPhysicalSiliconThermodynamics ?: true),
+                thermalDriftValid = quantumStatus.thermalDriftVerified || (thermalProof?.isPhysicalSiliconThermodynamics == true),
                 causalityClockValid = causality?.clockRollbackTamperDetected != true,
                 shamirSharesSealed = masterShamirShares.size,
                 lastTouchOrganic = true,
@@ -254,7 +258,8 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
 
     fun inspectGlobalActivityTouch(ev: MotionEvent): Boolean {
         val directlyObscured = (ev.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0
-        val partiallyObscured = (ev.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+        val partiallyObscured = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            (ev.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
         if (directlyObscured) {
             consecutiveDirectObscuredTouches++
             if (consecutiveDirectObscuredTouches >= 3) {
@@ -283,7 +288,7 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
         }
 
         val action = ev.actionMasked
-        val nowMs = System.currentTimeMillis()
+        val nowMs = android.os.SystemClock.elapsedRealtime()
         when (action) {
             MotionEvent.ACTION_DOWN -> behavioralProfiler.recordKeyDown(nowMs)
             MotionEvent.ACTION_UP -> behavioralProfiler.recordKeyUp(nowMs)

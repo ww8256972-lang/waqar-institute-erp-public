@@ -22,6 +22,7 @@ class HashChainState(
         val currentHashHex: String
     )
 
+    private val genesisSeedValue: String = genesisSeed
     private val initialGenesisHashHex: String = sha256Hex(genesisSeed)
     @Volatile
     private var headHashHex: String = initialGenesisHashHex
@@ -55,6 +56,29 @@ class HashChainState(
     fun getRecordedSteps(): List<ChainStep> = steps.toList()
 
     fun stepCount(): Int = steps.size
+
+    @Synchronized
+    fun verifySelfChain(): Boolean = verifyChainProof(genesisSeedValue, steps.toList(), headHashHex)
+
+    @Synchronized
+    fun persistChainHead(context: android.content.Context, tag: String = "default"): Boolean {
+        val lastHash = steps.lastOrNull()?.currentHashHex ?: return false
+        return runCatching {
+            val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context)
+            prefs.edit()
+                .putString("wci_hash_chain_head_$tag", lastHash)
+                .putInt("wci_hash_chain_count_$tag", steps.size)
+                .apply()
+            true
+        }.getOrDefault(false)
+    }
+
+    fun readPersistedChainHead(context: android.content.Context, tag: String = "default"): String? {
+        return runCatching {
+            val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context)
+            prefs.getString("wci_hash_chain_head_$tag", null)
+        }.getOrNull()
+    }
 
     companion object {
         fun verifyChainProof(

@@ -1,7 +1,10 @@
 package quantum_physical_shield
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.Looper
+import android.view.MotionEvent
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -58,4 +61,31 @@ object QuantumAutoPlug {
     }
 
     fun getLastArmedStatus(): QuantumShieldStatus? = lastStatus
+
+    fun evaluateTouchTopology(
+        event: MotionEvent,
+        prevPressure: Float = 0.42f,
+        gyroMicroTiltRad: Float = 0.002f,
+        deltaTimeMs: Long = 16L
+    ): KolmogorovTouchTopology.KolmogorovVerdict =
+        KolmogorovTouchTopology.evaluateMotionEvent(
+            ev = event,
+            prevPressure = prevPressure,
+            gyroMicroTiltRad = gyroMicroTiltRad,
+            deltaTimeMs = deltaTimeMs
+        )
+
+    fun verifyPrnuCameraFrame(bitmap: Bitmap): PrnuSensorFingerprint.PrnuAuditResult? {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+        return runCatching { PrnuSensorFingerprint.extractFromBitmap(bitmap) }.getOrNull()
+    }
+
+    fun evaluateUltrasonicLiveness(context: Context?): UltrasonicSonarLiveness.StructuredLivenessOutcome {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return UltrasonicSonarLiveness.StructuredLivenessOutcome.DEFERRED_TO_CAMERA_LIVENESS
+        }
+        return runCatching {
+            UltrasonicSonarLiveness.evaluateHardwareSonarOutcome(context)
+        }.getOrDefault(UltrasonicSonarLiveness.StructuredLivenessOutcome.DEFERRED_TO_CAMERA_LIVENESS)
+    }
 }

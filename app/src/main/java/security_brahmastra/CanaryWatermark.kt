@@ -18,18 +18,58 @@ object CanaryWatermark {
     private const val ZW_ZERO = '\u200B' // Zero-Width Space (bit 0)
     private const val ZW_ONE = '\u200C'  // Zero-Width Non-Joiner (bit 1)
     private const val ZW_SEP = '\u200D'  // Zero-Width Joiner (frame boundary)
+    private const val KEYSTORE_ALIAS = "wci_canary_watermark_hmac_v1"
+
+    private val processEphemeralKey: javax.crypto.SecretKey by lazy {
+        val raw = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        javax.crypto.spec.SecretKeySpec(raw, "HmacSHA256").also { java.util.Arrays.fill(raw, 0.toByte()) }
+    }
+
+    private fun resolveHmacKey(): javax.crypto.SecretKey {
+        if (android.os.Build.FINGERPRINT?.equals("robolectric", ignoreCase = true) == true) {
+            return processEphemeralKey
+        }
+        return runCatching {
+            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (!ks.containsAlias(KEYSTORE_ALIAS)) {
+                val kg = javax.crypto.KeyGenerator.getInstance(
+                    android.security.keystore.KeyProperties.KEY_ALGORITHM_HMAC_SHA256,
+                    "AndroidKeyStore"
+                )
+                kg.init(
+                    android.security.keystore.KeyGenParameterSpec.Builder(
+                        KEYSTORE_ALIAS,
+                        android.security.keystore.KeyProperties.PURPOSE_SIGN or android.security.keystore.KeyProperties.PURPOSE_VERIFY
+                    )
+                        .setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256)
+                        .build()
+                )
+                kg.generateKey()
+            }
+            (ks.getKey(KEYSTORE_ALIAS, null) as? javax.crypto.SecretKey) ?: processEphemeralKey
+        }.getOrDefault(processEphemeralKey)
+    }
+
+    private fun computeTag16(body: String): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(resolveHmacKey())
+        return mac.doFinal("WCI_CANARY_V2|$body".toByteArray(Charsets.UTF_8))
+            .take(8)
+            .joinToString("") { "%02x".format(it) }
+    }
 
     /**
-     * Embeds invisible zero-width Unicode characters (`\u200B`, `\u200C`, `\u200D`) encoding
-     * `studentId|timestampSec` into every exam question string so any copy-pasted leak reveals the exact student.
+     * Embeds authenticated invisible zero-width Unicode characters (`\u200B`, `\u200C`, `\u200D`) encoding
+     * `studentId|timestampSec|hmac16` at a safe trailing boundary so Devanagari/Unicode clusters are never split.
      */
     fun injectTextCanary(
         text: String,
         studentId: String,
         timestampEpochSec: Long = System.currentTimeMillis() / 1000L
     ): String {
-        val cleanStudent = studentId.trim().ifBlank { "anon" }
-        val payload = "$cleanStudent|$timestampEpochSec"
+        val cleanStudent = studentId.trim().replace("|", "_").ifBlank { "anon" }
+        val body = "$cleanStudent|$timestampEpochSec"
+        val payload = "$body|${computeTag16(body)}"
         val bytes = payload.toByteArray(Charsets.UTF_8)
         val encoded = StringBuilder()
         encoded.append(ZW_SEP)
@@ -41,13 +81,11 @@ object CanaryWatermark {
             }
         }
         encoded.append(ZW_SEP)
-
-        val insertPos = (text.length / 2).coerceIn(0, text.length)
-        return text.substring(0, insertPos) + encoded.toString() + text.substring(insertPos)
+        return text + encoded.toString()
     }
 
     /**
-     * Extracts the hidden `studentId|timestampSec` canary from a leaked question string.
+     * Extracts and HMAC-verifies the hidden `studentId|timestampSec` canary from a leaked question string.
      */
     fun extractTextCanary(watermarkedText: String): String? {
         val firstSep = watermarkedText.indexOf(ZW_SEP)
@@ -67,7 +105,19 @@ object CanaryWatermark {
             }
             outBytes[i] = value.toByte()
         }
-        return String(outBytes, Charsets.UTF_8)
+        val decoded = String(outBytes, Charsets.UTF_8)
+        val parts = decoded.split('|')
+        if (parts.size != 3) return null
+        val body = "${parts[0]}|${parts[1]}"
+        val expectedTag = computeTag16(body)
+        if (!java.security.MessageDigest.isEqual(
+                expectedTag.toByteArray(Charsets.UTF_8),
+                parts[2].toByteArray(Charsets.UTF_8)
+            )
+        ) {
+            return null
+        }
+        return body
     }
 }
 

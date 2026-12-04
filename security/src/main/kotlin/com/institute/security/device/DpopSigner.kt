@@ -94,8 +94,8 @@ object DpopSigner {
             .put("jwk", jwk(publicKey))
 
         val payload = JSONObject()
-            .put("htm", method)
-            .put("htu", url)
+            .put("htm", method.trim().uppercase())
+            .put("htu", url.substringBefore("?").substringBefore("#"))
             .put("iat", nowEpochSec)
             .put("jti", jti)
 

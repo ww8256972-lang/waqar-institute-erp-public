@@ -29,31 +29,57 @@ object EnterpriseRaspShield {
         val isMemoryClean: Boolean,
         val runtimeMask: Int,
         val tamperTrapTriggered: Boolean,
-        val statusSummary: String
+        val statusSummary: String,
+        /** C++ unavailable; JVM software fallback active. Not tamper. */
+        val nativeUnavailable: Boolean = false,
+        /** Confirmed multi-signal tamper. Not native unavailability. */
+        val nativeTamperConfirmed: Boolean = false
     )
 
     fun evaluateAndEnforceTamperTrap(context: Context): RaspTamperVerdict {
-        if (!nativeLoaded) {
-            // Never wipe valid local vault keys simply because the native library could not load on
-            // a legitimate budget/unsupported-ABI device; remain fail-closed for sensitive exam gates.
-            return RaspTamperVerdict(
-                isMemoryClean = false,
-                runtimeMask = -1,
-                tamperTrapTriggered = true,
-                statusSummary = "WARN: Native C++20 security library (libwaqar_native_security.so) unavailable — Exam gated, keys retained (fail-closed, no false-positive wipe)"
-            )
-        }
         val minuteNonce = System.currentTimeMillis() / 60_000L
-        val memoryClean = runCatching { nativeVerifyMemoryIntegrity() }.getOrDefault(false)
-        val mask = runCatching { nativeComputeRuntimeSignatureMask(minuteNonce) }.getOrDefault(-1)
-
-        val isHooked = runCatching { !AntiHookManager.runComprehensiveHookScan().isClean }.getOrDefault(true)
         val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         val isCloned = if (isRobolectric) {
             false
         } else {
             runCatching { VirtualSpaceShield.evaluateEnvironment(context).isClonedOrVirtualized }.getOrDefault(true)
         }
+        val isHooked = runCatching { !AntiHookManager.runComprehensiveHookScan().isClean }.getOrDefault(true)
+        val nativeUnavailable = !nativeLoaded
+
+        if (nativeUnavailable) {
+            // Native unavailable != tamper confirmed. Keep existing checks; use JVM software fallback.
+            // Do NOT wipe keys or app-lockout solely because libwaqar_native_security.so didn't load.
+            val memoryClean = evaluateJvmProcIntegrity()
+            val mask = computeJvmRuntimeMask(minuteNonce) // `computeJvmRuntimeMask` fallback now connected
+            val signals = listOf(
+                !memoryClean,
+                false, // mask fallback generated; not a native mask failure
+                isHooked,
+                isCloned
+            )
+            val highConfidenceCompromised = signals.count { it } >= 2
+            // `nativeUnavailable` itself is not `nativeTamperConfirmed`.
+            // Only multi-signal JVM tamper evidence wipes sensitive keys; never wipe on native-only missing.
+            if (highConfidenceCompromised) {
+                triggerSelfDestructKeyWipe(context)
+            }
+            return RaspTamperVerdict(
+                isMemoryClean = memoryClean && !isHooked && !isCloned,
+                runtimeMask = mask,
+                tamperTrapTriggered = true, // Fail-closed for sensitive exam gates when native lib is unavailable
+                statusSummary = if (highConfidenceCompromised) {
+                    "CRITICAL: Multi-signal JVM tamper confirmed — sensitive keys purged; app-level native fallback retained"
+                } else {
+                    "WARN: Native C++20 unavailable — JVM software fallback active; keys retained; sensitive actions re-check"
+                },
+                nativeUnavailable = true,
+                nativeTamperConfirmed = highConfidenceCompromised
+            )
+        }
+
+        val memoryClean = runCatching { nativeVerifyMemoryIntegrity() }.getOrDefault(false)
+        val mask = runCatching { nativeComputeRuntimeSignatureMask(minuteNonce) }.getOrDefault(-1)
 
         // High-confidence tamper signals (multi-signal gating — never wipe on a single transient
         // signal such as the native library being unavailable on a legitimate budget device).
@@ -64,25 +90,24 @@ object EnterpriseRaspShield {
             isCloned
         )
         val highConfidenceCompromised = signals.count { it } >= 2
-        val nativeUnavailable = !nativeLoaded
 
         // Never execute the self-destruct key wipe on a single-signal false positive, and never
         // wipe when the native library simply failed to load on a legitimate device.
-        if (highConfidenceCompromised && !nativeUnavailable) {
+        if (highConfidenceCompromised) {
             triggerSelfDestructKeyWipe(context)
         }
 
         return RaspTamperVerdict(
             isMemoryClean = memoryClean && mask != -1,
             runtimeMask = mask,
-            tamperTrapTriggered = highConfidenceCompromised || nativeUnavailable,
+            tamperTrapTriggered = highConfidenceCompromised,
             statusSummary = if (highConfidenceCompromised) {
                 "CRITICAL: Multi-signal native tamper confirmed — Local Cryptographic Keys Purged"
-            } else if (nativeUnavailable) {
-                "WARN: Native C++20 security library unavailable — Exam gated, keys retained (fail-closed, no false-positive wipe)"
             } else {
                 "VERIFIED: Native C++20 TamperTrapDaemon & RASP Memory Integrity Clean (0x${Integer.toHexString(mask).uppercase()})"
-            }
+            },
+            nativeUnavailable = false,
+            nativeTamperConfirmed = highConfidenceCompromised
         )
     }
 
@@ -129,11 +154,15 @@ object EnterpriseRaspShield {
      * Purges hardware keystore aliases and scrubs cached local preferences if active tampering is detected.
      */
     fun triggerSelfDestructKeyWipe(context: Context) {
+        runCatching { com.example.security.MemoryScrubberLifecycleObserver.scrubAllRegisteredBuffersNow() }
+        runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
         runCatching {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             val aliasesToWipe = listOf(
                 "wci_sqlcipher_master_key_v1",
-                "wci_strongbox_vault_key_v1"
+                "wci_strongbox_vault_key_v1",
+                "wci_tink_master_key",
+                "wci_session_envelope_hmac_v2"
             )
             aliasesToWipe.forEach { alias ->
                 if (ks.containsAlias(alias)) {
@@ -143,7 +172,7 @@ object EnterpriseRaspShield {
             context.getSharedPreferences("wci_secure_sqlcipher_vault", Context.MODE_PRIVATE)
                 .edit()
                 .clear()
-                .apply()
+                .commit()
         }
     }
 }

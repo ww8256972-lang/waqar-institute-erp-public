@@ -37,6 +37,15 @@ object BiometricScreenSpoofDetector {
         context: Context? = null
     ): SpoofAuditResult {
         val tflitePresent = isMobileFaceNetAssetBundled(context)
+        if (faceCropBitmap.isRecycled || faceCropBitmap.width <= 0 || faceCropBitmap.height <= 0) {
+            return SpoofAuditResult(
+                isGenuinePhysicalFace = false,
+                moireGridEnergy = 0f,
+                specularGlareRatio = 0f,
+                isOptionalTfliteModelPresent = tflitePresent,
+                reason = "Invalid or recycled camera frame bitmap."
+            )
+        }
         val scaled = Bitmap.createScaledBitmap(faceCropBitmap, 64, 64, true)
         val pixels = IntArray(64 * 64)
         scaled.getPixels(pixels, 0, 64, 0, 0, 64, 64)
@@ -47,6 +56,8 @@ object BiometricScreenSpoofDetector {
         var highFreqOscillations = 0f
         var clippedGlarePixels = 0
         var totalSamples = 0
+        var lumSum = 0.0
+        var lumSqSum = 0.0
 
         for (y in 1 until 63) {
             for (x in 1 until 63) {
@@ -55,6 +66,8 @@ object BiometricScreenSpoofDetector {
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
                 val lum = 0.299f * r + 0.587f * g + 0.114f * b
+                lumSum += lum
+                lumSqSum += (lum * lum)
                 if (lum > 246f) clippedGlarePixels++
 
                 val leftC = pixels[y * 64 + (x - 1)]
@@ -73,16 +86,22 @@ object BiometricScreenSpoofDetector {
             }
         }
 
-        val moireRatio = highFreqOscillations / totalSamples.coerceAtLeast(1)
-        val glareRatio = clippedGlarePixels.toFloat() / totalSamples.coerceAtLeast(1)
-        val suspiciousScreen = moireRatio > 0.34f || glareRatio > 0.28f
+        val n = totalSamples.coerceAtLeast(1)
+        val meanLum = lumSum / n
+        val lumVariance = (lumSqSum / n) - (meanLum * meanLum)
+        val flatStaticFrame = lumVariance < 12.0
+        val moireRatio = highFreqOscillations / n
+        val glareRatio = clippedGlarePixels.toFloat() / n
+        val suspiciousScreen = flatStaticFrame || moireRatio > 0.34f || glareRatio > 0.28f
 
         return SpoofAuditResult(
             isGenuinePhysicalFace = !suspiciousScreen,
             moireGridEnergy = moireRatio,
             specularGlareRatio = glareRatio,
             isOptionalTfliteModelPresent = tflitePresent,
-            reason = if (suspiciousScreen) {
+            reason = if (flatStaticFrame) {
+                "Flat/low-variance static frame detected (Var=${"%.1f".format(lumVariance)})."
+            } else if (suspiciousScreen) {
                 "Possible mobile screen / printed photo glare detected (Moire=${"%.2f".format(moireRatio)}, Glare=${"%.2f".format(glareRatio)})."
             } else {
                 "Natural physical skin texture verified."

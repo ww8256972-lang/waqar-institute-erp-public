@@ -32,6 +32,22 @@ import java.util.UUID
 object SecurityIncidentLogger {
 
     private val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lastDispatchMonoMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val DISPATCH_COOLDOWN_MS = 10_000L
+    private const val MAX_COOLDOWN_KEYS = 128
+
+    private fun redactSensitiveTokens(raw: String): String {
+        return raw
+            .replace(Regex("Bearer\\s+[A-Za-z0-9._\\-]+", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
+            .replace(Regex("eyJ[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{4,}"), "[REDACTED_JWT]")
+            .replace(Regex("(password|passwd|pwd|totp|secret|apiKey|token)\\s*[:=]\\s*\\S+", RegexOption.IGNORE_CASE), "$1=[REDACTED]")
+    }
+
+    private fun maskPhone(phone: String): String {
+        val clean = phone.trim()
+        if (clean.length <= 4) return if (clean.isEmpty()) "N/A" else "****"
+        return "******${clean.takeLast(4)}"
+    }
 
     fun dispatchSecurityViolation(
         context: Context,
@@ -44,6 +60,15 @@ object SecurityIncidentLogger {
         violationType: String,
         violationDetails: String
     ) {
+        val nowMono = android.os.SystemClock.elapsedRealtime()
+        val dedupKey = "${violationType.uppercase()}|$username"
+        if (lastDispatchMonoMs.size >= MAX_COOLDOWN_KEYS) lastDispatchMonoMs.clear()
+        val prevMono = lastDispatchMonoMs[dedupKey]
+        if (prevMono != null && (nowMono - prevMono) in 0 until DISPATCH_COOLDOWN_MS) {
+            return
+        }
+        lastDispatchMonoMs[dedupKey] = nowMono
+
         val networkState = inspectNetworkTransportState(context)
         val deviceDescriptor = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})"
         val safeActorUid = actorUid.ifBlank { "cred_${username.ifBlank { "student" }.lowercase()}" }
@@ -53,10 +78,10 @@ object SecurityIncidentLogger {
             append("[VIOLATION: $violationType] ")
             append("User: $fullName (@$username) | ")
             append("ID: ${studentIdOrEnrollment.ifBlank { "N/A" }} | ")
-            append("Phone: ${phoneNumber.ifBlank { "N/A" }} | ")
+            append("Phone: ${maskPhone(phoneNumber)} | ")
             append("Net: $networkState | ")
             append("Device: $deviceDescriptor | ")
-            append(violationDetails)
+            append(redactSensitiveTokens(violationDetails))
         }.take(980)
 
         val log = SecurityAuditLog(

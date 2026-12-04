@@ -50,12 +50,15 @@ object MathShieldConnector {
         cachedSiliconHashHex = puf.siliconFingerprint256Hex
 
         val sessionSecret = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val shares = ShamirMemoryVault.splitSecretIntoShares(
-            secret = sessionSecret,
-            totalShares = 5,
-            threshold = 3
-        )
-        sessionSecret.fill(0.toByte())
+        val shares = try {
+            ShamirMemoryVault.splitSecretIntoShares(
+                secret = sessionSecret,
+                totalShares = 5,
+                threshold = 3
+            )
+        } finally {
+            sessionSecret.fill(0.toByte())
+        }
         activeShamirShares = shares
 
         val liveTremorReport = TremorFftSentinel.analyzeLatestLiveWindow()
@@ -113,5 +116,34 @@ object MathShieldConnector {
             zkpProof = zkp,
             siliconFingerprintHex = cachedSiliconHashHex
         )
+    }
+
+    fun verifySignedEnvelope(envelope: MathShieldSignedEnvelope): Boolean {
+        val zkpValid = runCatching {
+            ZkpSchnorrAuth.verifyProof(
+                publicKeyHex = envelope.zkpProof.publicKeyYHex,
+                commitmentHex = envelope.zkpProof.commitmentTHex,
+                responseHex = envelope.zkpProof.responseSHex,
+                challengeNonce = envelope.shamirHmacSignatureHex.take(32)
+            )
+        }.getOrDefault(false)
+        if (!zkpValid) return false
+
+        val decrypted = runCatching {
+            LorenzChaosCipher.decryptWithLorenzChaos(
+                LorenzChaosCipher.ChaoticCipherPacket(
+                    ciphertextBase64 = envelope.chaoticCiphertextBase64,
+                    seed = envelope.lorenzSeed
+                )
+            )
+        }.getOrNull() ?: return false
+        return decrypted == envelope.originalPayload
+    }
+
+    fun scrubSessionState() {
+        activeShamirShares = emptyList()
+        cachedSiliconHashHex = ""
+        lastLiveTremorVerified = false
+        TremorFftSentinel.clearLiveBuffer()
     }
 }

@@ -30,6 +30,9 @@ object AdminEncryptedCredentialStore {
     private const val KEY_ADMIN_UPDATED_AT_MS = "wci_sec_admin_updated_at_ms_v3"
     private const val LEGACY_KEY_SHA256 = "wci_sec_admin_pwd_sha256_v2"
 
+    /** Explicit failure when the encrypted-storage commit of Admin credentials fails. */
+    class AdminCredentialStoreCommitException(message: String) : RuntimeException(message)
+
     sealed class AdminVerifyResult {
         data class Verified(
             val username: String,
@@ -145,33 +148,37 @@ object AdminEncryptedCredentialStore {
         rawUsername: String,
         passwordChars: CharArray
     ): AdminVerifyResult {
-        ensureInitialized(context)
-        val prefs = openVaultPrefs(context)
-        val storedUsername = prefs.getString(KEY_ADMIN_USERNAME, null)?.takeIf { it.isNotBlank() }
-        val storedArgon2 = prefs.getString(KEY_ADMIN_PASSWORD_ARGON2, null)
-            ?.takeIf { Argon2CredentialHasher.isArgon2idFormat(it) }
+        try {
+            ensureInitialized(context)
+            val prefs = openVaultPrefs(context)
+            val storedUsername = prefs.getString(KEY_ADMIN_USERNAME, null)?.takeIf { it.isNotBlank() }
+            val storedArgon2 = prefs.getString(KEY_ADMIN_PASSWORD_ARGON2, null)
+                ?.takeIf { Argon2CredentialHasher.isArgon2idFormat(it) }
 
-        if (storedUsername == null || storedArgon2 == null) {
-            return AdminVerifyResult.NotConfigured
-        }
+            if (storedUsername == null || storedArgon2 == null) {
+                return AdminVerifyResult.NotConfigured
+            }
 
-        val customized = prefs.getBoolean(KEY_ADMIN_CUSTOMIZED, true)
-        val cleanInputUser = normalizeAdminUsername(rawUsername)
-        if (cleanInputUser != storedUsername) {
-            return AdminVerifyResult.UsernameNotMatched(
-                activeAdminUsername = storedUsername,
-                isCustomized = customized
+            val customized = prefs.getBoolean(KEY_ADMIN_CUSTOMIZED, true)
+            val cleanInputUser = normalizeAdminUsername(rawUsername)
+            if (cleanInputUser != storedUsername) {
+                return AdminVerifyResult.UsernameNotMatched(
+                    activeAdminUsername = storedUsername,
+                    isCustomized = customized
+                )
+            }
+
+            val matched = Argon2CredentialHasher.verifyPasswordConstantTime(
+                passwordChars = passwordChars,
+                storedEncodedHash = storedArgon2
             )
-        }
-
-        val matched = Argon2CredentialHasher.verifyPasswordConstantTime(
-            passwordChars = passwordChars,
-            storedEncodedHash = storedArgon2
-        )
-        return if (matched) {
-            AdminVerifyResult.Verified(username = storedUsername, isCustomized = customized)
-        } else {
-            AdminVerifyResult.PasswordMismatch(isCustomized = customized)
+            return if (matched) {
+                AdminVerifyResult.Verified(username = storedUsername, isCustomized = customized)
+            } else {
+                AdminVerifyResult.PasswordMismatch(isCustomized = customized)
+            }
+        } finally {
+            Arrays.fill(passwordChars, '\u0000')
         }
     }
 
@@ -204,11 +211,27 @@ object AdminEncryptedCredentialStore {
         if (!prevUser.isNullOrBlank() && prevUser != cleanNewUser) {
             editor.putString(KEY_ADMIN_PREVIOUS_USERNAME, prevUser)
         }
-        if (!editor.commit()) {
-            throw SecurityException("Failed to persist updated admin credentials securely.")
+        // CHECK COMMIT RESULT: only return a success result if commit() persists atomically.
+        val committed = editor.commit()
+        if (!committed) {
+            // Explicit failure; do NOT report success for an unpersisted credential update.
+            throw AdminCredentialStoreCommitException(
+                "Failed to persist Admin credentials to encrypted storage (editor.commit() returned false)."
+            )
         }
 
         return cleanNewUser to argonDigest.encodedHash
+    }
+
+    fun purgeAdminCredentialsOnRevocation(context: Context): Boolean {
+        return openVaultPrefs(context).edit()
+            .remove(KEY_ADMIN_PREVIOUS_USERNAME)
+            .remove(KEY_ADMIN_USERNAME)
+            .remove(KEY_ADMIN_PASSWORD_ARGON2)
+            .remove(LEGACY_KEY_SHA256)
+            .remove(KEY_ADMIN_UPDATED_AT_MS)
+            .putBoolean(KEY_ADMIN_CUSTOMIZED, false)
+            .commit()
     }
 
     /**

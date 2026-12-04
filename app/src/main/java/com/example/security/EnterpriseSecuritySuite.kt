@@ -197,6 +197,7 @@ object EnterpriseRaspGuard {
         if (report.isCompromised && terminateOnReleaseCompromise && !BuildConfig.DEBUG) {
             Log.w(TAG, "Release RASP compromise enforced: $report")
             MemoryScrubberLifecycleObserver.scrubAllRegisteredBuffersNow()
+            runCatching { com.waqar.institute.security.NativeSecurityBridge.armAntiMemoryDumpVault() }
         }
         return report
     }
@@ -987,6 +988,22 @@ object StringShield {
         val str = String(out, Charsets.UTF_8)
         Arrays.fill(out, 0.toByte())
         return str
+    }
+
+    /**
+     * Decodes shielded bytes into a mutable `CharArray` registered with `MemoryScrubberLifecycleObserver`
+     * so sensitive strings can be scrubbed in `finally` / `onStop()` without lingering as heap `String`s.
+     */
+    fun unshieldToChars(encodedBytes: ByteArray, keyMask: Int = 0x5A): CharArray {
+        val out = ByteArray(encodedBytes.size)
+        for (i in encodedBytes.indices) {
+            val k = ((keyMask xor (i * 0x1F)) and 0xFF).toByte()
+            out[i] = (encodedBytes[i].toInt() xor k.toInt()).toByte()
+        }
+        val chars = String(out, Charsets.UTF_8).toCharArray()
+        Arrays.fill(out, 0.toByte())
+        MemoryScrubberLifecycleObserver.registerSensitiveChars(chars)
+        return chars
     }
 }
 

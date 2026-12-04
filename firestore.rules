@@ -472,6 +472,8 @@ service cloud.firestore {
         (isOwner(userId) &&
           request.resource.data.uid == request.auth.uid &&
           request.resource.data.role in ['student', 'parent'] &&
+          request.resource.data.linkedEntityId == '' &&
+          (!('portalRoles' in request.resource.data) || !request.resource.data.portalRoles.hasAny(['admin', 'teacher'])) &&
           request.resource.data.get('isAdmin', false) == false &&
           request.resource.data.get('isTeacher', false) == false)
       );
@@ -480,9 +482,13 @@ service cloud.firestore {
         (isOwner(userId) &&
           request.resource.data.uid == request.auth.uid &&
           request.resource.data.role == resource.data.role &&
+          request.resource.data.linkedEntityId == resource.data.linkedEntityId &&
           request.resource.data.get('isAdmin', false) == false &&
+          request.resource.data.get('isAdmin', false) == resource.data.get('isAdmin', false) &&
           request.resource.data.get('isTeacher', false) == resource.data.get('isTeacher', false) &&
-          (resource.data.linkedEntityId == '' || request.resource.data.linkedEntityId == resource.data.linkedEntityId))
+          request.resource.data.get('isStudent', false) == resource.data.get('isStudent', false) &&
+          request.resource.data.get('isParent', false) == resource.data.get('isParent', false) &&
+          request.resource.data.get('portalRoles', []) == resource.data.get('portalRoles', []))
       );
       allow delete: if isAdmin();
     }
@@ -520,8 +526,10 @@ service cloud.firestore {
       ));
       allow create: if isSignedIn() && (
         isAdmin() ||
-        request.resource.data.get('uid', '') == request.auth.uid ||
-        request.resource.data.get('userId', '') == request.auth.uid
+        (
+          (sessionId == request.auth.uid || sessionId.matches('^' + request.auth.uid + '_.*') || request.resource.data.get('sessionId', '') == sessionId) &&
+          (request.resource.data.get('uid', '') == request.auth.uid || request.resource.data.get('userId', '') == request.auth.uid)
+        )
       ) && (
         request.resource.data.keys().hasAll(['uid', 'actorId', 'username', 'role', 'expiresAt']) ||
         request.resource.data.keys().hasAll(['sessionId', 'uid', 'deviceName', 'platform', 'active', 'createdAt']) ||
@@ -951,7 +959,12 @@ service cloud.firestore {
             ) &&
             resource.data.status in ['CHALLENGE_ISSUED', 'DISPATCHED'] &&
             request.resource.data.status in ['DISPATCHED', 'PENDING_APPROVAL', 'EXPIRED'] &&
-            request.resource.data.utr_number.size() >= 0
+            request.resource.data.utr_number.size() >= 0 &&
+            request.resource.data.verified_by_uid == '' &&
+            request.resource.data.signal_nonce == resource.data.signal_nonce &&
+            request.resource.data.timestamp == resource.data.timestamp &&
+            request.resource.data.expires_at_ms == resource.data.expires_at_ms &&
+            request.resource.data.payment_type == resource.data.payment_type
           )
         );
       allow delete: if isAdmin();
@@ -990,7 +1003,7 @@ service cloud.firestore {
         matchesAuthenticatedIdentity(studentId) ||
         resource.data.get('owner_uid', '') == request.auth.uid
       ));
-      allow create, update: if isStaffOrAdmin() && isValidStudentFeesLedger(request.resource.data);
+      allow create, update: if isAdmin() && isValidStudentFeesLedger(request.resource.data);
       allow delete: if isAdmin();
     }
 

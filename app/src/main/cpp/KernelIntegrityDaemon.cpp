@@ -7,6 +7,7 @@
 #include <thread>
 #include <chrono>
 #include <array>
+#include <vector>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sched.h>
@@ -98,6 +99,14 @@ bool containsCaseInsensitive(const char* haystack, size_t len, const char* needl
     return false;
 }
 
+static inline long raw_sys_read_eintr(int fd, void* buf, size_t count) noexcept {
+    long r;
+    do {
+        r = syscall(__NR_read, fd, buf, count);
+    } while (r < 0 && errno == EINTR);
+    return r;
+}
+
 bool detectRawSyscallTracerPid() noexcept {
 #if defined(__NR_openat) && defined(__NR_read) && defined(__NR_close)
     const long fd = syscall(__NR_openat, AT_FDCWD, "/proc/self/status", O_RDONLY | O_CLOEXEC, 0);
@@ -105,7 +114,7 @@ bool detectRawSyscallTracerPid() noexcept {
         return false;
     }
     char buf[4096];
-    const long n = syscall(__NR_read, fd, buf, sizeof(buf) - 1);
+    const long n = raw_sys_read_eintr(static_cast<int>(fd), buf, sizeof(buf) - 1);
     syscall(__NR_close, fd);
     if (n <= 0) {
         return false;
@@ -164,16 +173,16 @@ bool detectRawSyscallInjectedMaps() noexcept {
     if (fd < 0) {
         return false;
     }
-    char chunk[WCI_SCAN_CHUNK_BYTES];
+    std::vector<char> chunk(WCI_SCAN_CHUNK_BYTES);
     bool detected = false;
     size_t totalRead = 0;
     std::string window;
     window.reserve(WCI_SCAN_CHUNK_BYTES + 128);
-    while (totalRead < 512 * 1024) {
-        const long n = syscall(__NR_read, fd, chunk, sizeof(chunk)); // 64 KB micro-chunks
+    while (totalRead < 16u * 1024u * 1024u) {
+        const long n = raw_sys_read_eintr(static_cast<int>(fd), chunk.data(), chunk.size()); // 64 KB micro-chunks
         if (n <= 0) break;
         totalRead += static_cast<size_t>(n);
-        window.append(chunk, static_cast<size_t>(n));
+        window.append(chunk.data(), static_cast<size_t>(n));
         if (containsCaseInsensitive(window.data(), window.size(), "frida") ||
             containsCaseInsensitive(window.data(), window.size(), "lsposed") ||
             containsCaseInsensitive(window.data(), window.size(), "zygisk") ||

@@ -57,7 +57,11 @@ static std::atomic<uint64_t> gBaselineTextSegmentChecksum{0ULL};
 }
 
 [[gnu::always_inline]] static inline ssize_t raw_sys_read(int fd, void* buf, size_t count) noexcept {
-    return syscall(__NR_read, fd, buf, count);
+    ssize_t r;
+    do {
+        r = syscall(__NR_read, fd, buf, count);
+    } while (r < 0 && errno == EINTR);
+    return r;
 }
 
 [[gnu::always_inline]] static inline off_t raw_sys_lseek(int fd, off_t offset, int whence) noexcept {
@@ -74,6 +78,7 @@ static inline void secureZeroMemory(void* ptr, size_t len) noexcept {
     while (len--) {
         *p++ = 0;
     }
+    std::atomic_signal_fence(std::memory_order_seq_cst);
 }
 
 // ============================================================================
@@ -320,6 +325,7 @@ void sha256Transform(Sha256Context& ctx, const uint8_t data[64]) noexcept {
     ctx.state[5] += f;
     ctx.state[6] += g;
     ctx.state[7] += h;
+    secureZeroMemory(w, sizeof(w));
 }
 
 void sha256Init(Sha256Context& ctx) noexcept {
@@ -378,6 +384,7 @@ void sha256Final(Sha256Context& ctx, uint8_t outHash[32]) noexcept {
         outHash[i * 4 + 2] = static_cast<uint8_t>((ctx.state[i] >> 8) & 0xFFu);
         outHash[i * 4 + 3] = static_cast<uint8_t>(ctx.state[i] & 0xFFu);
     }
+    secureZeroMemory(&ctx, sizeof(ctx));
 }
 
 // ============================================================================
@@ -1041,7 +1048,9 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /* reserved */) {
     };
     jclass exampleBridgeCls = env->FindClass("com/example/security/NativeSecurityBridge");
     if (exampleBridgeCls != nullptr) {
-        env->RegisterNatives(exampleBridgeCls, exampleBridgeMethods, 2);
+        if (env->RegisterNatives(exampleBridgeCls, exampleBridgeMethods, 2) < 0 || env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
         env->DeleteLocalRef(exampleBridgeCls);
     } else {
         env->ExceptionClear();

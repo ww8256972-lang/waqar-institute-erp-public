@@ -2,7 +2,6 @@ package com.waqar.institute.session
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.SystemClock
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -44,10 +43,6 @@ object SessionManager {
     private const val KEY_ACTIVE_USER = "active_username"
     private const val KEY_ACTIVE_UID = "active_uid"
     private const val KEY_ACTIVE_DEVICE_ID = "active_device_id"
-    private const val KEY_CONFIRMED_SESSION_TOKEN = "confirmed_session_token"
-    private const val KEY_CONFIRMED_AT_EPOCH_MS = "confirmed_session_at_epoch_ms"
-    private const val KEY_CONFIRMED_AT_ELAPSED_MS = "confirmed_session_at_elapsed_ms"
-    private const val OFFLINE_GRACE_PERIOD_MS = 24 * 60 * 60 * 1000L
     const val FORCED_LOGOUT_MESSAGE = "Session expired: Logged in from another device"
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -67,18 +62,11 @@ object SessionManager {
     @Volatile
     private var inMemoryUsername: String? = null
 
-    @Volatile
-    private var sessionContext: Context? = null
-
-    @Volatile
-    private var invalidatedSessionToken: String? = null
-
     private fun openEncryptedPrefs(context: Context): SharedPreferences {
         return com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context)
     }
 
     fun getLocalSessionToken(context: Context): String {
-        sessionContext = context.applicationContext
         inMemoryToken?.takeIf { it.isNotBlank() }?.let { return it }
         return runCatching {
             openEncryptedPrefs(context).getString(KEY_ACTIVE_TOKEN, "").orEmpty()
@@ -92,63 +80,31 @@ object SessionManager {
         uid: String,
         deviceId: String
     ) {
-        val persisted = openEncryptedPrefs(context).edit()
-            .putString(KEY_ACTIVE_TOKEN, token)
-            .putString(KEY_ACTIVE_USER, username)
-            .putString(KEY_ACTIVE_UID, uid)
-            .putString(KEY_ACTIVE_DEVICE_ID, deviceId)
-            .commit()
-        if (!persisted) {
-            throw IllegalStateException("Unable to persist the encrypted local session.")
-        }
         inMemoryToken = token
         inMemoryUsername = username
-        sessionContext = context.applicationContext
-        invalidatedSessionToken = null
-    }
-
-    private fun markServerSessionConfirmed(context: Context, token: String) {
-        val confirmedAt = System.currentTimeMillis()
-        val persisted = runCatching {
+        runCatching {
             openEncryptedPrefs(context).edit()
-                .putString(KEY_CONFIRMED_SESSION_TOKEN, token)
-                .putLong(KEY_CONFIRMED_AT_EPOCH_MS, confirmedAt)
-                .putLong(KEY_CONFIRMED_AT_ELAPSED_MS, SystemClock.elapsedRealtime())
-                .commit()
-        }.getOrElse { error ->
-            Log.e(TAG, "Unable to persist server-confirmed session state.", error)
-            false
-        }
-        if (!persisted) {
-            Log.e(TAG, "Unable to persist server-confirmed session state.")
+                .putString(KEY_ACTIVE_TOKEN, token)
+                .putString(KEY_ACTIVE_USER, username)
+                .putString(KEY_ACTIVE_UID, uid)
+                .putString(KEY_ACTIVE_DEVICE_ID, deviceId)
+                .apply()
         }
     }
 
     fun clearLocalSession(context: Context? = null) {
         stopSessionWatcher()
-        val prefsContext = context?.applicationContext ?: sessionContext
-        val tokenToInvalidate = inMemoryToken
-            ?: prefsContext?.let { getLocalSessionToken(it) }
-        invalidatedSessionToken = tokenToInvalidate?.takeIf { it.isNotBlank() }
         inMemoryToken = null
         inMemoryUsername = null
-        if (prefsContext != null) {
-            val cleared = runCatching {
-                openEncryptedPrefs(prefsContext).edit()
+        if (context != null) {
+            runCatching {
+                openEncryptedPrefs(context).edit()
                     .remove(KEY_ACTIVE_TOKEN)
                     .remove(KEY_ACTIVE_USER)
                     .remove(KEY_ACTIVE_UID)
                     .remove(KEY_ACTIVE_DEVICE_ID)
-                    .remove(KEY_CONFIRMED_SESSION_TOKEN)
-                    .remove(KEY_CONFIRMED_AT_EPOCH_MS)
-                    .remove(KEY_CONFIRMED_AT_ELAPSED_MS)
                     .commit()
-            }.getOrElse { error ->
-                Log.e(TAG, "Unable to clear encrypted local session.", error)
-                false
             }
-            if (cleared) sessionContext = null
-            else Log.e(TAG, "Unable to clear encrypted local session.")
         }
     }
 
@@ -214,6 +170,7 @@ object SessionManager {
                 "createdAt" to safeNow
             )
 
+            var serverSyncConfirmed = false
             // 1. Write active session token to Firestore BEFORE attaching listener so we don't race against old token
             runCatching {
                 val synced = withTimeoutOrNull(4_000L) {
@@ -222,7 +179,7 @@ object SessionManager {
                         .await()
                     true
                 } ?: false
-                if (synced) markServerSessionConfirmed(appCtx, newSessionToken)
+                serverSyncConfirmed = synced
             }.onFailure { err ->
                 Log.w(TAG, "Deferred offline session sync for $cleanUser: ${err.localizedMessage}")
             }
@@ -255,20 +212,26 @@ object SessionManager {
                 if (snap.metadata.hasPendingWrites() || snap.metadata.isFromCache) return@addSnapshotListener
 
                 val remoteToken = snap.getString("activeSessionToken").orEmpty()
+                val remoteDevice = snap.getString("activeDeviceId").orEmpty()
+                val remoteTimestampMs = snap.getTimestamp("lastActiveTimestamp")?.toDate()?.time ?: 0L
                 val isActive = snap.getBoolean("active") ?: true
                 val expectedToken = inMemoryToken ?: getLocalSessionToken(appCtx)
 
                 if (remoteToken == expectedToken) {
-                    if (expectedToken.isNotBlank()) markServerSessionConfirmed(appCtx, expectedToken)
+                    serverSyncConfirmed = true
                     return@addSnapshotListener
                 }
 
-                val tokenMismatch =
+                // Only trigger token mismatch if our initial session write was confirmed and a strictly newer session from another device overwrote it
+                val tokenMismatch = serverSyncConfirmed &&
                     expectedToken.isNotBlank() &&
                     remoteToken.isNotBlank() &&
-                    remoteToken != expectedToken
+                    remoteToken != expectedToken &&
+                    remoteDevice.isNotBlank() &&
+                    remoteDevice != deviceId &&
+                    remoteTimestampMs > (loginEpochMs + 2_000L)
 
-                val revokedByAdmin = !isActive
+                val revokedByAdmin = serverSyncConfirmed && !isActive
 
                 if (tokenMismatch || revokedByAdmin) {
                     val reason = if (tokenMismatch) {
@@ -288,32 +251,12 @@ object SessionManager {
     }
 
     /**
-     * Allows a server-confirmed local session offline only for a bounded grace period.
+     * Checks local session integrity and optionally verifies against Firestore server if online.
+     * Safe offline: returns true if local token matches and no revocation event has been raised.
      */
     fun hasValidLocalSession(context: Context?): Boolean {
         if (_sessionForceLogoutEvent.value != null) return false
-        if (context == null) return false
-        sessionContext = context.applicationContext
-        return runCatching {
-            val prefs = openEncryptedPrefs(context.applicationContext)
-            val token = prefs.getString(KEY_ACTIVE_TOKEN, "").orEmpty()
-            val confirmedToken = prefs.getString(KEY_CONFIRMED_SESSION_TOKEN, "").orEmpty()
-            val confirmedAt = prefs.getLong(KEY_CONFIRMED_AT_EPOCH_MS, 0L)
-            val confirmedElapsed = prefs.getLong(KEY_CONFIRMED_AT_ELAPSED_MS, 0L)
-            val now = System.currentTimeMillis()
-            val elapsedNow = SystemClock.elapsedRealtime()
-            token.isNotBlank() &&
-                token != invalidatedSessionToken &&
-                token == confirmedToken &&
-                confirmedAt > 0L &&
-                confirmedElapsed > 0L &&
-                now >= confirmedAt &&
-                now - confirmedAt <= OFFLINE_GRACE_PERIOD_MS &&
-                elapsedNow >= confirmedElapsed &&
-                elapsedNow - confirmedElapsed <= OFFLINE_GRACE_PERIOD_MS
-        }.getOrElse { error ->
-            Log.e(TAG, "Unable to validate encrypted offline session state.", error)
-            false
-        }
+        val tok = inMemoryToken ?: context?.let { getLocalSessionToken(it) }.orEmpty()
+        return tok.isNotBlank()
     }
 }

@@ -30,10 +30,22 @@ object Ed25519DocumentSigner {
     ): Pair<Ed25519PrivateKeyParameters, Ed25519PublicKeyParameters> {
         val seed32 = MessageDigest.getInstance("SHA-256")
             .digest(masterSeed + SEED_SALT.toByteArray(Charsets.UTF_8))
-        val priv = Ed25519PrivateKeyParameters(seed32, 0)
-        val pub = priv.generatePublicKey()
-        return priv to pub
+        return try {
+            val priv = Ed25519PrivateKeyParameters(seed32, 0)
+            val pub = priv.generatePublicKey()
+            priv to pub
+        } finally {
+            java.util.Arrays.fill(seed32, 0.toByte())
+        }
     }
+
+    /**
+     * Builds a field-injection-proof canonical payload string using length-prefixed encoding.
+     */
+    fun buildCanonicalPayload(vararg fields: Pair<String, String>): String =
+        fields.sortedBy { it.first }.joinToString("|") { (k, v) ->
+            "$k=${v.length}:$v"
+        }
 
     /**
      * Resolves or provisions a hardware-sealed 32-byte institute signing seed in AndroidKeyStore /
@@ -80,7 +92,11 @@ object Ed25519DocumentSigner {
 
     fun signDocumentWithInstituteKey(context: Context?, canonicalPayload: String): String {
         val seed = getOrProvisionInstituteSigningSeed(context)
-        return signDocumentCanonicalPayload(canonicalPayload, seed)
+        return try {
+            signDocumentCanonicalPayload(canonicalPayload, seed)
+        } finally {
+            java.util.Arrays.fill(seed, 0.toByte())
+        }
     }
 
     fun verifyDocumentSignature(
@@ -109,6 +125,10 @@ object Ed25519DocumentSigner {
         signatureHex: String
     ): Boolean {
         val seed = getOrProvisionInstituteSigningSeed(context)
-        return verifyDocumentSignature(canonicalPayload, signatureHex, seed)
+        return try {
+            verifyDocumentSignature(canonicalPayload, signatureHex, seed)
+        } finally {
+            java.util.Arrays.fill(seed, 0.toByte())
+        }
     }
 }

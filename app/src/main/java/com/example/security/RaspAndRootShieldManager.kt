@@ -31,14 +31,26 @@ object RaspAndRootShieldManager : ThreatListener.ThreatDetected {
     @Volatile
     private var talsecInitialized: Boolean = false
 
-    private val talsecStartAttempted = AtomicBoolean(false)
+    /**
+     * Explicit fail-secure RASP state. Callers can detect uninitialized/failed RASP
+     * protection and restrict sensitive actions. Initialization exceptions are NOT
+     * silently swallowed; they are recorded here.
+     */
+    enum class RaspInitState { NOT_INITIALIZED, INITIALIZED, FAILED }
 
     @Volatile
-    private var initializationFailure: Throwable? = null
+    var raspInitState: RaspInitState = RaspInitState.NOT_INITIALIZED
+        private set
 
-    fun isRaspProtectionInitialized(): Boolean = talsecInitialized
+    @Volatile
+    var raspInitializationFailed: Boolean = false
+        private set
 
-    fun getInitializationFailure(): Throwable? = initializationFailure
+    @Volatile
+    var raspInitializationError: String? = null
+        private set
+
+    private val talsecStartAttempted = AtomicBoolean(false)
 
     @Volatile
     private var appContextRef: Context? = null
@@ -48,37 +60,45 @@ object RaspAndRootShieldManager : ThreatListener.ThreatDetected {
 
     fun clearForTestsIfAny() {
         _securityViolation.value = null
+        talsecInitialized = false
+        raspInitState = RaspInitState.NOT_INITIALIZED
+        raspInitializationFailed = false
+        raspInitializationError = null
+        talsecStartAttempted.set(false)
     }
 
+    /** True only when Talsec/RASP actually initialized without failure. */
+    fun isRaspProtectionActive(): Boolean =
+        talsecInitialized && raspInitState == RaspInitState.INITIALIZED && !raspInitializationFailed
+
+    /** Fail-secure: sensitive actions should be restricted when RASP is uninitialized/failed. */
+    fun isFailSecure(): Boolean = !isRaspProtectionActive()
+
     fun initializeShield(context: Context, expectedCertBase64Hash: String) {
-        talsecInitialized = false
-        initializationFailure = null
         val appContext = context.applicationContext ?: context
         appContextRef = appContext
         officialCertSha256Hex = BuildConfig.EXPECTED_RELEASE_CERT_SHA256
-        if (expectedCertBase64Hash.isBlank()) {
-            initializationFailure = SecurityException("RASP certificate configuration is missing")
-            _securityViolation.value = "RASP_INITIALIZATION_FAILED_FAIL_CLOSED"
-            return
-        }
 
         val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         if (isRobolectric) return
 
-        runCatching {
+        // FAIL SECURE: do NOT silently swallow RASP/Talsec initialization exceptions.
+        try {
             val rootBeer = RootBeer(appContext)
             if (!BuildConfig.DEBUG &&
                 (rootBeer.checkSuExists() || rootBeer.detectRootManagementApps())
             ) {
                 _securityViolation.value = "RASP_ROOT_BINARY_AND_APP_DETECTED"
             }
-            if (expectedCertBase64Hash.isNotBlank() &&
-                !talsecInitialized &&
+            if (expectedCertBase64Hash.isBlank()) {
+                // Cannot start Talsec without a trusted certificate hash; mark fail-secure.
+                markRaspInitFailed("Talsec expected certificate hash is blank; RASP cannot start.")
+            } else if (!talsecInitialized &&
                 talsecStartAttempted.compareAndSet(false, true)
             ) {
                 val startTalsecRunnable = Runnable {
-                    runCatching {
-                        if (talsecInitialized) return@runCatching
+                    try {
+                        if (talsecInitialized) return@Runnable
                         val trustedStandaloneInstallers = arrayOf(
                             "com.google.android.packageinstaller",
                             "com.android.packageinstaller",
@@ -104,8 +124,12 @@ object RaspAndRootShieldManager : ThreatListener.ThreatDetected {
                         ThreatListener(this).registerListener(appContext)
                         Talsec.start(appContext, config)
                         talsecInitialized = true
-                    }.onFailure {
+                        markRaspInitialized()
+                    } catch (t: Throwable) {
+                        // Do not swallow: record fail-secure state for callers.
+                        talsecInitialized = false
                         talsecStartAttempted.set(false)
+                        markRaspInitFailed("Talsec.start failed: ${t.localizedMessage}")
                     }
                 }
                 // Talsec internally registers receivers/handlers; run safely on Main Looper when called from IO.
@@ -115,11 +139,23 @@ object RaspAndRootShieldManager : ThreatListener.ThreatDetected {
                     Handler(Looper.getMainLooper()).post(startTalsecRunnable)
                 }
             }
-        }.onFailure { error ->
-            talsecInitialized = false
-            initializationFailure = error
-            _securityViolation.value = "RASP_INITIALIZATION_FAILED_FAIL_CLOSED"
+        } catch (t: Throwable) {
+            // Outer guard: record fail-secure state; never silently swallow RASP init errors.
+            markRaspInitFailed("RASP initialization failed: ${t.localizedMessage}")
         }
+    }
+
+    private fun markRaspInitialized() {
+        raspInitState = RaspInitState.INITIALIZED
+        raspInitializationFailed = false
+        raspInitializationError = null
+    }
+
+    private fun markRaspInitFailed(reason: String) {
+        raspInitState = RaspInitState.FAILED
+        raspInitializationFailed = true
+        raspInitializationError = reason
+        _securityViolation.value = "RASP_TALSEC_INIT_FAILED"
     }
 
     override fun onRootDetected() {

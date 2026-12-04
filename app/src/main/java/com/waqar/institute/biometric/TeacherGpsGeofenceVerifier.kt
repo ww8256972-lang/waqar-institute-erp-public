@@ -44,6 +44,14 @@ object TeacherGpsGeofenceVerifier {
 
     /** Reject stale GPS fixes older than this (measured via SystemClock.elapsedRealtimeNanos, tamper-proof). */
     const val MAX_LOCATION_AGE_MS: Long = 60_000L
+    private const val MAX_PLAUSIBLE_SPEED_MPS: Float = 60.0f // ~216 km/h
+
+    @Volatile
+    private var lastFixLat: Double? = null
+    @Volatile
+    private var lastFixLon: Double? = null
+    @Volatile
+    private var lastFixMonoMs: Long = 0L
 
     const val OUT_OF_RANGE_ALERT_MESSAGE: String =
         "Attendance Blocked: You must be inside the institute premises."
@@ -122,6 +130,15 @@ object TeacherGpsGeofenceVerifier {
             )
         }
 
+        if (!location.latitude.isFinite() || !location.longitude.isFinite() ||
+            location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0 ||
+            (location.latitude == 0.0 && location.longitude == 0.0)
+        ) {
+            return GeofenceVerificationResult.LocationUnavailable(
+                reason = "Invalid GPS coordinates received."
+            )
+        }
+
         // Anti-Spoofing check: Reject Fake GPS / Mock Location providers immediately
         if (isMockLocation(location)) {
             return GeofenceVerificationResult.MockLocationRejected(
@@ -137,12 +154,33 @@ object TeacherGpsGeofenceVerifier {
             )
         }
         // Staleness: reject stale fixes (tamper-proof monotonic clock, not wall-clock `time`).
+        val nowMonoMs = android.os.SystemClock.elapsedRealtime()
         val ageMs = (android.os.SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
         if (ageMs > MAX_LOCATION_AGE_MS || ageMs < 0L) {
             return GeofenceVerificationResult.LocationUnavailable(
                 reason = "GPS fix stale (${ageMs}ms > ${MAX_LOCATION_AGE_MS}ms)."
             )
         }
+
+        // Teleportation / impossible travel-speed check across consecutive fixes
+        val prevLat = lastFixLat
+        val prevLon = lastFixLon
+        val prevMono = lastFixMonoMs
+        if (prevLat != null && prevLon != null && prevMono > 0L && nowMonoMs > prevMono) {
+            val deltaRes = FloatArray(1)
+            Location.distanceBetween(prevLat, prevLon, location.latitude, location.longitude, deltaRes)
+            val dtSec = (nowMonoMs - prevMono) / 1000.0f
+            if (deltaRes[0] > 500.0f && dtSec < 60.0f && (deltaRes[0] / dtSec) > MAX_PLAUSIBLE_SPEED_MPS) {
+                return GeofenceVerificationResult.MockLocationRejected(
+                    latitude = location.latitude,
+                    longitude = location.longitude,
+                    alertMessage = "Attendance Blocked: Impossible GPS teleportation detected."
+                )
+            }
+        }
+        lastFixLat = location.latitude
+        lastFixLon = location.longitude
+        lastFixMonoMs = nowMonoMs
 
         val distanceMeters = calculateDistanceFromInstituteMeters(
             teacherLatitude = location.latitude,

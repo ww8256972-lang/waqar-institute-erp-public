@@ -45,7 +45,7 @@ class HmacGatewayJwtService(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) : GatewayJwtService {
     private val key: ByteArray = if (secretBytes.size >= 32) {
-        secretBytes
+        secretBytes.copyOf()
     } else {
         MessageDigest.getInstance("SHA-256").digest(secretBytes)
     }
@@ -70,15 +70,18 @@ class HmacGatewayJwtService(
 
     override fun verify(token: String): GatewayTokenClaims {
         val jwt = runCatching { SignedJWT.parse(token) }.getOrElse { throw Denied(401, "malformed token") }
+        if (jwt.header.algorithm != JWSAlgorithm.HS256) throw Denied(401, "invalid token algorithm")
         val ok = runCatching { jwt.verify(MACVerifier(key)) }.getOrDefault(false)
         if (!ok) throw Denied(401, "invalid token signature")
 
         val claims = jwt.jwtClaimsSet
+        if (claims.issuer != issuer) throw Denied(401, "token issuer mismatch")
         val exp = claims.expirationTime ?: throw Denied(401, "token missing exp")
         val now = nowMs()
         if (exp.time <= now) throw Denied(401, "token expired")
-        val iat = claims.issueTime
-        if (iat != null && (exp.time - iat.time) > 605_000L) {
+        val iat = claims.issueTime ?: throw Denied(401, "token missing iat")
+        if (iat.time > now + 60_000L) throw Denied(401, "token iat in future")
+        if ((exp.time - iat.time) > 605_000L) {
             throw Denied(401, "token lifetime exceeds 10 min")
         }
 
@@ -177,6 +180,7 @@ class DpopVerifier(
         if (header.algorithm != JWSAlgorithm.ES256) throw Denied(401, "invalid DPoP alg")
 
         val ecJwk = (header.jwk as? ECKey) ?: throw Denied(401, "DPoP missing EC jwk")
+        if (ecJwk.isPrivate) throw Denied(401, "DPoP jwk must not contain private key")
         val thumbprint = ecJwk.computeThumbprint().toString()
         if (!expectedJkt.isNullOrBlank() && !constantTimeEquals(thumbprint, expectedJkt)) {
             throw Denied(401, "DPoP key mismatch with token cnf.jkt")
@@ -523,6 +527,8 @@ suspend fun ApplicationCall.gate(d: Deps, p: Policy): Principal {
         )
 
         val device = d.devices.find(claims.deviceId) ?: throw Denied(401, "unknown device")
+        if (device.userId != claims.sub) throw Denied(403, "device owner mismatch")
+        if (!constantTimeEquals(device.pubkeyJkt, claims.cnfJkt)) throw Denied(403, "device key binding mismatch")
         if (device.revokedAt != null) throw Denied(403, "device revoked")
         if (p.requireHardwareAttestation && device.attestationLevel == AttestationLevel.SOFTWARE) {
             throw Denied(403, "hardware-backed key attestation required")
