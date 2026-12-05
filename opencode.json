@@ -2,5 +2,23 @@
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     "superpowers@git+https://github.com/obra/superpowers.git"
-  ]
+  ],
+  "mcp": {
+    "servers": {
+      "paperclip": {
+        "type": "local",
+        "command": [
+          "node",
+          "/data/user/0/ai.antigem/files/home/paperclip/cli/node_modules/tsx/dist/cli.mjs",
+          "/data/user/0/ai.antigem/files/home/paperclip/packages/mcp-server/src/stdio.ts"
+        ],
+        "cwd": "/data/user/0/ai.antigem/files/home/paperclip",
+        "environment": {
+          "PAPERCLIP_API_URL": "http://127.0.0.1:3100",
+          "PAPERCLIP_API_KEY": "paperclip-local-dev"
+        },
+        "disabled": false
+      }
+    }
+  }
 }
