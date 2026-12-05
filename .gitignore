@@ -2,6 +2,11 @@
 .gradle
 .kotlin
 /local.properties
+*.apk
+*.aab
+*.class
+*.jar
+*.dex
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
