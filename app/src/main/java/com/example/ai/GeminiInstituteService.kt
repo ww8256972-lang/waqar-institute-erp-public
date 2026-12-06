@@ -65,6 +65,9 @@ class GeminiInstituteService(
         const val MAX_OUTPUT_TOKENS = 350
         const val AI_TIMEOUT_MILLIS = 60_000L
 
+        /** Upper bound for a camera bitmap handed to multimodal AI (dimension cap is shared). */
+        private const val MAX_MULTIMODAL_IMAGE_BYTES = 64L * 1024 * 1024
+
         private val responseMemoryCache = ConcurrentHashMap<String, String>()
 
         private val OFFLINE_SYLLABUS_NOTES: List<Pair<Regex, String>> = listOf(
@@ -386,6 +389,16 @@ class GeminiInstituteService(
         role: PortalRole = PortalRole.STUDENT,
         userId: String = "student"
     ): String {
+        // Bound the untrusted camera bitmap BEFORE any AI processing / base64 conversion.
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+            return "Invalid image frame. Please capture the photo again."
+        }
+        val maxDim = com.example.security.EnterpriseInputUploadValidator.MAX_IMAGE_DIMENSION
+        if (bitmap.width > maxDim || bitmap.height > maxDim ||
+            bitmap.byteCount.toLong() > MAX_MULTIMODAL_IMAGE_BYTES
+        ) {
+            return "Image is too large for AI analysis. Please capture a smaller photo."
+        }
         when (val preCheck = AiRateLimiterManager.evaluatePreCacheGuardrails(userId, role, question, context)) {
             is AiRateLimiterManager.GuardrailCheckResult.LockedOut24Hours -> return preCheck.message
             is AiRateLimiterManager.GuardrailCheckResult.SecurityWarningStrikeOne -> return preCheck.message

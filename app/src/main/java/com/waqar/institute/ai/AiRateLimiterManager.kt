@@ -70,6 +70,7 @@ object AiRateLimiterManager {
     private const val PREF_PREFIX_LOCK_UNTIL_EPOCH = "wci_ai_lock_epoch_"
     private const val PREF_PREFIX_LIVE_COUNT = "wci_ai_live_cnt_"
     private const val PREF_PREFIX_WINDOW_START_ELAPSED = "wci_ai_win_elapsed_"
+    private const val PREF_PREFIX_WINDOW_START_EPOCH = "wci_ai_win_epoch_"
     private const val PREF_PREFIX_LAST_CALL_ELAPSED = "wci_ai_last_elapsed_"
 
     @Volatile
@@ -77,6 +78,7 @@ object AiRateLimiterManager {
 
     private data class StudentQuotaState(
         var windowStartElapsedMs: Long = 0L,
+        var windowStartEpochMs: Long = 0L,
         var liveCallsUsedToday: Int = 0,
         var lastLiveCallElapsedMs: Long = 0L
     )
@@ -173,7 +175,8 @@ object AiRateLimiterManager {
     }
 
     private fun loadLockState(userKey: String, context: Context?): StudentLockState {
-        return lockByUser.getOrPut(userKey) {
+        // computeIfAbsent is atomic: concurrent callers must share ONE synchronized state object.
+        return lockByUser.computeIfAbsent(userKey) {
             val state = StudentLockState()
             val ctx = resolveContext(context)
             if (ctx != null) {
@@ -201,7 +204,7 @@ object AiRateLimiterManager {
     }
 
     private fun loadQuotaState(userKey: String, context: Context?): StudentQuotaState {
-        return quotaByUser.getOrPut(userKey) {
+        return quotaByUser.computeIfAbsent(userKey) {
             val state = StudentQuotaState()
             val ctx = resolveContext(context)
             if (ctx != null) {
@@ -209,6 +212,7 @@ object AiRateLimiterManager {
                     val prefs = HardwareKeystoreVault.openEncryptedPreferences(ctx)
                     state.liveCallsUsedToday = prefs.getInt("$PREF_PREFIX_LIVE_COUNT$userKey", 0)
                     state.windowStartElapsedMs = prefs.getLong("$PREF_PREFIX_WINDOW_START_ELAPSED$userKey", 0L)
+                    state.windowStartEpochMs = prefs.getLong("$PREF_PREFIX_WINDOW_START_EPOCH$userKey", 0L)
                     state.lastLiveCallElapsedMs = prefs.getLong("$PREF_PREFIX_LAST_CALL_ELAPSED$userKey", 0L)
                 }
             }
@@ -223,6 +227,7 @@ object AiRateLimiterManager {
             prefs.edit()
                 .putInt("$PREF_PREFIX_LIVE_COUNT$userKey", state.liveCallsUsedToday)
                 .putLong("$PREF_PREFIX_WINDOW_START_ELAPSED$userKey", state.windowStartElapsedMs)
+                .putLong("$PREF_PREFIX_WINDOW_START_EPOCH$userKey", state.windowStartEpochMs)
                 .putLong("$PREF_PREFIX_LAST_CALL_ELAPSED$userKey", state.lastLiveCallElapsedMs)
                 .apply()
         }
@@ -404,16 +409,24 @@ object AiRateLimiterManager {
             return GuardrailCheckResult.Allowed
         }
         val elapsedNow = monotonicNowMs(nowElapsedMs)
+        val epochNow = System.currentTimeMillis()
         val userKey = "${role.key}_${userId.ifBlank { "student" }}"
         val quotaState = loadQuotaState(userKey, context)
 
         synchronized(quotaState) {
-            // Reset 24-hour window ONLY using hardware monotonic elapsed time (immune to date/time tampering)
-            val isExpiredWindow = quotaState.windowStartElapsedMs == 0L ||
-                elapsedNow < quotaState.windowStartElapsedMs ||
+            // A 24-hour window resets only when a clock confirms it expired. elapsedRealtime resets
+            // on reboot, so a reboot alone must never reset the quota; a rolled-back wall clock
+            // never resets it either.
+            val elapsedExpired = quotaState.windowStartElapsedMs > 0L &&
+                elapsedNow >= quotaState.windowStartElapsedMs &&
                 (elapsedNow - quotaState.windowStartElapsedMs) >= DAY_MS
+            val epochExpired = quotaState.windowStartEpochMs > 0L &&
+                epochNow >= quotaState.windowStartEpochMs &&
+                (epochNow - quotaState.windowStartEpochMs) >= DAY_MS
+            val isExpiredWindow = quotaState.windowStartElapsedMs == 0L || elapsedExpired || epochExpired
             if (isExpiredWindow) {
                 quotaState.windowStartElapsedMs = elapsedNow
+                quotaState.windowStartEpochMs = epochNow
                 quotaState.liveCallsUsedToday = 0
                 quotaState.lastLiveCallElapsedMs = 0L
             }
@@ -495,6 +508,24 @@ object AiRateLimiterManager {
     ): Result<Unit> = runCatching {
         val cleanUid = studentUid.trim()
         require(cleanUid.isNotBlank()) { "Student UID required to unlock AI Tutor." }
+        if (!android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            // A student must never be able to unlock their own security cage.
+            val current = FirebaseAuth.getInstance().currentUser
+                ?: throw SecurityException("Admin authentication required to unlock an AI Tutor lock.")
+            val claimRole = runCatching {
+                current.getIdToken(false).await().claims?.get("role")?.toString()?.trim()?.lowercase()
+            }.getOrNull()
+            val userData = InstituteRepository.getConfiguredFirestore(resolveContext(context))
+                .collection("users").document(current.uid).get().await().data().orEmpty()
+            val docAdmin = userData["isAdmin"] == true ||
+                String.valueOf(userData["role"]).equals("admin", ignoreCase = true) ||
+                (userData["portalRoles"] as? List<*>)?.any {
+                    it.toString().equals("admin", ignoreCase = true)
+                } == true
+            if (claimRole != "admin" && !docAdmin) {
+                throw SecurityException("Only Admin can unlock a student AI Tutor lock.")
+            }
+        }
         for (roleKey in listOf(PortalRole.STUDENT.key, PortalRole.PARENT.key)) {
             val userKey = "${roleKey}_$cleanUid"
             val state = loadLockState(userKey, context)

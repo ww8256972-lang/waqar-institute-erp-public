@@ -79,6 +79,40 @@ object OpenAiCloudFunctionSseClient {
             .build()
     }
 
+    /** Total SSE body bytes accepted from the proxy; a legitimate 350-token answer is ~2 KB. */
+    private const val MAX_SSE_RESPONSE_BYTES = 512 * 1024L
+
+    /**
+     * Hard byte ceiling for the SSE body so a malformed/infinite stream cannot exhaust memory.
+     * `BufferedReader.readLine()` cannot allocate beyond this total.
+     */
+    private class SizeCappedInputStream(
+        private val delegate: java.io.InputStream,
+        private val maxBytes: Long
+    ) : java.io.InputStream() {
+        private var readBytes = 0L
+
+        override fun read(): Int {
+            val b = delegate.read()
+            if (b >= 0) {
+                readBytes++
+                if (readBytes > maxBytes) throw IOException("AI proxy response exceeded the maximum permitted size.")
+            }
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = delegate.read(b, off, len)
+            if (n > 0) {
+                readBytes += n
+                if (readBytes > maxBytes) throw IOException("AI proxy response exceeded the maximum permitted size.")
+            }
+            return n
+        }
+
+        override fun close() = delegate.close()
+    }
+
     sealed class SseFrame {
         data class Delta(val text: String, val model: String? = null) : SseFrame()
         data class FallbackEligible(val reason: String, val message: String) : SseFrame()
@@ -233,10 +267,13 @@ object OpenAiCloudFunctionSseClient {
                             message = parsed.optString("error", "Security violation blocked.")
                         )
                     }
-                    if (response.code == 429 && parsed.optBoolean("quotaExceeded", false)) {
+                    if (response.code == 429) {
                         throw ProxyRateLimitException(
-                            retryAfterSeconds = parsed.optLong("retryAfterSeconds", 10L),
-                            message = parsed.optString("error", "Daily AI quota reached.")
+                            retryAfterSeconds = parsed.optLong(
+                                "retryAfterSeconds",
+                                response.header("Retry-After")?.toLongOrNull() ?: 10L
+                            ),
+                            message = parsed.optString("error", "AI rate limit reached. Please wait and retry.")
                         )
                     }
                     val errMsg = parsed.optString("error", "").takeIf { it.isNotBlank() }
@@ -247,7 +284,12 @@ object OpenAiCloudFunctionSseClient {
                 throw IllegalStateException("AI Tutor proxy returned HTTP ${response.code}")
             }
 
-            BufferedReader(InputStreamReader(body.byteStream(), StandardCharsets.UTF_8)).use { reader ->
+            BufferedReader(
+                InputStreamReader(
+                    SizeCappedInputStream(body.byteStream(), MAX_SSE_RESPONSE_BYTES),
+                    StandardCharsets.UTF_8
+                )
+            ).use { reader ->
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
                     when (val frame = parseSseDataLine(line!!)) {

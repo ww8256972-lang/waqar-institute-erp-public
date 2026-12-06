@@ -73,14 +73,14 @@ object EnterpriseRateLimiter {
     private const val MAX_TRACKED_BUCKETS = 4096
     private val memoryBuckets = ConcurrentHashMap<String, BucketState>()
     private val persistentFallbackStore = ConcurrentHashMap<String, String>()
-    private val bucketLocks = ConcurrentHashMap<String, Any>()
 
-    private fun lockFor(bucketKey: String): Any {
-        if (bucketLocks.size >= MAX_TRACKED_BUCKETS) {
-            bucketLocks.clear()
-        }
-        return bucketLocks.computeIfAbsent(bucketKey) { Any() }
-    }
+    // Fixed lock striping: bounded memory and a lock is never discarded while held
+    // (the previous map could be cleared mid-critical-section under bucket exhaustion).
+    private const val LOCK_STRIPE_COUNT = 64
+    private val lockStripes = Array(LOCK_STRIPE_COUNT) { Any() }
+
+    private fun lockFor(bucketKey: String): Any =
+        lockStripes[(bucketKey.hashCode() and 0x7FFFFFFF) % LOCK_STRIPE_COUNT]
 
     fun normalizeIdentityKey(raw: String): String =
         raw.trim().lowercase().replace(Regex("[^a-z0-9_.\\-@:]"), "_").ifBlank { "anonymous" }
