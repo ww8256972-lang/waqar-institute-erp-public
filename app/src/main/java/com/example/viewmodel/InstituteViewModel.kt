@@ -1150,6 +1150,41 @@ class InstituteViewModel(
         }
     }
 
+    /**
+     * Admin-only bulk student provisioning from a bounded CSV stream. Writes in Firestore-safe
+     * chunks (see [com.waqar.institute.admin.BulkStudentCsvProvisioner]); never fabricates rows.
+     */
+    fun provisionStudentsFromCsv(
+        csvInput: java.io.InputStream,
+        onResult: (com.waqar.institute.admin.BulkProvisionResult) -> Unit = {}
+    ) {
+        if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("bulk provision students from CSV")) return
+        val uid = currentActorUid() ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                com.waqar.institute.admin.BulkStudentCsvProvisioner.provision(
+                    input = csvInput,
+                    db = repository.firestoreDb(),
+                    adminAuthorized = true,
+                    actorUid = uid
+                )
+            }.getOrElse { err ->
+                com.waqar.institute.admin.BulkProvisionResult(
+                    totalRows = 0,
+                    provisionedCount = 0,
+                    skippedDuplicates = 0,
+                    failedRows = 1,
+                    errors = listOf(err.localizedMessage ?: "Bulk provisioning failed")
+                )
+            }
+            withContext(Dispatchers.Main.immediate) {
+                postMessage(result.summaryMessage())
+                onResult(result)
+            }
+        }
+    }
+
     fun deleteRoleCredential(username: String) {
         if (!ensureActiveSessionOrSignOut()) return
         if (!requireAdminRole("delete portal credentials")) return
@@ -1676,6 +1711,9 @@ class InstituteViewModel(
             if (com.institute.security.SecurityKit.isInitialized()) {
                 com.institute.security.SecurityKit.authz.clear()
             }
+        }
+        appContext?.let { ctx ->
+            runCatching { InstituteRepository.clearDeltaSyncCursors(ctx) }
         }
         authServiceProvider.signOut(appContext)
         cancelRealtimeStreams()

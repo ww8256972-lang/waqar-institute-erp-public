@@ -36,6 +36,18 @@ class InstituteBackgroundSyncWorker(
             val flushedAttendance = offlineRepo.flushUnsyncedOfflineQueue()
             val flushedMutations = IdempotentSyncManager.flushPendingMutations(applicationContext)
 
+            // Bounded delta warm-up only for a signed-in actor; a failure never fails the worker.
+            runCatching {
+                val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                if (!currentUid.isNullOrBlank()) {
+                    com.example.data.firestore.InstituteRepository.syncStudentsDeltaSince(
+                        context = applicationContext,
+                        actorUid = currentUid,
+                        maxPages = 5
+                    )
+                }
+            }
+
             Result.success(
                 workDataOf(
                     KEY_SYNCED_ATTENDANCE_COUNT to flushedAttendance,

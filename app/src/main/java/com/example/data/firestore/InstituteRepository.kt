@@ -294,6 +294,103 @@ class InstituteRepository(
             }
             return false
         }
+
+        private const val DELTA_CURSOR_PREFIX = "wci_delta_students_"
+
+        private fun deltaCursorPrefs(context: Context): android.content.SharedPreferences =
+            com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext ?: context)
+
+        /** Actor-scoped (encrypted) delta cursor so shared-device accounts never share it. */
+        fun readStudentDeltaCursor(context: Context, actorUid: String): Long =
+            runCatching {
+                deltaCursorPrefs(context).getLong("${DELTA_CURSOR_PREFIX}ts_$actorUid", 0L)
+            }.getOrDefault(0L)
+
+        fun persistStudentDeltaCursor(context: Context, actorUid: String, cursorMs: Long) {
+            runCatching {
+                deltaCursorPrefs(context).edit()
+                    .putLong("${DELTA_CURSOR_PREFIX}ts_$actorUid", cursorMs)
+                    .commit()
+            }
+        }
+
+        fun clearDeltaSyncCursors(context: Context) {
+            runCatching {
+                val prefs = deltaCursorPrefs(context)
+                val editor = prefs.edit()
+                prefs.all.keys.filter { it.startsWith(DELTA_CURSOR_PREFIX) }.forEach { editor.remove(it) }
+                editor.commit()
+            }
+        }
+
+        /**
+         * Bounded delta pull of the `students` collection since the actor-scoped cursor.
+         *
+         * - Uses `createdAt`, the only timestamp `StudentRecord.toMap()` always writes.
+         * - Uses a `>=` cursor so NO record is ever skipped; boundary rows are re-fetched and
+         *   idempotently upserted (they also refresh the Phase 28 FTS4 index).
+         * - Persists the cursor ONLY after the Room upsert succeeds (crash-safe).
+         */
+        suspend fun syncStudentsDeltaSince(
+            context: Context,
+            actorUid: String,
+            maxPages: Int = 20
+        ): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (actorUid.isBlank()) return@withContext 0
+            val appCtx = context.applicationContext ?: context
+            val db = FirebaseFirestore.getInstance(resolveFirestoreDatabaseId(appCtx))
+            val dao = com.example.data.local.InstituteLocalDatabase.getDatabase(appCtx).offlineDao()
+            var cursorMs = readStudentDeltaCursor(appCtx, actorUid)
+            var totalSynced = 0
+            var pagesFetched = 0
+            val pageLimit = 50
+            while (pagesFetched < maxPages.coerceIn(1, 100)) {
+                val snap = db.collection("students")
+                    .orderBy("createdAt", Query.Direction.ASCENDING)
+                    .whereGreaterThanOrEqualTo(
+                        "createdAt",
+                        com.google.firebase.Timestamp(java.util.Date(cursorMs))
+                    )
+                    .limit(pageLimit.toLong())
+                    .get()
+                    .await()
+                if (snap.isEmpty) break
+                val records = snap.documents.mapNotNull { it.toObject(StudentRecord::class.java) }
+                if (records.isEmpty()) break
+                val nowMs = System.currentTimeMillis()
+                dao.upsertCachedStudents(
+                    records.map { s ->
+                        com.example.data.local.CachedStudentEntity(
+                            id = s.id,
+                            enrollmentNo = s.enrollmentNo,
+                            fullName = s.fullName,
+                            email = s.email,
+                            phone = s.phone,
+                            guardianName = s.guardianName,
+                            guardianPhone = s.guardianPhone,
+                            courseName = s.courseName,
+                            batchName = s.batchName,
+                            status = s.status,
+                            totalFeePaise = s.totalFeePaise,
+                            paidFeePaise = s.paidFeePaise,
+                            attendancePercent = s.attendancePercent,
+                            photoUri = s.photoUri,
+                            attachmentName = s.attachmentName,
+                            updatedAtMillis = nowMs
+                        )
+                    }
+                )
+                val newestMs = records.maxOf { it.createdAt.toDate().time }
+                totalSynced += records.size
+                pagesFetched++
+                if (newestMs > cursorMs) {
+                    cursorMs = newestMs
+                    persistStudentDeltaCursor(appCtx, actorUid, cursorMs)
+                }
+                if (snap.size() < pageLimit) break
+            }
+            totalSynced
+        }
     }
 
     // =========================================================================

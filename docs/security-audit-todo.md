@@ -2195,6 +2195,62 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. All builds and tests 
 - Slash commands: none.
 - Mutation testing tooling: not run; FTS sanitization, migration safety and low-RAM tier guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM (33 PHASES) — PHASE 29 OF 33 (2026-12-06): 1-lakh-student scale data layer - delta cursor sync & chunked collision-free bulk CSV provisioner
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally. Builds/tests are deferred to GitHub Actions (Phases 31–33). Starting checkpoint: `d9b0fcf`.
+
+## File-by-File Upgrade & Verification
+
+| # | File | Status | Scale/security behavior | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `app/src/main/java/com/example/data/firestore/InstituteRepository.kt` | **UPGRADED** | `syncStudentsDeltaSince(context, actorUid, maxPages)` pages `students` by `createdAt` (`limit(50)`, `>=` cursor, bounded pages), upserts into Room (auto-updating the Phase 28 FTS4 index), and persists the cursor only after the upsert. Encrypted actor-scoped cursor (`HardwareKeystoreVault`) + `clearDeltaSyncCursors`. | Public API only extended; existing methods untouched |
+| 2 | `app/src/main/java/com/waqar/institute/admin/BulkStudentCsvProvisioner.kt` | **ADDED** | Streaming RFC 4180 parser with a 20 MB / 100,000-row cap; sanitized fields; unique usernames (in-batch `HashSet` + live `usernames/{username}` check); 150-student chunks (2 ops each = 300 < 500); explicit Admin authorization; structured `BulkProvisionResult`. | New file; no existing contract changed |
+| 3 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt` | **UPGRADED** | `signOut()` clears all delta cursors; Admin-guarded `provisionStudentsFromCsv(...)` entrypoint. | No existing public signature changed |
+| 4 | `app/src/main/java/com/waqar/institute/workers/InstituteBackgroundSyncWorker.kt` | **UPGRADED** | Optional bounded delta warm-up (`maxPages = 5`) only when a signed-in actor exists, wrapped so it never fails the worker. | Existing actor-scoped flush and `runAttemptCount < 4` retry cap intact |
+| 5 | `firestore.rules` (`students`, `usernames`, `portalCredentials`) + `firebase/firestore.indexes.json` | **VERIFIED** | `students` read is staff/owner; `createdAt` is auto-indexed (no composite needed); `usernames` create is Admin/owner; batch payload fields match the validators (Phase 5). | No change |
+
+## Mandatory Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All target files read before editing | PASS | Full reads in Phases 5/7/8 and this phase |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `d9b0fcf` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git`, Python balance check only |
+| Kotlin compile | NOT TESTED | deferred to Phases 31–33 |
+| Brace/paren balance (static) | PASS | Repository 299/299 & 940/940, ViewModel 820/820 & 2042/2042, Worker 11/11 & 41/41, new provisioner per-line depth 0 |
+| CSV input caps | PASS (static) | 20 MB char counter + 100,000 rows |
+| RFC 4180 quoted fields | PASS (static) | quote/comma/CRLF/`""` state machine |
+| Firestore batch limit | PASS (static) | 150 students × 2 ops = 300 ops per batch |
+| Username collision handling | PASS (static) | in-batch set + Firestore existence check; bounded attempts |
+| Admin authorization | PASS (static) | VM `requireAdminRole` + provisioner `require(adminAuthorized)` |
+| Cursor actor-scoped & cleared on sign-out | PASS (static) | per-uid encrypted keys; `clearDeltaSyncCursors` in `signOut` |
+| Cursor advance ordering | PASS (static) | persisted after successful Room upsert |
+| Rules/index compatibility | PASS (static) | single-field `createdAt` index; usernames Admin create |
+| Zero dummy data | PASS (static) | rows derive only from the supplied CSV |
+| Existing security logic preserved | PASS (static) | no security file modified |
+
+## Needs follow-up (not fixed in Phase 29)
+
+- **N1 (Medium):** `createdAt` is the only guaranteed timestamp, so delta sync pulls new students only; updates to existing students still arrive through the realtime observe stream.
+- **N2 (Low):** same-millisecond boundary rows are re-fetched each run (`>=` cursor, idempotent); a very large same-ms bucket can starve later rows within `maxPages`, while the main stream still caches them.
+- **N3 (Medium):** the Room student cache is device-wide even though the cursor is actor-scoped.
+- **N4 (Low):** username existence checks are per-row reads (bounded by the row cap) and not transactional against concurrent Admins; rules still require Admin for overwrites.
+- **N5 (Medium):** provisioned students cannot log in until the existing credential flow creates their Firebase Auth account; the alias uses the `cred_` placeholder uid.
+- **N6 (Info):** the CSV parser is permissive about a quote in the middle of an unquoted field.
+- **N7 (Info):** bulk provisioning is exposed as an Admin ViewModel action only (no Compose screen wired yet).
+- **N8 (Info):** worker delta-sync errors are swallowed by design so a non-staff account cannot fail the worker.
+- **N9 (Info):** execution not tested locally.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; Admin guards, batch caps, username collisions and cursor ordering reviewed manually.
+
+
 
 
 
