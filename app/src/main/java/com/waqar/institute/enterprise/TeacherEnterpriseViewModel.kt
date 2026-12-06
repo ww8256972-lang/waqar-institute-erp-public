@@ -21,6 +21,8 @@ data class TeacherEnterpriseUiState(
     val profileRecords: List<TeacherProfileRecord> = emptyList(),
     val academicOps: List<TeacherAcademicOpRecord> = emptyList(),
     val classroomOps: List<TeacherClassroomOpRecord> = emptyList(),
+    val workflowOps: List<TeacherWorkflowOpRecord> = emptyList(),
+    val performanceRecords: List<TeacherPerformanceRecord> = emptyList(),
     val statusMessage: String? = null
 )
 
@@ -71,12 +73,16 @@ class TeacherEnterpriseViewModel : ViewModel() {
                 val profile = repository.loadOwnProfileRecords(uid)
                 val academic = repository.loadOwnAcademicOps(uid)
                 val classroom = repository.loadOwnClassroomOps(uid)
+                val workflow = repository.loadOwnWorkflowOps(uid)
+                val performance = repository.loadOwnPerformanceRecords(uid)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         profileRecords = profile,
                         academicOps = academic,
-                        classroomOps = classroom
+                        classroomOps = classroom,
+                        workflowOps = workflow,
+                        performanceRecords = performance
                     )
                 }
             }
@@ -332,6 +338,175 @@ class TeacherEnterpriseViewModel : ViewModel() {
             }
         }
     }
+
+    // ------------------------------------------------------------------
+    // Classroom & Lab Part B (functions 26-30)
+    // ------------------------------------------------------------------
+
+    fun logClassroomIncident(room: String, batchName: String, severity: String, description: String) =
+        submitClassroomOp(
+            TeacherClassroomOpRecord(
+                opType = "INCIDENT",
+                roomOrLabName = room,
+                batchName = batchName,
+                priority = severity.ifBlank { "MEDIUM" },
+                purpose = description,
+                dateIso = todayIso()
+            )
+        )
+
+    fun logStudentConduct(
+        studentId: String,
+        studentName: String,
+        allowedStudentIds: Set<String>,
+        batchName: String,
+        note: String
+    ) {
+        if (studentId.isBlank() || studentId !in allowedStudentIds) {
+            postStatus("Selected student is not in your assigned batches.")
+            return
+        }
+        submitClassroomOp(
+            TeacherClassroomOpRecord(
+                opType = "STUDENT_CONDUCT",
+                studentId = studentId,
+                studentName = studentName,
+                batchName = batchName,
+                purpose = note,
+                dateIso = todayIso()
+            )
+        )
+    }
+
+    fun submitInventoryCheck(room: String, itemsChecked: String, discrepancies: String) =
+        submitClassroomOp(
+            TeacherClassroomOpRecord(
+                opType = "INVENTORY_CHECK",
+                roomOrLabName = room,
+                purpose = "Items checked: $itemsChecked | Discrepancies: $discrepancies",
+                dateIso = todayIso()
+            )
+        )
+
+    fun logLabUtilization(labName: String, batchName: String, pcsUsed: String, durationMins: String) {
+        val pcs = pcsUsed.toIntOrNull()
+        val mins = durationMins.toIntOrNull()
+        if (pcs == null || pcs <= 0 || mins == null || mins <= 0) {
+            postStatus("Enter a valid PC count and duration in minutes.")
+            return
+        }
+        submitClassroomOp(
+            TeacherClassroomOpRecord(
+                opType = "LAB_UTILIZATION",
+                roomOrLabName = labName,
+                batchName = batchName,
+                pcCount = pcs,
+                durationMinutes = mins,
+                dateIso = todayIso()
+            )
+        )
+    }
+
+    fun requestTeachingResource(resourceName: String, purpose: String) =
+        submitClassroomOp(
+            TeacherClassroomOpRecord(
+                opType = "RESOURCE_REQUEST",
+                itemName = resourceName,
+                purpose = purpose,
+                dateIso = todayIso()
+            )
+        )
+
+    // ------------------------------------------------------------------
+    // Teacher workflow (functions 31-40) and PD log (44)
+    // ------------------------------------------------------------------
+
+    fun submitWorkRequest(title: String, description: String, priority: String = "MEDIUM") =
+        submitWorkflowOp("WORK_REQUEST", title, description, priority = priority)
+
+    fun submitAdminTaskUpdate(taskTitle: String, progressNote: String) =
+        submitWorkflowOp("ADMIN_TASK_UPDATE", taskTitle, progressNote)
+
+    fun escalateTask(taskTitle: String, reason: String) =
+        submitWorkflowOp("TASK_ESCALATION", taskTitle, reason, priority = "HIGH")
+
+    fun submitDepartmentHandover(title: String, checklistNotes: String) =
+        submitWorkflowOp("DEPARTMENT_HANDOVER", title, checklistNotes)
+
+    fun requestSubstitution(dateIso: String, batchName: String, proposedSubstitute: String, reason: String) =
+        submitWorkflowOp(
+            "SUBSTITUTION_REQUEST",
+            "Substitution request $dateIso",
+            reason,
+            batchName = batchName,
+            dateIso = dateIso,
+            proposedSubstitute = proposedSubstitute
+        )
+
+    fun reportCalendarConflict(title: String, description: String, dateIso: String) =
+        submitWorkflowOp("CALENDAR_CONFLICT", title, description, dateIso = dateIso, priority = "HIGH")
+
+    fun logMeetingMinutes(title: String, minutes: String) =
+        submitWorkflowOp("MEETING_MINUTES", title, minutes)
+
+    fun acknowledgeCircular(circularTitle: String, note: String) =
+        submitWorkflowOp("CIRCULAR_ACK", circularTitle, note)
+
+    fun raiseInternalHelpdesk(title: String, description: String, priority: String = "MEDIUM") =
+        submitWorkflowOp("INTERNAL_HELPDESK", title, description, priority = priority)
+
+    fun raiseGrievance(title: String, description: String) =
+        submitWorkflowOp("GRIEVANCE", title, description, priority = "HIGH")
+
+    fun logPdRecord(title: String, description: String) =
+        submitWorkflowOp("PD_RECORD", title, description)
+
+    private fun submitWorkflowOp(
+        opType: String,
+        title: String,
+        description: String,
+        batchName: String = "",
+        dateIso: String = "",
+        priority: String = "MEDIUM",
+        proposedSubstitute: String = ""
+    ) {
+        if (!isTeacherOrAdmin(_uiState.value.role)) {
+            postStatus("Teacher role required.")
+            return
+        }
+        if (title.isBlank()) {
+            postStatus("A title is required.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val record = TeacherWorkflowOpRecord(
+                teacherUid = _uiState.value.uid,
+                opType = opType,
+                title = title,
+                description = description,
+                batchName = batchName,
+                dateIso = dateIso.ifBlank { todayIso() },
+                priority = priority,
+                proposedSubstitute = proposedSubstitute,
+                status = TeacherEnterpriseRepository.forcedWorkflowStatus(opType)
+            )
+            val res = repository.createWorkflowOp(record)
+            withContext(Dispatchers.Main.immediate) {
+                res.onSuccess {
+                    postStatus("$opType submitted (${TeacherEnterpriseRepository.forcedWorkflowStatus(opType)}).")
+                    loadAll()
+                }.onFailure { postStatus("Submission failed: ${it.localizedMessage ?: "unknown error"}") }
+            }
+        }
+    }
+
+    /** #48: own workload only - from this teacher's batches, coverage and lab logs. */
+    fun computeWorkload(assignedBatchCount: Int): TeacherWorkloadSummary =
+        TeacherEnterpriseCalculators.computeOwnWorkload(
+            assignedBatchCount = assignedBatchCount,
+            academicOps = _uiState.value.academicOps,
+            classroomOps = _uiState.value.classroomOps
+        )
 
     fun clearAll() {
         loaderJob?.cancel()

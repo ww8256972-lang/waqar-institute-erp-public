@@ -665,6 +665,9 @@ fun TeacherClassroomLabPart1Hub(state: InstituteUiState, modifier: Modifier = Mo
         if (uid.isNotBlank()) teacherVm.bind(uid, state.activePortalRole)
     }
     var activeDialog by remember { mutableStateOf<String?>(null) }
+    val students = state.students
+    var conductStudent by remember(students) { mutableStateOf(students.firstOrNull()) }
+    val allowedStudentIds = remember(students) { students.map { it.id }.toSet() }
 
     fun opsOf(type: String) = portal.classroomOps.filter { it.opType.equals(type, true) }
 
@@ -705,6 +708,43 @@ fun TeacherClassroomLabPart1Hub(state: InstituteUiState, modifier: Modifier = Mo
             TeacherFunctionCard(25, "Classroom Maintenance Requests") {
                 ClassroomHistory(opsOf("MAINTENANCE_REQUEST"))
                 ShimmerButton(text = "Request Maintenance", onClick = { activeDialog = "MAINTENANCE_REQUEST" }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        item {
+            TeacherFunctionCard(26, "Classroom Incident Register") {
+                ClassroomHistory(opsOf("INCIDENT"))
+                ShimmerButton(text = "Log Incident", onClick = { activeDialog = "INCIDENT" }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        item {
+            TeacherFunctionCard(27, "Student Classroom Conduct Records") {
+                TeacherStudentSelector(students = students, selected = conductStudent, onSelect = { conductStudent = it })
+                ClassroomHistory(opsOf("STUDENT_CONDUCT"))
+                ShimmerButton(
+                    text = "Log Conduct Note",
+                    enabled = conductStudent != null && allowedStudentIds.isNotEmpty(),
+                    onClick = { activeDialog = "STUDENT_CONDUCT" },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        item {
+            TeacherFunctionCard(28, "Classroom Inventory Verification") {
+                ClassroomHistory(opsOf("INVENTORY_CHECK"))
+                ShimmerButton(text = "Submit Inventory Check", onClick = { activeDialog = "INVENTORY_CHECK" }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        item {
+            TeacherFunctionCard(29, "Lab Session Utilization Register") {
+                ClassroomHistory(opsOf("LAB_UTILIZATION"))
+                ShimmerButton(text = "Log Lab Utilization", onClick = { activeDialog = "LAB_UTILIZATION" }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        item {
+            TeacherFunctionCard(30, "Teaching Resource Management") {
+                TeacherHint("Admin-allocated resources are shown through your request status below.")
+                ClassroomHistory(opsOf("RESOURCE_REQUEST"))
+                ShimmerButton(text = "Request Teaching Resource", onClick = { activeDialog = "RESOURCE_REQUEST" }, modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -758,6 +798,65 @@ fun TeacherClassroomLabPart1Hub(state: InstituteUiState, modifier: Modifier = Mo
             ),
             onDismiss = { activeDialog = null }
         ) { v -> teacherVm.requestMaintenance(v["room"].orEmpty(), v["issue"].orEmpty(), v["priority"].orEmpty().ifBlank { "MEDIUM" }) }
+        "INCIDENT" -> TeacherOpFormDialog(
+            title = "Classroom Incident",
+            fields = listOf(
+                TeacherFieldSpec("room", "Room / Lab"),
+                TeacherFieldSpec("batch", "Batch Name", optional = true),
+                TeacherFieldSpec("severity", "Severity (LOW/MEDIUM/HIGH)", optional = true),
+                TeacherFieldSpec("description", "Incident Description")
+            ),
+            onDismiss = { activeDialog = null }
+        ) { v ->
+            teacherVm.logClassroomIncident(
+                v["room"].orEmpty(), v["batch"].orEmpty(),
+                v["severity"].orEmpty().ifBlank { "MEDIUM" }, v["description"].orEmpty()
+            )
+        }
+        "STUDENT_CONDUCT" -> TeacherOpFormDialog(
+            title = "Student Conduct Note",
+            fields = listOf(
+                TeacherFieldSpec("batch", "Batch Name", optional = true),
+                TeacherFieldSpec("note", "Conduct Note")
+            ),
+            onDismiss = { activeDialog = null }
+        ) { v ->
+            val stu = conductStudent
+            if (stu != null) {
+                teacherVm.logStudentConduct(stu.id, stu.fullName, allowedStudentIds, v["batch"].orEmpty(), v["note"].orEmpty())
+            }
+        }
+        "INVENTORY_CHECK" -> TeacherOpFormDialog(
+            title = "Classroom Inventory Verification",
+            fields = listOf(
+                TeacherFieldSpec("room", "Room / Lab"),
+                TeacherFieldSpec("items", "Items Checked"),
+                TeacherFieldSpec("discrepancies", "Discrepancies", optional = true)
+            ),
+            onDismiss = { activeDialog = null }
+        ) { v -> teacherVm.submitInventoryCheck(v["room"].orEmpty(), v["items"].orEmpty(), v["discrepancies"].orEmpty()) }
+        "LAB_UTILIZATION" -> TeacherOpFormDialog(
+            title = "Lab Session Utilization",
+            fields = listOf(
+                TeacherFieldSpec("lab", "Lab Name"),
+                TeacherFieldSpec("batch", "Batch Name", optional = true),
+                TeacherFieldSpec("pcs", "PCs Used", numeric = true),
+                TeacherFieldSpec("mins", "Duration (minutes)", numeric = true)
+            ),
+            onDismiss = { activeDialog = null }
+        ) { v ->
+            teacherVm.logLabUtilization(
+                v["lab"].orEmpty(), v["batch"].orEmpty(), v["pcs"].orEmpty(), v["mins"].orEmpty()
+            )
+        }
+        "RESOURCE_REQUEST" -> TeacherOpFormDialog(
+            title = "Teaching Resource Request",
+            fields = listOf(
+                TeacherFieldSpec("resource", "Resource Name"),
+                TeacherFieldSpec("purpose", "Purpose")
+            ),
+            onDismiss = { activeDialog = null }
+        ) { v -> teacherVm.requestTeachingResource(v["resource"].orEmpty(), v["purpose"].orEmpty()) }
     }
 }
 

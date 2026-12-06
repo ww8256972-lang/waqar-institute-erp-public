@@ -122,6 +122,9 @@ data class TeacherClassroomOpRecord(
     val opType: String = "",
     val roomOrLabName: String = "",
     val pcCount: Int = 0,
+    val durationMinutes: Int = 0,
+    val studentId: String = "",
+    val studentName: String = "",
     val itemName: String = "",
     val quantity: Int = 0,
     val batchName: String = "",
@@ -140,6 +143,9 @@ data class TeacherClassroomOpRecord(
         "opType" to opType,
         "roomOrLabName" to roomOrLabName,
         "pcCount" to pcCount,
+        "durationMinutes" to durationMinutes,
+        "studentId" to studentId,
+        "studentName" to studentName,
         "itemName" to itemName,
         "quantity" to quantity,
         "batchName" to batchName,
@@ -161,6 +167,9 @@ data class TeacherClassroomOpRecord(
             opType = map["opType"] as? String ?: "",
             roomOrLabName = map["roomOrLabName"] as? String ?: "",
             pcCount = (map["pcCount"] as? Number)?.toInt() ?: 0,
+            durationMinutes = (map["durationMinutes"] as? Number)?.toInt() ?: 0,
+            studentId = map["studentId"] as? String ?: "",
+            studentName = map["studentName"] as? String ?: "",
             itemName = map["itemName"] as? String ?: "",
             quantity = (map["quantity"] as? Number)?.toInt() ?: 0,
             batchName = map["batchName"] as? String ?: "",
@@ -199,6 +208,112 @@ data class ChapterTeachingProgressItem(
     val coverageHours: Double = 0.0,
     val plannedSessions: Int = 0,
     val progressPercent: Int = 0
+)
+
+@Keep
+data class TeacherWorkflowOpRecord(
+    val id: String = "",
+    val teacherUid: String = "",
+    val opType: String = "",
+    val title: String = "",
+    val description: String = "",
+    val batchId: String = "",
+    val batchName: String = "",
+    val studentId: String = "",
+    val studentName: String = "",
+    val dateIso: String = "",
+    val priority: String = "MEDIUM",
+    val proposedSubstitute: String = "",
+    val status: String = "OPEN",
+    val adminRemarks: String = "",
+    val createdAt: Timestamp = Timestamp.now(),
+    val updatedAt: Timestamp = Timestamp.now()
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "teacherUid" to teacherUid,
+        "opType" to opType,
+        "title" to title,
+        "description" to description,
+        "batchId" to batchId,
+        "batchName" to batchName,
+        "studentId" to studentId,
+        "studentName" to studentName,
+        "dateIso" to dateIso,
+        "priority" to priority,
+        "proposedSubstitute" to proposedSubstitute,
+        "status" to status,
+        "adminRemarks" to adminRemarks,
+        "createdAt" to createdAt,
+        "updatedAt" to updatedAt
+    )
+
+    companion object {
+        fun fromMap(id: String, map: Map<String, Any?>): TeacherWorkflowOpRecord = TeacherWorkflowOpRecord(
+            id = id,
+            teacherUid = map["teacherUid"] as? String ?: "",
+            opType = map["opType"] as? String ?: "",
+            title = map["title"] as? String ?: "",
+            description = map["description"] as? String ?: "",
+            batchId = map["batchId"] as? String ?: "",
+            batchName = map["batchName"] as? String ?: "",
+            studentId = map["studentId"] as? String ?: "",
+            studentName = map["studentName"] as? String ?: "",
+            dateIso = map["dateIso"] as? String ?: "",
+            priority = map["priority"] as? String ?: "MEDIUM",
+            proposedSubstitute = map["proposedSubstitute"] as? String ?: "",
+            status = map["status"] as? String ?: "OPEN",
+            adminRemarks = map["adminRemarks"] as? String ?: "",
+            createdAt = map["createdAt"] as? Timestamp ?: Timestamp.now(),
+            updatedAt = map["updatedAt"] as? Timestamp ?: Timestamp.now()
+        )
+    }
+}
+
+@Keep
+data class TeacherPerformanceRecord(
+    val id: String = "",
+    val teacherUid: String = "",
+    val recordType: String = "",
+    val title: String = "",
+    val summary: String = "",
+    val scorePercent: Int = 0,
+    val periodLabel: String = "",
+    val status: String = "PUBLISHED",
+    val updatedAt: Timestamp = Timestamp.now()
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "teacherUid" to teacherUid,
+        "recordType" to recordType,
+        "title" to title,
+        "summary" to summary,
+        "scorePercent" to scorePercent,
+        "periodLabel" to periodLabel,
+        "status" to status,
+        "updatedAt" to updatedAt
+    )
+
+    companion object {
+        fun fromMap(id: String, map: Map<String, Any?>): TeacherPerformanceRecord = TeacherPerformanceRecord(
+            id = id,
+            teacherUid = map["teacherUid"] as? String ?: "",
+            recordType = map["recordType"] as? String ?: "",
+            title = map["title"] as? String ?: "",
+            summary = map["summary"] as? String ?: "",
+            scorePercent = (map["scorePercent"] as? Number)?.toInt()?.coerceIn(0, 100) ?: 0,
+            periodLabel = map["periodLabel"] as? String ?: "",
+            status = map["status"] as? String ?: "PUBLISHED",
+            updatedAt = map["updatedAt"] as? Timestamp ?: Timestamp.now()
+        )
+    }
+}
+
+@Keep
+data class TeacherWorkloadSummary(
+    val assignedBatchCount: Int = 0,
+    val totalCoverageHours: Double = 0.0,
+    val labUtilizationMinutes: Int = 0,
+    val lessonPlanCount: Int = 0,
+    val workloadScore: Int = 0
 )
 
 /**
@@ -289,5 +404,32 @@ object TeacherEnterpriseCalculators {
                 progressPercent = pct
             )
         }.sortedByDescending { it.progressPercent }
+    }
+
+    /**
+     * Own workload only: derived exclusively from the signed-in teacher's assigned batch count,
+     * own coverage logs and own lab utilization records (never another teacher's data).
+     */
+    fun computeOwnWorkload(
+        assignedBatchCount: Int,
+        academicOps: List<TeacherAcademicOpRecord>,
+        classroomOps: List<TeacherClassroomOpRecord>
+    ): TeacherWorkloadSummary {
+        val coverageHours = academicOps
+            .filter { it.opType.equals("COVERAGE", true) }
+            .sumOf { it.hours.coerceAtLeast(0.0) }
+        val labMinutes = classroomOps
+            .filter { it.opType.equals("LAB_UTILIZATION", true) }
+            .sumOf { it.durationMinutes.coerceAtLeast(0) }
+        val lessonPlans = academicOps.count { it.opType.equals("LESSON_PLAN", true) }
+        val score = ((coverageHours / 40.0) * 50.0 + (labMinutes / 600.0) * 30.0 + (lessonPlans / 10.0) * 20.0)
+            .coerceIn(0.0, 100.0)
+        return TeacherWorkloadSummary(
+            assignedBatchCount = assignedBatchCount.coerceAtLeast(0),
+            totalCoverageHours = coverageHours,
+            labUtilizationMinutes = labMinutes,
+            lessonPlanCount = lessonPlans,
+            workloadScore = if (score.isFinite()) score.toInt().coerceIn(0, 100) else 0
+        )
     }
 }

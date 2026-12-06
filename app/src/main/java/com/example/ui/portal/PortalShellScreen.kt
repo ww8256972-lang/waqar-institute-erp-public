@@ -106,6 +106,8 @@ val AllDrawerDestinations = listOf(
     com.waqar.institute.navigation.AppDrawer.teacherProfileDestination,
     com.waqar.institute.navigation.AppDrawer.teacherAcademicDestination,
     com.waqar.institute.navigation.AppDrawer.teacherClassroomDestination,
+    com.waqar.institute.navigation.AppDrawer.teacherWorkflowDestination,
+    com.waqar.institute.navigation.AppDrawer.teacherPerformanceDestination,
     com.waqar.institute.navigation.AppDrawer.codingSandboxDestination,
     com.waqar.institute.navigation.AppDrawer.academicProSuiteDestination,
     com.waqar.institute.navigation.AppDrawer.upiAutoEmiVaultDestination,
@@ -137,6 +139,8 @@ fun allowedDrawerDestinationsForRole(role: PortalRole): List<ModuleDestination> 
             com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_PROFILE,
             com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_ACADEMIC,
             com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_CLASSROOM,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_WORKFLOW,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_PERFORMANCE,
             com.waqar.institute.navigation.AppDrawer.ROUTE_TERMS_AND_CONDITIONS
         )
         PortalRole.STUDENT -> setOf(
@@ -897,6 +901,12 @@ private fun PortalShellBody(
                                 }
                                 com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_CLASSROOM -> {
                                     com.waqar.institute.enterprise.ui.TeacherClassroomLabPart1Hub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_WORKFLOW -> {
+                                    com.waqar.institute.enterprise.ui.TeacherWorkflowHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_PERFORMANCE -> {
+                                    com.waqar.institute.enterprise.ui.TeacherPerformanceDevHub(state = state)
                                 }
                                 else -> AdminDashboardModule(
                                     state = state,

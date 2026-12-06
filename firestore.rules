@@ -1383,8 +1383,23 @@ service cloud.firestore {
       allow list: if (isAdmin() || (isSignedIn() && resource.data.get('teacherUid', '') == request.auth.uid)) && isBoundedListQuery(50);
       allow create: if isAdmin() || (isTeacherOrAdmin() &&
         request.resource.data.get('teacherUid', '') == request.auth.uid &&
-        request.resource.data.get('status', '') in ['REQUESTED', 'ISSUED', 'RETURNED_LOGGED', 'OPEN']);
+        request.resource.data.get('status', '') in ['REQUESTED', 'ISSUED', 'RETURNED_LOGGED', 'OPEN', 'LOGGED', 'PENDING_VERIFICATION']);
       allow update, delete: if isAdmin();
+    }
+
+    match /teacherWorkflowOps/{docId} {
+      allow get: if isAdmin() || (isSignedIn() && resource.data.get('teacherUid', '') == request.auth.uid);
+      allow list: if (isAdmin() || (isSignedIn() && resource.data.get('teacherUid', '') == request.auth.uid)) && isBoundedListQuery(50);
+      allow create: if isAdmin() || (isTeacherOrAdmin() &&
+        request.resource.data.get('teacherUid', '') == request.auth.uid &&
+        request.resource.data.get('status', '') in ['PENDING_APPROVAL', 'PENDING_VERIFICATION', 'OPEN', 'ESCALATED', 'LOGGED', 'ACKNOWLEDGED']);
+      allow update, delete: if isAdmin();
+    }
+
+    match /teacherPerformanceRecords/{docId} {
+      allow get: if isAdmin() || (isSignedIn() && resource.data.get('teacherUid', '') == request.auth.uid);
+      allow list: if (isAdmin() || (isSignedIn() && resource.data.get('teacherUid', '') == request.auth.uid)) && isBoundedListQuery(50);
+      allow create, update, delete: if isAdmin();
     }
 
     // Explicit global default-deny catch-all (defense-in-depth; Firestore denies by default).

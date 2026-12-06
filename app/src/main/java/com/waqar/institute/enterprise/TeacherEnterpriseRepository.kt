@@ -35,6 +35,12 @@ class TeacherEnterpriseRepository(
     suspend fun loadOwnClassroomOps(uid: String): List<TeacherClassroomOpRecord> =
         queryOwned(COLLECTION_CLASSROOM_OPS, uid) { snap -> TeacherClassroomOpRecord.fromMap(snap.id, snap.data.orEmpty()) }
 
+    suspend fun loadOwnWorkflowOps(uid: String): List<TeacherWorkflowOpRecord> =
+        queryOwned(COLLECTION_WORKFLOW_OPS, uid) { snap -> TeacherWorkflowOpRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadOwnPerformanceRecords(uid: String): List<TeacherPerformanceRecord> =
+        queryOwned(COLLECTION_PERFORMANCE, uid) { snap -> TeacherPerformanceRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
     private suspend fun <T> queryOwned(
         collection: String,
         uid: String,
@@ -88,6 +94,20 @@ class TeacherEnterpriseRepository(
             updatedAt = com.google.firebase.Timestamp.now()
         )
         db.collection(COLLECTION_CLASSROOM_OPS).document(clean.id).set(clean.toMap()).await()
+        clean.id
+    }
+
+    suspend fun createWorkflowOp(record: TeacherWorkflowOpRecord): Result<String> = writeGuarded {
+        val uid = requireUid()
+        val forcedStatus = forcedWorkflowStatus(record.opType)
+        val clean = record.copy(
+            id = record.id.ifBlank { newId("twf") },
+            teacherUid = uid,
+            status = forcedStatus,
+            adminRemarks = "",
+            updatedAt = com.google.firebase.Timestamp.now()
+        )
+        db.collection(COLLECTION_WORKFLOW_OPS).document(clean.id).set(clean.toMap()).await()
         clean.id
     }
 
@@ -177,11 +197,14 @@ class TeacherEnterpriseRepository(
         const val COLLECTION_PROFILE = "teacherProfileRecords"
         const val COLLECTION_ACADEMIC_OPS = "teacherAcademicOps"
         const val COLLECTION_CLASSROOM_OPS = "teacherClassroomOps"
+        const val COLLECTION_WORKFLOW_OPS = "teacherWorkflowOps"
+        const val COLLECTION_PERFORMANCE = "teacherPerformanceRecords"
         const val COLLECTION_STUDENT_ACADEMIC = "studentAcademicRecords"
 
         // Mirror the Firestore rule allow-lists: a teacher can never submit a final state.
         val TEACHER_ACADEMIC_STATUSES = setOf("PENDING_APPROVAL", "PENDING_VERIFICATION", "LOGGED", "OPEN", "IN_PROGRESS")
-        val TEACHER_CLASSROOM_STATUSES = setOf("REQUESTED", "ISSUED", "RETURNED_LOGGED", "OPEN")
+        val TEACHER_CLASSROOM_STATUSES = setOf("REQUESTED", "ISSUED", "RETURNED_LOGGED", "OPEN", "LOGGED", "PENDING_VERIFICATION")
+        val TEACHER_WORKFLOW_STATUSES = setOf("PENDING_APPROVAL", "PENDING_VERIFICATION", "OPEN", "ESCALATED", "LOGGED", "ACKNOWLEDGED")
 
         fun forcedAcademicStatus(opType: String): String = when (opType.uppercase()) {
             "LESSON_PLAN" -> "PENDING_APPROVAL"
@@ -194,10 +217,21 @@ class TeacherEnterpriseRepository(
         }
 
         fun forcedClassroomStatus(opType: String): String = when (opType.uppercase()) {
-            "CLASSROOM_BOOKING", "LAB_BOOKING" -> "REQUESTED"
+            "CLASSROOM_BOOKING", "LAB_BOOKING", "RESOURCE_REQUEST" -> "REQUESTED"
             "EQUIPMENT_ISSUE" -> "ISSUED"
             "EQUIPMENT_RETURN" -> "RETURNED_LOGGED"
-            else -> "OPEN" // MAINTENANCE_REQUEST
+            "STUDENT_CONDUCT", "LAB_UTILIZATION" -> "LOGGED"
+            "INVENTORY_CHECK" -> "PENDING_VERIFICATION"
+            else -> "OPEN" // MAINTENANCE_REQUEST, INCIDENT
+        }
+
+        fun forcedWorkflowStatus(opType: String): String = when (opType.uppercase()) {
+            "WORK_REQUEST", "DEPARTMENT_HANDOVER", "SUBSTITUTION_REQUEST" -> "PENDING_APPROVAL"
+            "PD_RECORD" -> "PENDING_VERIFICATION"
+            "TASK_ESCALATION" -> "ESCALATED"
+            "ADMIN_TASK_UPDATE", "MEETING_MINUTES" -> "LOGGED"
+            "CIRCULAR_ACK" -> "ACKNOWLEDGED"
+            else -> "OPEN" // CALENDAR_CONFLICT, INTERNAL_HELPDESK, GRIEVANCE
         }
 
         private fun newId(prefix: String): String =

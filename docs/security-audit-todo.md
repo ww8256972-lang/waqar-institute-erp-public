@@ -2411,6 +2411,58 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phase
 - Slash commands: none.
 - Mutation testing tooling: not run; anti-self-approval, scoping and bounded-query guards reviewed manually.
 
+---
+
+# 40-PHASE PROGRAM (40 PHASES) — PHASE 33 OF 40 (2026-12-06): Teacher Portal Part 2 (functions 26-50) - classroom/lab B, workflow & performance/development
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phases 38–40). Starting checkpoint: `08fd174`.
+
+## File-by-File Table
+
+| # | File | Status | Purpose | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `.../enterprise/TeacherEnterpriseModels.kt` | **UPGRADED** | `TeacherWorkflowOpRecord`, `TeacherPerformanceRecord`, `TeacherWorkloadSummary`, `computeOwnWorkload`; added `durationMinutes`/`studentId`/`studentName` to `TeacherClassroomOpRecord` (defaults) | Additive fields with defaults; existing constructors compile |
+| 2 | `.../enterprise/TeacherEnterpriseRepository.kt` | **UPGRADED** | Reads for `teacherWorkflowOps`/`teacherPerformanceRecords`, `createWorkflowOp` with forced status, extended classroom status mapping | Existing methods unchanged |
+| 3 | `.../enterprise/TeacherEnterpriseViewModel.kt` | **UPGRADED** | Actions for functions 26-40 and the PD log (44), own-workload calculator, extended state | Existing actions unchanged |
+| 4 | `.../enterprise/ui/TeacherEnterpriseModulesPart1.kt` | **UPGRADED** | T03 extended with functions 26-30 (real forms, assigned-student validation) | Existing 21-25 cards unchanged |
+| 5 | `.../enterprise/ui/TeacherEnterpriseModulesPart2.kt` | **ADDED** | `TeacherWorkflowHub` (31-40) and `TeacherPerformanceDevHub` (41-50) | New file |
+| 6 | `firestore.rules` | **UPGRADED** | `teacherClassroomOps` initial statuses + `LOGGED`/`PENDING_VERIFICATION`; new `teacherWorkflowOps` and `teacherPerformanceRecords` blocks | Existing collections unchanged |
+| 7 | `app/src/main/java/com/waqar/institute/navigation/AppDrawer.kt` | **UPGRADED** | `T04`/`T05` constants + destinations | Existing untouched |
+| 8 | `app/src/main/java/com/example/ui/portal/PortalShellScreen.kt` | **UPGRADED** | 2 Teacher routes + destinations (TEACHER allowlist only) | Existing routes unchanged |
+
+## Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `08fd174` |
+| No Gradle/kotlinc/adb/frida | PASS | Reads, greps, `git`, Python balance checks only |
+| Kotlin compile | NOT TESTED | Deferred to Phases 38–40 |
+| Emulator rules tests | NOT TESTED | Deferred to CI |
+| Kotlin per-line brace/paren balance (7 files) | PASS | Depth 0 for every file |
+| `firestore.rules` balance | PASS | 198/198 braces, 1,313/1,313 parens |
+| Anti-self-approval | PASS (static) | Forced statuses + rule allow-lists exclude APPROVED/VERIFIED/CLEARED |
+| Own-teacher scoping | PASS (static) | `teacherUid == request.auth.uid` read/write |
+| Privacy isolation (#42, #48, #49) | PASS (static) | Anonymized summaries only; workload from own records |
+| Bounded lists | PASS (static) | `isBoundedListQuery(50)` on all three collections |
+| HR read-only (#41-43, 45-47, 50) | PASS (static) | `teacherPerformanceRecords` writes are `isAdmin()` only |
+| Zero dummy data / dead buttons | PASS (static) | Empty states; every button opens a real form |
+
+## Needs follow-up
+
+- **N1 (Info):** student identities are never stored in `teacherPerformanceRecords` (Admin publishes aggregates), but Admin could still put a name in the free-text `summary` - operational policy, not a client control.
+- **N2 (Low):** `TeacherPerformanceDevHub` shows `TRAINING` records in both #44 and #45 (verified PD list vs training history) by design.
+- **N3 (Info):** `TeacherWorkloadSummary` is derived from the teacher's own scoped state and own op logs only.
+- **N4 (Info):** Admin writes to `teacherPerformanceRecords` are not constrained by the teacher status allow-lists (`isAdmin()` branch).
+- **N5 (Info):** execution is deferred to Phases 38–40.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; privacy isolation, anti-self-approval and scoping guards reviewed manually.
+
+
 
 
 

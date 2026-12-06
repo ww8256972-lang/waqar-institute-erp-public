@@ -56,6 +56,8 @@ object AppDrawer {
     const val ROUTE_TEACHER_PROFILE: String = "T01_PROFESSIONAL_PROFILE"
     const val ROUTE_TEACHER_ACADEMIC: String = "T02_ACADEMIC_MANAGEMENT"
     const val ROUTE_TEACHER_CLASSROOM: String = "T03_CLASSROOM_LAB"
+    const val ROUTE_TEACHER_WORKFLOW: String = "T04_TEACHER_WORKFLOW"
+    const val ROUTE_TEACHER_PERFORMANCE: String = "T05_PERFORMANCE_DEVELOPMENT"
 
     val codingSandboxDestination: ModuleDestination = ModuleDestination(
         routeId = ROUTE_CODING_SANDBOX,
@@ -185,6 +187,26 @@ object AppDrawer {
         icon = Icons.Default.Computer,
         accentStart = WciColors.Warning,
         accentEnd = WciColors.PurpleVibrant
+    )
+
+    val teacherWorkflowDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_TEACHER_WORKFLOW,
+        title = "Teacher Workflow",
+        shortLabel = "Workflow",
+        category = "Teacher Portal",
+        icon = Icons.Default.Assignment,
+        accentStart = WciColors.NeonOrchid,
+        accentEnd = WciColors.Info
+    )
+
+    val teacherPerformanceDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_TEACHER_PERFORMANCE,
+        title = "Performance & Development",
+        shortLabel = "Performance",
+        category = "Teacher Portal",
+        icon = Icons.Default.Assessment,
+        accentStart = WciColors.SuccessNeon,
+        accentEnd = WciColors.IndigoAccent
     )
 
     val supportedRoles: Set<PortalRole> = setOf(
