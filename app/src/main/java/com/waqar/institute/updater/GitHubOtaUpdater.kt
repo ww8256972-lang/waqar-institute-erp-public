@@ -8,6 +8,7 @@ import android.os.Build
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -20,13 +21,17 @@ import java.util.concurrent.TimeUnit
  * hardened with Maha Brahmastra #5:
  * 1. Env-driven `GITHUB_OTA_OWNER` / `GITHUB_OTA_REPO` with safe defaults.
  * 2. Strict official GitHub HTTPS URL enforcement (`https://github.com`, `https://api.github.com`).
- * 3. Release APK Signing Certificate SHA-256 Pinning & Anti-Downgrade (`targetVersionCode >= currentVersionCode`).
+ * 3. Release APK Signing Certificate SHA-256 Pinning & Anti-Downgrade (downloaded APK
+ *    `versionCode` must be strictly greater than the installed one, and its package must match).
  * 4. Launches official GitHub Release page via `Intent.ACTION_VIEW` (zero restricted permissions).
  */
 object GitHubOtaUpdater {
 
-    const val DEFAULT_GITHUB_OWNER: String = "ww8256972"
-    const val DEFAULT_GITHUB_REPO: String = "Waqar-first-project-"
+    const val DEFAULT_GITHUB_OWNER: String = "ww8256972-lang"
+    const val DEFAULT_GITHUB_REPO: String = "waqar-institute-erp-secure"
+
+    /** Hard cap for an OTA APK download (defense against storage exhaustion / runaway streams). */
+    private const val MAX_OTA_APK_BYTES: Long = 300L * 1024L * 1024L
 
     private val sha256NoteRegex = Regex("SHA256\\s*[:=]\\s*([a-fA-F0-9]{64})")
 
@@ -49,18 +54,40 @@ object GitHubOtaUpdater {
         val reason: String
     )
 
+    /**
+     * Certificate Transparency for GitHub-controlled hosts. The institute cannot own pins for
+     * GitHub's certificates, so CT + the APK signing-certificate pin below are the transport
+     * and authenticity controls for this third-party channel.
+     */
+    private fun githubCtInterceptor() = com.appmattus.certificatetransparency.certificateTransparencyInterceptor {
+        +"github.com"
+        +"*.github.com"
+        +"githubusercontent.com"
+        +"*.githubusercontent.com"
+        failOnError = true
+    }
+
+    /**
+     * Validates every network hop (including redirects) against the GitHub HTTPS allowlist.
+     * A network interceptor runs again for each redirect hop, so an open redirect can never move
+     * the OTA download to an untrusted HTTP or third-party host.
+     */
+    private fun hostAllowlistInterceptor(): Interceptor = Interceptor { chain ->
+        val url = chain.request().url
+        require(url.isHttps && isTrustedGitHubHttpsUrl(url.toString())) {
+            "Blocked untrusted OTA network target: ${url.host}"
+        }
+        chain.proceed(chain.request())
+    }
+
     private val httpClient: OkHttpClient by lazy {
         val tlsSpec = okhttp3.ConnectionSpec.Builder(okhttp3.ConnectionSpec.MODERN_TLS)
             .tlsVersions(okhttp3.TlsVersion.TLS_1_3, okhttp3.TlsVersion.TLS_1_2)
             .build()
-        val ctInterceptor = com.appmattus.certificatetransparency.certificateTransparencyInterceptor {
-            +"*.github.com"
-            +"*.githubusercontent.com"
-            failOnError = true
-        }
         OkHttpClient.Builder()
             .connectionSpecs(listOf(tlsSpec))
-            .addNetworkInterceptor(ctInterceptor)
+            .addNetworkInterceptor(githubCtInterceptor())
+            .addNetworkInterceptor(hostAllowlistInterceptor())
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
@@ -161,8 +188,8 @@ object GitHubOtaUpdater {
     }
 
     /**
-     * Enforces Anti-Downgrade (`targetVersionCode >= currentVersionCode`) AND APK Release Certificate
-     * SHA-256 Pinning before an OTA APK file can be trusted.
+     * Enforces package identity, strict Anti-Downgrade (`downloaded APK versionCode > installed`)
+     * AND APK Release Certificate SHA-256 Pinning before an OTA APK file can be trusted.
      */
     fun verifyApkSignatureAndAntiDowngrade(
         context: Context,
@@ -206,18 +233,50 @@ object GitHubOtaUpdater {
             context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
         }.getOrNull()
 
-        val sigBytesList: List<ByteArray> = if (archiveInfo != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val signingInfo = archiveInfo.signingInfo
-                if (signingInfo != null) {
-                    val sigs = if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
-                    sigs?.map { it.toByteArray() } ?: emptyList()
-                } else emptyList()
-            } else {
-                @Suppress("DEPRECATION")
-                archiveInfo.signatures?.map { it.toByteArray() } ?: emptyList()
-            }
-        } else emptyList()
+        if (archiveInfo == null) {
+            return OtaSecurityVerificationResult(
+                isAllowedToInstall = false,
+                antiDowngradePassed = false,
+                certificatePinMatched = false,
+                extractedCertSha256 = null,
+                reason = "Unable to read OTA APK package metadata"
+            )
+        }
+        if (archiveInfo.packageName != context.packageName) {
+            return OtaSecurityVerificationResult(
+                isAllowedToInstall = false,
+                antiDowngradePassed = false,
+                certificatePinMatched = false,
+                extractedCertSha256 = null,
+                reason = "OTA APK package mismatch: ${archiveInfo.packageName} != ${context.packageName}"
+            )
+        }
+        val archiveVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            archiveInfo.versionCode.toLong()
+        }
+        if (archiveVersionCode <= currentVersionCode) {
+            return OtaSecurityVerificationResult(
+                isAllowedToInstall = false,
+                antiDowngradePassed = false,
+                certificatePinMatched = false,
+                extractedCertSha256 = null,
+                reason = "Blocked OTA downgrade/equal: APK vCode $archiveVersionCode <= installed $currentVersionCode"
+            )
+        }
+
+        val sigBytesList: List<ByteArray> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = archiveInfo.signingInfo
+            if (signingInfo != null) {
+                val sigs = if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+                sigs?.map { it.toByteArray() } ?: emptyList()
+            } else emptyList()
+        } else {
+            @Suppress("DEPRECATION")
+            archiveInfo.signatures?.map { it.toByteArray() } ?: emptyList()
+        }
 
         if (sigBytesList.isEmpty()) {
             return OtaSecurityVerificationResult(
@@ -303,6 +362,7 @@ object GitHubOtaUpdater {
             val otaDir = File(context.cacheDir, "ota_apks").apply { mkdirs() }
             val safeTag = releaseInfo.normalizedVersion.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             val targetApk = File(otaDir, "Waqar_ERP_${safeTag}.apk")
+            val partialApk = File(otaDir, "${targetApk.name}.part")
 
             val request = Request.Builder()
                 .url(url)
@@ -310,59 +370,86 @@ object GitHubOtaUpdater {
                 .header("User-Agent", "WaqarComputerInstitute-Android/${BuildConfig.VERSION_NAME}")
                 .build()
 
-            httpClient.newCall(request).execute().use { response ->
-                require(response.isSuccessful) { "HTTP ${response.code} downloading OTA APK" }
-                val body = response.body ?: error("Empty OTA APK response body")
-                val totalBytes = body.contentLength().coerceAtLeast(1L)
-                var downloaded = 0L
-                val digest = MessageDigest.getInstance("SHA-256")
-                body.byteStream().use { input ->
-                    targetApk.outputStream().use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var read: Int
-                        while (input.read(buffer).also { read = it } != -1) {
-                            output.write(buffer, 0, read)
-                            digest.update(buffer, 0, read)
-                            downloaded += read
-                            onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+            // Shared pinned factory (SPKI pins + TLS policy) plus GitHub CT, redirect allowlist
+            // and the MITM/proxy guard.
+            val downloadClient = com.example.ota.OtaDynamicManager.createPinnedOtaClient(context)
+                .newBuilder()
+                .addNetworkInterceptor(githubCtInterceptor())
+                .addNetworkInterceptor(hostAllowlistInterceptor())
+                .addNetworkInterceptor(
+                    com.waqar.institute.security.NetworkSecurityGuard.CertificateTransparencyInterceptor(context)
+                )
+                .build()
+
+            try {
+                downloadClient.newCall(request).execute().use { response ->
+                    require(response.isSuccessful) { "HTTP ${response.code} downloading OTA APK" }
+                    val body = response.body ?: error("Empty OTA APK response body")
+                    require(body.contentLength() <= MAX_OTA_APK_BYTES) {
+                        "OTA APK exceeds the ${MAX_OTA_APK_BYTES}-byte size cap"
+                    }
+                    val totalBytes = body.contentLength().coerceAtLeast(1L)
+                    var downloaded = 0L
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    body.byteStream().use { input ->
+                        partialApk.outputStream().use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            var read: Int
+                            while (input.read(buffer).also { read = it } != -1) {
+                                downloaded += read
+                                require(downloaded <= MAX_OTA_APK_BYTES) {
+                                    "OTA APK exceeded the size cap while streaming"
+                                }
+                                output.write(buffer, 0, read)
+                                digest.update(buffer, 0, read)
+                                onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                            }
+                        }
+                    }
+                    val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                    releaseInfo.expectedApkSha256?.let { expected ->
+                        if (!actualSha256.equals(expected, ignoreCase = true)) {
+                            error("OTA APK SHA-256 mismatch! Expected=$expected Actual=$actualSha256")
                         }
                     }
                 }
-                val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-                releaseInfo.expectedApkSha256?.let { expected ->
-                    if (!actualSha256.equals(expected, ignoreCase = true)) {
-                        targetApk.delete()
-                        error("OTA APK SHA-256 mismatch! Expected=$expected Actual=$actualSha256")
-                    }
+
+                // Atomic promotion only after the download completed inside the size cap.
+                if (!partialApk.renameTo(targetApk)) {
+                    partialApk.copyTo(targetApk, overwrite = true)
+                    partialApk.delete()
                 }
-            }
 
-            val currentVersionCode = runCatching {
-                val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
-            }.getOrDefault(1L)
+                val currentVersionCode = runCatching {
+                    val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
+                }.getOrElse { error("Unable to read installed version code; refusing OTA install") }
 
-            val secCheck = verifyApkSignatureAndAntiDowngrade(
-                context = context,
-                apkFile = targetApk,
-                targetVersionCode = currentVersionCode + 1L
-            )
-            if (!secCheck.isAllowedToInstall) {
-                targetApk.delete()
-                error(secCheck.reason)
-            }
+                val secCheck = verifyApkSignatureAndAntiDowngrade(
+                    context = context,
+                    apkFile = targetApk,
+                    targetVersionCode = currentVersionCode
+                )
+                if (!secCheck.isAllowedToInstall) {
+                    error(secCheck.reason)
+                }
 
-            val apkUri = androidx.core.content.FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
+                val apkUri = androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    targetApk
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(installIntent)
                 targetApk
-            )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            } catch (t: Throwable) {
+                partialApk.delete()
+                targetApk.delete()
+                throw t
             }
-            context.startActivity(installIntent)
-            targetApk
         }
     }
 

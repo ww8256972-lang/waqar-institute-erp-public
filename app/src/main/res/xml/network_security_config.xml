@@ -11,6 +11,15 @@
         </trust-anchors>
     </base-config>
 
+    <!-- Pin ownership / rotation (audited 2026-12-06):
+         The seven SPKI SHA-256 pins below are the same set used by
+         com.example.security.CertificatePinningClient (single source of truth in code).
+         They are claimed Google Trust Services (GTS Root R1/R2/R3/R4, WR2) and GlobalSign Root R1
+         keys. They cannot be re-derived offline in this repository: the release owner must
+         re-verify them against the live chain before the 2028-12-31 expiration and keep a backup
+         pin from a different CA. github.com is intentionally NOT pinned - it is a third-party OTA
+         channel protected by Certificate Transparency plus the APK signing-certificate pin.
+         agora.io (video SDK) is third-party and unpinned as well. -->
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">googleapis.com</domain>
         <domain includeSubdomains="true">firebaseio.com</domain>
@@ -19,6 +28,7 @@
         <domain includeSubdomains="true">identitytoolkit.googleapis.com</domain>
         <domain includeSubdomains="true">securetoken.googleapis.com</domain>
         <domain includeSubdomains="true">cloudfunctions.net</domain>
+        <domain includeSubdomains="true">web.app</domain>
         <certificateTransparency enabled="true" />
         <pin-set expiration="2028-12-31">
             <pin digest="SHA-256">hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc=</pin>

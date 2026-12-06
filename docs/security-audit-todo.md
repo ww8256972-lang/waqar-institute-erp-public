@@ -326,3 +326,77 @@ All build/lint/unit/runtime verification is deferred to GitHub Actions in Phases
 - Slash commands: none invoked (the `android-pt/commands/*` prompts are for full APK scans; this was source-level static review).
 - Mutation testing tooling (`mewt`/`muton`) was **not** run (needs a build/test environment); the mutation-testing lens was applied manually to guard conditions.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 2 OF 30 (2026-12-06): Network security, certificate pinning, App Check & signed OTA pipeline
+
+Static-only pass on a 3.5 GB RAM Android device: **no** Gradle, kotlinc, NDK, adb or Frida was run locally.
+Build/lint/unit/runtime verification is deferred to GitHub Actions in Phases 28–30. Starting checkpoint: `ce73492`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P2-1 | `app/src/main/java/com/waqar/institute/updater/GitHubOtaUpdater.kt:29-30` | Stale OTA owner/repo (`ww8256972/Waqar-first-project-`) contradicted the actual repository. | Aligned defaults to `ww8256972-lang/waqar-institute-erp-secure`. |
+| P2-2 | `GitHubOtaUpdater.kt:193-311` | **Fake anti-downgrade**: the install flow called `verifyApkSignatureAndAntiDowngrade(targetVersionCode = currentVersionCode + 1)` so the check always passed; the downloaded APK's own versionCode was never read. No package-name check. | Now reads the archive's real `longVersionCode` and rejects `<= installed`; rejects package mismatch (`archiveInfo.packageName != context.packageName`); rejects unreadable metadata. |
+| P2-3 | `GitHubOtaUpdater.kt:355-455` | OTA download wrote directly to the final APK path (partial file on failure), had **no size cap**, and only deleted the APK on some failures. | Streams to `*.apk.part`, enforces a 300 MB cap on declared length and while streaming, atomically renames on success, and deletes partial + final APK on any failure. |
+| P2-4 | `GitHubOtaUpdater.kt:69-93` | Redirects were followed by OkHttp with no host validation; only the initial URL was checked. | Added a network interceptor that re-validates **every hop** (including redirects) against the GitHub HTTPS allowlist. Network interceptors run per exchange, so an open redirect cannot reach an untrusted host. |
+| P2-5 | `GitHubOtaUpdater.kt:56-67, 375-383` | The live OTA download did not use the shared pinned factory; the hardened `OtaDynamicManager.createPinnedOtaClient` chain was dead code. | Download now uses `OtaDynamicManager.createPinnedOtaClient(context)` + GitHub CT + redirect allowlist + `NetworkSecurityGuard` MITM/proxy interceptor. |
+| P2-6 | `app/src/main/java/com/waqar/institute/data/network/CertificatePinningClient.kt:88-106` | `SpkiPeerVerificationInterceptor` claimed SPKI verification but only checked certificate dates. | Now calls `CertificatePinner.check(host, peerCertificates)` (real SPKI enforcement) in addition to date validation and HTTPS enforcement. Legacy divergent pin constants documented as reference-only. |
+| P2-7 | `app/src/main/java/com/example/security/AppCheckHelper.kt:33-58` | Firebase initialization failures were swallowed with no telemetry. | Added `Log.w` on both initialization attempts; debug provider remains double-gated by `BuildConfig.DEBUG`. |
+| P2-8 | `app/src/main/java/com/waqar/institute/updater/UpdateDialog.kt:174-178` | Success label claimed "Verified SHA-256" even when the release notes carried no SHA-256. | Label now depends on whether an expected SHA-256 was actually verified. Dialog remains non-dismissible (`dismissOnBackPress=false`, `dismissOnClickOutside=false`). |
+| P2-9 | `app/src/main/java/com/waqar/institute/security/EnterpriseCoreSecuritySuite.kt:333-355` | Signed direct-APK install path did not check the APK's package identity before handing out the install intent. | Accepted updates now require `getPackageArchiveInfo(...).packageName == context.packageName`, otherwise `null`. |
+| P2-10 | `app/src/main/res/xml/network_security_config.xml:14-31` | Pin ownership/rotation undocumented; `web.app` pinned in OkHttp but absent from the platform pin set. | Documented pin ownership/expiry/rotation and third-party exceptions; added `web.app` so both layers cover the same hosts. |
+
+## Verified real (no change)
+
+- `network_security_config.xml`: `cleartextTrafficPermitted="false"`, system trust anchors only (no `src="user"`), `<certificateTransparency enabled="true"/>`, `pin-set expiration="2028-12-31"`. The 7 SPKI values are byte-identical to the shared OkHttp pin list.
+- No `TrustAll`, custom `X509TrustManager`, or permissive `HostnameVerifier` anywhere in `app/src/main` Kotlin (grep evidence); no `http://` URLs in the Phase 2 network files.
+- `com.example.network.CertificatePinnedHttpClient`: MODERN_TLS + shared `CertificatePinner` + appmattus CT (`failOnError=true`), no trust override.
+- `NetworkSecurityGuard`: real proxy-property, VPN-transport, `AndroidCAStore` user-CA scan (60 s cache), RFC 6962 SCT OID check, and a blocking interceptor. `auditNetworkSecurity` is wired fail-closed at login (`PortalLoginViewModel`) and in `SecurityIncidentLogger`; the interceptor is now wired into the OTA download.
+- `AppCheckHelper`: `DebugAppCheckProviderFactory` can never be installed in release (triple gating: `BuildConfig.DEBUG` at `:76`, `:95`, `:111`; debug provider is `debugImplementation` only; debug token prefs written only in debug). Release always installs `PlayIntegrityAppCheckProviderFactory`.
+- `OtaDynamicManager`: real Remote Config fetch with bounded/clamped values; failure falls back to defaults without crashing. `createPinnedOtaClient` is now consumed.
+- `SignedDirectApkUpdateVerifier`: real BouncyCastle Ed25519, streaming SHA-256, strict `versionCode > current`, blank pinned key/signature/sha → `Rejected` (fail closed), cert allowlist parsing and installed-signer comparison are real.
+- `UpdateDialog`: cannot be dismissed by back press or outside tap.
+- Cross-checked OkHttp clients (`OpenAiCloudFunctionSseClient`, `FirebaseAuthServiceProvider`, `ExamRepository` ×2, `ServerAuditHashChainClient`, `TamperProofExamClock`) all install the shared `CertificatePinningClient.buildCertificatePinner()` and `MODERN_TLS`; none is a bare client.
+
+## Needs follow-up (not fixed in Phase 2)
+
+- **N1 (Medium):** Pin ownership cannot be re-derived offline. Re-verify all 7 SPKI pins against the live chain before `2028-12-31` and keep a backup pin from a different CA.
+- **N2 (Medium):** `github.com`/`githubusercontent.com` are third-party and unpinned; transport relies on CT, and authenticity on the APK signing-certificate pin. Add pins only if GitHub publishes stable ones.
+- **N3 (Low):** `NetworkSecurityGuard.auditNetworkSecurity` has a redundant `hasVpnTransport && hasSystemProxy` conjunct (equivalent to `hasSystemProxy`); VPN alone is intentionally not treated as hostile to avoid locking legitimate users.
+- **N4 (Low):** CA scan and proxy audit are advisory and fail open on exceptions (`getOrNull`); the platform NSC (system anchors only) is the real boundary.
+- **N5 (Info):** `hasCertificateTransparencyExtension` and `validateDynamicEndpointUrl` remain utility APIs without a production call site.
+- **N6 (Medium):** `EnterpriseCoreSecuritySuite.buildFileProviderInstallIntent` keeps a `Uri.fromFile` fallback because `BrahmastraShieldSuitesTest` asserts it. Production installs use FileProvider; update the test and drop the fallback in a later phase (CI-verified).
+- **N7 (Medium, operational):** App Check uses Play Integrity in release. On direct-APK sideloads Play Integrity may not recognize the app, so App Check could fail. Verify on a real sideloaded device in Phases 28–30.
+- **N8 (Low, UX):** `UpdateDialog` is non-dismissible even for optional updates (no `isForceUpdate` distinction).
+- **N9 (Info):** The Firebase API key is embedded (Base64) in `AppCheckHelper`; Firebase API keys are public client identifiers, not secrets.
+- **N10 (Info):** Pin lists exist twice by nature (declarative NSC + Kotlin pinner); values were verified identical, but they can drift.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All Phase 2 files read in full | PASS | 1,459 lines + cross-checked callers |
+| Branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `ce73492` |
+| No Gradle/kotlinc/NDK/adb/Frida locally | PASS | static reading/editing + `git` + Python XML parse only |
+| `network_security_config.xml` well-formed | PASS | Python `ElementTree.parse` → OK |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to GitHub Actions (Phases 28–30); files re-read manually |
+| Unit tests (incl. `MahaBrahmastraAndInstantAdminTest`, `BrahmastraShieldSuitesTest`) | NOT TESTED | deferred |
+| Runtime OTA download/install | NOT TESTED | requires device + real release; static trace only |
+| Runtime pin handshake against live CA chain | NOT TESTED | offline environment; pin values unverified |
+| No TrustAll / permissive HostnameVerifier | PASS | repo-wide grep returned zero matches |
+| No cleartext URLs in Phase 2 network code | PASS | grep returned none |
+| Debug App Check provider impossible in release | PASS | static triple gate + `debugImplementation` dependency |
+| Shared pin list used by cross-checked OkHttp clients | PASS | grep shows `buildCertificatePinner()` in every listed client |
+| Anti-downgrade + package match are real | PASS (static) | `GitHubOtaUpdater.kt:235-267`; runtime untested |
+| APK deleted on verification/install-preparation failure | PASS (static) | `catch (t: Throwable)` deletes partial + target |
+
+## Skills / agents / commands used
+
+- OpenCode skills loaded: `using-superpowers` (active), `android-pt` (+ `android-pt/SKILL.md` read in Phase 1), `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagents: none returned in this phase (the environment restarted during Phase 1 and background reviews were lost; I did not claim their output).
+- Slash commands: none invoked (static source review).
+- Mutation testing tooling: not run; guard conditions (`versionCode`, pin match, size cap, host allowlist) reviewed manually.
+
+

@@ -171,7 +171,11 @@ fun UpdateDialog(
                                     progressValue = 1.0f
                                     GitHubOtaUpdater.launchOfficialReleaseUpdate(context, releaseInfo)
                                 } else {
-                                    statusLabel = "Verified SHA-256 & Certificate Pin — Launching Installer…"
+                                    statusLabel = if (releaseInfo.expectedApkSha256 != null) {
+                                        "Verified SHA-256 & Certificate Pin — Launching Installer…"
+                                    } else {
+                                        "Verified Certificate Pin & Anti-Downgrade — Launching Installer…"
+                                    }
                                     progressValue = 1.0f
                                 }
                             }

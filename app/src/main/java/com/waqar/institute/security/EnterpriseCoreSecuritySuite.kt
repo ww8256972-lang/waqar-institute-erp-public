@@ -338,7 +338,17 @@ object EnterpriseCoreSecuritySuite {
         pinnedPublicKeyHex: String = com.example.BuildConfig.ED25519_UPDATE_PUBLIC_KEY_HEX
     ): Intent? {
         return when (verifyDownloadedDirectApkUpdate(context, apkFile, manifest, currentVersionCode, pinnedPublicKeyHex)) {
-            is SignedDirectApkUpdateVerifier.UpdateVerificationResult.Accepted -> buildFileProviderInstallIntent(context, apkFile)
+            is SignedDirectApkUpdateVerifier.UpdateVerificationResult.Accepted -> {
+                // Signed manifest proves the bytes; package identity still must match this app.
+                val archivePackage = runCatching {
+                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)?.packageName
+                }.getOrNull()
+                if (archivePackage == context.packageName) {
+                    buildFileProviderInstallIntent(context, apkFile)
+                } else {
+                    null
+                }
+            }
             is SignedDirectApkUpdateVerifier.UpdateVerificationResult.Rejected -> null
         }
     }

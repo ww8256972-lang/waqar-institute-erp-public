@@ -23,6 +23,9 @@ import javax.net.ssl.SSLPeerUnverifiedException
  */
 object CertificatePinningClient {
 
+    // Reference-only legacy constants. The live pin list is the single source of truth in
+    // com.example.security.CertificatePinningClient.buildCertificatePinner() (delegated below);
+    // do not build a divergent pin list from these values.
     // Official Google Trust Services & Global Root SPKI SHA-256 Pins
     private const val GTS_ROOT_R1_PIN = "sha256/hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc="
     private const val GTS_ROOT_R2_PIN = "sha256/Vfd95BwDeSQo+NUYxVEEIlvkOlWY2SalKK1lPhzOx78="
@@ -95,7 +98,11 @@ object CertificatePinningClient {
             val peerCerts = handshake?.peerCertificates.orEmpty()
             if (peerCerts.isNotEmpty()) {
                 val leaf = peerCerts.first() as? X509Certificate
-                leaf?.checkValidity()
+                    ?: throw SSLPeerUnverifiedException("Leaf peer certificate is not X509")
+                leaf.checkValidity()
+                // Real SPKI pin enforcement for this host (no-op only for hosts without pins).
+                com.example.security.CertificatePinningClient.buildCertificatePinner()
+                    .check(request.url.host, peerCerts)
             }
             return chain.proceed(request)
         }

@@ -32,6 +32,8 @@ fun ensureFirebaseInitialized(context: Context) {
     if (FirebaseApp.getApps(appCtx).isNotEmpty()) return
     runCatching {
         FirebaseApp.initializeApp(appCtx)
+    }.onFailure { err ->
+        Log.w(TAG, "FirebaseApp.initializeApp(default) failed: ${err.localizedMessage}")
     }
     if (FirebaseApp.getApps(appCtx).isEmpty()) {
         runCatching {
@@ -51,6 +53,8 @@ fun ensureFirebaseInitialized(context: Context) {
                 .setGcmSenderId("790218222135")
                 .build()
             FirebaseApp.initializeApp(appCtx, options)
+        }.onFailure { err ->
+            Log.w(TAG, "FirebaseApp.initializeApp(manual options) failed: ${err.localizedMessage}")
         }
     }
 }
