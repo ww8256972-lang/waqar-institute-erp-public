@@ -58,8 +58,8 @@ object AcademicProSuiteEngine {
     }
 
     fun generateSignedStudentQrPayload(student: StudentRecord): String {
-        val cleanId = student.id.trim().ifBlank { "stu_default" }
-        val cleanRoll = student.enrollmentNo.trim().ifBlank { cleanId }
+        val cleanId = student.id.trim().replace("|", "_").ifBlank { "stu_default" }
+        val cleanRoll = student.enrollmentNo.trim().replace("|", "_").ifBlank { cleanId }
         val cleanName = student.fullName.trim().replace("|", " ").ifBlank { "Student" }
         val cleanBatch = student.batchName.trim().replace("|", " ").ifBlank { "General Batch" }
         val canonical = "$QR_PREFIX|$cleanId|$cleanRoll|$cleanName|$cleanBatch"
@@ -68,7 +68,10 @@ object AcademicProSuiteEngine {
     }
 
     fun parseAndVerifyStudentQrPayload(rawQr: String): ParsedStudentQr? {
-        val parts = rawQr.trim().split("|")
+        val trimmed = rawQr.trim()
+        // Bound untrusted scanner input before splitting.
+        if (trimmed.length !in 16..512) return null
+        val parts = trimmed.split("|")
         if (parts.size != 6 || parts[0] != QR_PREFIX) return null
         val studentId = parts[1]
         val enrollmentNo = parts[2]

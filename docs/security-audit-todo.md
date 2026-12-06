@@ -853,6 +853,76 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 - Slash commands: none.
 - Mutation testing tooling: not run; RBAC/MFA/session/write guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 9 OF 30 (2026-12-06): Attendance, rolling HMAC QR, CameraX scanner, geofencing & teacher attendance sync
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `2090824`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P9-1 | `app/src/main/java/com/example/attendance/AntiProxyAttendanceManager.kt:255-268` | Campus geofence accepted stale or wildly inaccurate fixes (cached `lastLocation`, 1 km accuracy) against a 50 m radius. | Rejects accuracy > 100 m and fixes older than 60 s (monotonic `elapsedRealtimeNanos`) before computing distance. |
+| P9-2 | `AntiProxyAttendanceManager.kt:157-184` | Scanned QR had no length bound or field-format validation before splitting/HMAC. | 16–512 char bound, batch ID allowlist `^[A-Za-z0-9._-]{1,80}$`, 64-hex signature check, KDoc corrected (client requires the current window; the server tolerates the previous one). |
+| P9-3 | `app/src/main/java/com/example/attendance/CameraXQrScannerDialog.kt:214-229` | Raw ML Kit barcode text crossed into the verifier/server unbounded. | Accepts only 8–512 chars before the single-scan debounce callback. |
+| P9-4 | `app/src/main/java/com/waqar/institute/biometric/TeacherAttendanceSyncManager.kt:90-98` | Biometric evidence was trusted blindly: any cosine/liveness (including 0) marked PRESENT. | Requires `cosine >= FaceBiometricVerificationEngine.COSINE_MATCH_THRESHOLD` (0.88) and finite liveness > 0. |
+| P9-5 | `TeacherAttendanceSyncManager.kt:45-68,81` | The offline queue fallback was unreachable: the session profile was loaded from `Source.SERVER` only, so offline marking always failed first. | Marking allows the encrypted persistent cache when the server is unreachable; the cutoff path stays server-only. |
+| P9-6 | `TeacherAttendanceSyncManager.kt:31-37,212` | Dates and the 10:30 cutoff used the device timezone. | Explicit `Asia/Kolkata` for date/time formatting and the cutoff calendar. |
+| P9-7 | `app/src/main/java/com/waqar/institute/academic/AcademicProSuiteEngine.kt:70-74,60-64` | Student QR parsing had no input bound and IDs containing `|` could produce unparseable payloads. | Length cap 16–512 and `|` sanitized in all canonical fields. |
+| P9-8 | `app/src/main/java/com/example/ui/modules/AcademicsAndFinanceModules.kt:994-1012` | `setAttendanceScreenCaptureShield` was never called, so the rolling QR screen was not `FLAG_SECURE` protected. | Wired with `DisposableEffect` (enable while the QR dialog is shown, clear on dispose). |
+| P9-9 | `AcademicsAndFinanceModules.kt:1293-1296` | A cached `geofenceVerified` flag let student scans call the server without coordinates, silently skipping the server geofence. | Students always acquire a fresh fix; coordinates are passed only on success. |
+
+## Verified real (no change)
+
+- `AntiProxyAttendanceManager`: server-provisioned HMAC key from Keystore-backed encrypted prefs with **no hardcoded fallback** (throws when missing), constant-time `MessageDigest.isEqual`, persisted nonce replay store with pruning, 8-byte `SecureRandom` nonce, mock detection on API 31+ and legacy, real `FLAG_SECURE` toggle, real ZXing bitmap rendering.
+- `QrAttendanceClient`: uses the callable SDK; field parity with `markQrAttendance` (`qrPayload`, `latitude`, `longitude`) is exact after Phase 6's `onCall` conversion.
+- `markQrAttendanceViaServer` (`InstituteViewModel.kt`): no direct Firestore attendance write, server rejections surfaced to the user.
+- `CameraXQrScannerDialog`: `imageProxy.close()` on every path (success/failure complete listener and the else branch), `PreView/ImageAnalysis` unbound on dispose, executor `shutdownNow`, single-scan `AtomicBoolean`.
+- `TeacherGpsGeofenceVerifier`: real `Location.distanceBetween` geofence, mock detection (`isMock`/`isFromMockProvider`/provider name), accuracy ceiling, monotonic freshness, teleport/plausible-speed check, permission check, and real institute coordinates (not 0,0).
+- `TeacherAttendanceSyncManager`: server-verified session identity bound to `linkedEntityId`, teacher role required, attendance payload matches the 12-key rule schema.
+
+## Needs follow-up (not fixed in Phase 9)
+
+- **N1 (High):** `configureServerProvisionedQrSigningKey` has **no caller anywhere**, and no Cloud Function distributes `ATTENDANCE_QR_HMAC_KEY`. The teacher rolling QR therefore cannot be signed (`statusMessage` says the key is not provisioned), so the dynamic QR attendance flow cannot work end-to-end. Needs a key-provisioning design (authenticated per-institute/per-batch key delivery, or server-signed rolling tokens).
+- **N2 (Medium):** the `markQrAttendance` server geofence is optional (skipped when coordinates are absent). The client now always sends them for students, but the server should require them for QR attendance.
+- **N3 (Medium):** `isMockLocation` is not part of the callable contract, so the server cannot detect mock GPS; a modified client can spoof coordinates.
+- **N4 (Medium):** `AcademicProSuiteScreen` passes `blinkVerified = false`, so the QR+face dual-factor flow always rejects (feature disabled, fail closed).
+- **N5 (Medium):** the QR HMAC key is a shared symmetric secret on every teacher device; one compromised device can forge QR codes for its window.
+- **N6 (Low):** `TeacherGpsGeofenceVerifier` keeps static last-fix state across sessions/users (possible false teleport rejection).
+- **N7 (Low):** the daily cutoff depends on the device clock (timezone is now fixed, clock tampering is not solved).
+- **N8 (Low):** the client burns the QR nonce before the server confirms; a failed server call needs a fresh scan.
+- **N9 (Info):** the client rejects the previous window while the server tolerates it, so a scan right at a window boundary can fail client-side.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All Phase 9 files read in full | PASS | 5 scope files (1,152 lines) + cross-check sections |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `2090824` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; every modified region re-read |
+| Unit tests (`PdfMcq*`, `Phase4*`, `EnterpriseAuditRemediationTest`, `SecurityHardening*`) | NOT TESTED | deferred to CI; inspected contracts preserved |
+| Constant-time HMAC comparison | PASS (static) | `MessageDigest.isEqual` in client and server |
+| No hardcoded QR key fallback | PASS (static) | throws when the server key is missing |
+| Encrypted QR prefs | PASS | `HardwareKeystoreVault.openEncryptedPreferences` |
+| Mock-GPS detection (both APIs) | PASS | `isLocationMocked` / `isMockLocation` |
+| Accuracy/staleness bounds | PASS after P9-1 | `AntiProxyAttendanceManager.kt:255-268` |
+| Client/server payload parity | PASS (static) | `qrPayload`/`latitude`/`longitude` only |
+| No direct attendance write in `markQrAttendanceViaServer` | PASS | `InstituteViewModel.kt:2234-2255` |
+| `imageProxy` always closed | PASS | complete listener + else branch |
+| Single-scan debounce | PASS | `AtomicBoolean.compareAndSet` |
+| QR input bounds | PASS after P9-2/P9-3/P9-7 | length + format checks at all three layers |
+| Server QR signing key provisioned | FAIL | no caller, no distribution endpoint (N1) |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; HMAC/replay/mock-GPS/geofence/biometric guards reviewed manually.
+
+
 
 
 

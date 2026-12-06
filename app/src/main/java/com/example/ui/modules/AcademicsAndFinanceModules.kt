@@ -991,6 +991,25 @@ fun AttendanceModuleScreen(
 
     if (canMarkAttendance && showQrScanDialog) {
         val context = LocalContext.current
+        // Block screenshots/screen recording while the rolling attendance QR is displayed.
+        val hostActivity = remember(context) {
+            var ctx: android.content.Context? = context
+            var found: android.app.Activity? = null
+            while (ctx != null) {
+                if (ctx is android.app.Activity) {
+                    found = ctx
+                    break
+                }
+                ctx = (ctx as? android.content.ContextWrapper)?.baseContext
+            }
+            found
+        }
+        DisposableEffect(hostActivity) {
+            AntiProxyAttendanceManager.setAttendanceScreenCaptureShield(hostActivity, true)
+            onDispose {
+                AntiProxyAttendanceManager.setAttendanceScreenCaptureShield(hostActivity, false)
+            }
+        }
         val scope = rememberCoroutineScope()
         val isAdmin = state.activePortalRole == PortalRole.ADMIN
         val activeBatchName = state.batches.firstOrNull()?.name ?: "ADCA Morning Batch"
@@ -1271,7 +1290,10 @@ fun AttendanceModuleScreen(
                             scope.launch {
                                 var geoLat: Double? = null
                                 var geoLng: Double? = null
-                                val geoOk = if (geofenceVerified || isAdmin) true else {
+                                // Always acquire a fresh server-verifiable fix for students so the
+                                // callable receives real coordinates (the server geofence is
+                                // skipped when they are absent).
+                                val geoOk = if (isAdmin) true else {
                                     when (val geo = AntiProxyAttendanceManager.verifyStudentCampusGeofence(context)) {
                                         is GeofenceVerificationResult.VerifiedInsideCampus -> {
                                             geofenceVerified = true

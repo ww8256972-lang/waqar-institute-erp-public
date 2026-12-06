@@ -28,11 +28,13 @@ import java.util.Locale
 @Keep
 object TeacherAttendanceSyncManager {
 
+    private val INSTITUTE_TIME_ZONE: java.util.TimeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+
     private fun currentIsoDate(): String =
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = INSTITUTE_TIME_ZONE }.format(Date())
 
     private fun currentReadableTime(): String =
-        SimpleDateFormat("hh:mm:ss a", Locale.US).format(Date())
+        SimpleDateFormat("hh:mm:ss a", Locale.US).apply { timeZone = INSTITUTE_TIME_ZONE }.format(Date())
 
     sealed class TeacherAttendanceSyncResult {
         data class Synced(val docId: String) : TeacherAttendanceSyncResult()
@@ -40,17 +42,27 @@ object TeacherAttendanceSyncManager {
         data class Failed(val reason: String) : TeacherAttendanceSyncResult()
     }
 
-    private suspend fun loadVerifiedSessionProfile(context: Context): UserProfile? {
+    private suspend fun loadVerifiedSessionProfile(context: Context, allowCache: Boolean = false): UserProfile? {
         val authUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
             ?.trim()
             ?.takeIf(String::isNotBlank)
             ?: return null
-        val snapshot = com.example.data.firestore.InstituteRepository
+        val docRef = com.example.data.firestore.InstituteRepository
             .getConfiguredFirestore(context)
             .collection("users")
             .document(authUid)
-            .get(com.google.firebase.firestore.Source.SERVER)
-            .await()
+        val snapshot = runCatching {
+            kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                docRef.get(com.google.firebase.firestore.Source.SERVER).await()
+            }
+        }.getOrNull() ?: if (allowCache) {
+            // Offline attendance marking may use the encrypted persistent cache.
+            runCatching {
+                docRef.get(com.google.firebase.firestore.Source.CACHE).await()
+            }.getOrNull()
+        } else {
+            null
+        } ?: return null
         val profile = snapshot.toObject(UserProfile::class.java) ?: return null
         return profile.takeIf { it.uid == authUid }
     }
@@ -66,7 +78,7 @@ object TeacherAttendanceSyncManager {
             return TeacherAttendanceSyncResult.Failed("Active session has been revoked; re-login required.")
         }
 
-        val profile = runCatching { loadVerifiedSessionProfile(context) }.getOrNull()
+        val profile = runCatching { loadVerifiedSessionProfile(context, allowCache = true) }.getOrNull()
             ?: return TeacherAttendanceSyncResult.Failed("Could not verify the active teacher session.")
         if (!profile.supportsRole(PortalRole.TEACHER)) {
             return TeacherAttendanceSyncResult.Failed("The active account is not authorized for teacher attendance.")
@@ -74,6 +86,15 @@ object TeacherAttendanceSyncManager {
         val cleanUid = profile.linkedEntityId.trim().ifBlank { profile.uid }
         if (teacherUid.trim() != cleanUid || cleanUid.isBlank()) {
             return TeacherAttendanceSyncResult.Failed("Teacher identity does not match the verified session.")
+        }
+        // Defense-in-depth: require real biometric evidence, never constants from a stub caller.
+        if (!cosineSimilarity.isFinite() ||
+            cosineSimilarity < FaceBiometricVerificationEngine.COSINE_MATCH_THRESHOLD
+        ) {
+            return TeacherAttendanceSyncResult.Failed("Face biometric match is below the required threshold.")
+        }
+        if (!livenessConfidence.isFinite() || livenessConfidence <= 0f) {
+            return TeacherAttendanceSyncResult.Failed("Liveness verification evidence is missing.")
         }
         val verifiedTeacherName = profile.displayName.trim().ifBlank { "Faculty" }
 
@@ -188,7 +209,7 @@ object TeacherAttendanceSyncManager {
         if (!profile.supportsRole(PortalRole.ADMIN)) {
             throw SecurityException("Only a verified administrator can run the attendance cutoff.")
         }
-        val nowCal = Calendar.getInstance()
+        val nowCal = Calendar.getInstance(INSTITUTE_TIME_ZONE)
         val currentMinutes = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
         val cutoffMinutes = cutoffHour24 * 60 + cutoffMinute
         if (currentMinutes < cutoffMinutes || teachers.isEmpty()) return 0

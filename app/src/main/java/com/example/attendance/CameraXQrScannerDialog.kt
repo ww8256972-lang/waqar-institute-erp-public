@@ -212,14 +212,18 @@ fun CameraXQrScannerDialog(
                                                     )
                                                     scanner.process(inputImage)
                                                         .addOnSuccessListener { barcodes ->
-                                                            val rawValue = barcodes
+                                                            val safeRaw = barcodes
                                                                 .firstOrNull { !it.rawValue.isNullOrBlank() }
                                                                 ?.rawValue
-                                                            if (!rawValue.isNullOrBlank() &&
+                                                                ?.trim()
+                                                                .orEmpty()
+                                                            // Bound the scanned text before it crosses into the
+                                                            // verifier / server payload.
+                                                            if (safeRaw.length in 8..512 &&
                                                                 handled.compareAndSet(false, true)
                                                             ) {
                                                                 previewView.post {
-                                                                    onQrCodeScanned(rawValue)
+                                                                    onQrCodeScanned(safeRaw)
                                                                 }
                                                             }
                                                         }

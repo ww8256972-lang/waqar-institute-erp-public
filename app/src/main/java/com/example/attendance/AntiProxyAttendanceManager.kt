@@ -156,22 +156,32 @@ object AntiProxyAttendanceManager {
 
     /**
      * Validates a scanned QR payload against the current 15-second cryptographic window
-     * (allows `[currentWindow - 1, currentWindow]` for sub-second clock skew, rejects anything older).
+     * (the current window only; the server additionally tolerates the immediately previous
+     * window for network latency), rejects oversized/malformed payloads, and blocks replays.
      */
     fun verifyScannedQrPayload(
         context: Context,
         rawQrPayload: String,
         nowEpochMs: Long = System.currentTimeMillis()
     ): Result<String> = runCatching {
+        require(rawQrPayload.length in 16..512) {
+            "Invalid QR Code length. Please scan the official Waqar Institute Dynamic QR."
+        }
         val parts = rawQrPayload.trim().split("|")
         require(parts.size == 5 && parts[0] == "WCI-QR") {
             "Invalid QR Code format. Please scan the official Waqar Institute Dynamic QR."
         }
         val batchId = parts[1]
+        require(batchId.matches(Regex("^[A-Za-z0-9._-]{1,80}$"))) {
+            "Malformed QR batch identifier."
+        }
         val scannedWindow = parts[2].toLongOrNull()
             ?: throw SecurityException("Corrupted QR timestamp window.")
         val nonce = parts[3]
         val providedSig = parts[4]
+        require(providedSig.matches(Regex("^[a-fA-F0-9]{64}$"))) {
+            "Malformed QR signature."
+        }
 
         val currentWindow = nowEpochMs / QR_WINDOW_MILLIS
         val windowDelta = currentWindow - scannedWindow
@@ -239,6 +249,21 @@ object AntiProxyAttendanceManager {
             if (isLocationMocked(location)) {
                 return GeofenceVerificationResult.BlockedMockLocation(
                     "SECURITY LOCKDOWN: Fake GPS / Mock Location Provider detected! Attendance blocked."
+                )
+            }
+
+            // Reject vague or stale fixes: the geofence radius is 50 m, so a 1 km accuracy fix
+            // proves nothing, and a cached fix may be from another location entirely.
+            val accuracy = location.accuracy
+            if (!accuracy.isFinite() || accuracy > 100f) {
+                return GeofenceVerificationResult.LocationUnavailable(
+                    "GPS accuracy too low (${accuracy.toInt()}m). Move to an open area and retry."
+                )
+            }
+            val ageMs = (android.os.SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
+            if (ageMs > 60_000L || ageMs < 0L) {
+                return GeofenceVerificationResult.LocationUnavailable(
+                    "GPS fix is stale (${ageMs}ms old). Acquire a fresh location and retry."
                 )
             }
 
