@@ -83,14 +83,22 @@ object SessionManager {
         inMemoryToken = token
         inMemoryUsername = username
         runCatching {
-            openEncryptedPrefs(context).edit()
+            val persisted = openEncryptedPrefs(context).edit()
                 .putString(KEY_ACTIVE_TOKEN, token)
                 .putString(KEY_ACTIVE_USER, username)
                 .putString(KEY_ACTIVE_UID, uid)
                 .putString(KEY_ACTIVE_DEVICE_ID, deviceId)
-                .apply()
+                .commit()
+            if (!persisted) Log.w(TAG, "Failed to persist the local session token")
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to persist the local session token: ${err.localizedMessage}")
         }
     }
+
+    fun getLocalSessionDeviceId(context: Context): String =
+        runCatching {
+            openEncryptedPrefs(context).getString(KEY_ACTIVE_DEVICE_ID, "").orEmpty()
+        }.getOrDefault("")
 
     fun clearLocalSession(context: Context? = null) {
         stopSessionWatcher()

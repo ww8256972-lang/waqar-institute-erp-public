@@ -2099,6 +2099,9 @@ class FirebaseAuthServiceProvider(
                     if (!isRobolectric) {
                         val derivedNewSecret = derivePortalAuthSecret(rawPass)
                         runCatching { auth.currentUser?.updatePassword(derivedNewSecret)?.await() }
+                            .onFailure { err ->
+                                Log.w(TAG, "Firebase Auth password update failed: ${err.localizedMessage}")
+                            }
                         val updatedAdminProfile = UserProfile(
                             uid = adminUid,
                             email = auth.currentUser?.email ?: toPortalAuthEmail(cleanNew),

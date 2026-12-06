@@ -66,10 +66,13 @@ object ConcurrentSessionManager {
         }
         if (!SessionManager.hasValidLocalSession(context)) return false
         val normalized = username.trim().lowercase().replace(Regex("[^a-z0-9_\\-.]"), "_")
-        val cached = subMsSessionCache[normalized]
-            ?: return true
         val localDeviceId = resolveHardwareDeviceId(context)
-        return cached.activeDeviceId == localDeviceId
+        // Prefer the live cache, then the device ID persisted with the encrypted session token,
+        // so a process restart cannot silently skip the device-binding check.
+        val boundDeviceId = subMsSessionCache[normalized]?.activeDeviceId
+            ?: SessionManager.getLocalSessionDeviceId(context)
+        if (boundDeviceId.isBlank()) return true
+        return boundDeviceId == localDeviceId
     }
 
     /**

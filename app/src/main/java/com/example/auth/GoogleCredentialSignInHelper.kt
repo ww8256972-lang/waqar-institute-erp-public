@@ -54,6 +54,7 @@ object GoogleCredentialSignInHelper {
             ?: throw IllegalStateException("Activity context required for CredentialManager UI.")
         val credentialManager = CredentialManager.create(activity)
         val serverClientId = resolveServerClientId(activityContext)
+        require(serverClientId.isNotBlank()) { "Google server client ID is not configured." }
 
         val googleSignInOption = GetSignInWithGoogleOption.Builder(serverClientId)
             .build()

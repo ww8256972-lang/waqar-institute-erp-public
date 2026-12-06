@@ -147,7 +147,7 @@ data class DeviceSecurityPosture(
     val integrityVerdict: String
         get() = when {
             hasRootBinarySignal -> "WARN_ROOT_SIGNAL"
-            isEmulator -> "EMULATOR_DEV_TRUSTED"
+            isEmulator -> "EMULATOR_DETECTED"
             else -> "LOCAL_POSTURE_CLEAN"
         }
 }

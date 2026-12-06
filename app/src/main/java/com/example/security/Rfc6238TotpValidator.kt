@@ -271,8 +271,13 @@ object Rfc6238TotpValidator {
     }
 
     private fun decodeBase32(input: String): ByteArray {
-        val clean = input.uppercase().filter { it in BASE32_ALPHABET }
+        // RFC 4648: tolerate only human formatting (whitespace/dashes/padding); reject anything
+        // else instead of silently dropping characters and weakening the secret.
+        val clean = input.uppercase()
+            .filterNot { it.isWhitespace() || it == '-' }
+            .trimEnd('=')
         if (clean.isEmpty()) return ByteArray(0)
+        if (clean.any { it !in BASE32_ALPHABET }) return ByteArray(0)
         val output = ArrayList<Byte>(clean.length * 5 / 8)
         var buffer = 0
         var bitsLeft = 0

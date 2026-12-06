@@ -399,4 +399,78 @@ Build/lint/unit/runtime verification is deferred to GitHub Actions in Phases 28�
 - Slash commands: none invoked (static source review).
 - Mutation testing tooling: not run; guard conditions (`versionCode`, pin match, size cap, host allowlist) reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 3 OF 30 (2026-12-06): Authentication, credentials, TOTP MFA, session binding & device revocation
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `d9d8430`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P3-1 | `app/src/main/java/com/example/auth/Argon2CredentialHasher.kt:33-56` | Verification cache key was a **plain SHA-256 of the password** (fast unkeyed hash recoverable from a heap dump) and entries had **no TTL**. | Cache key is now HMAC-SHA256 with a process-local random key (`:112-124`); entries carry a timestamp with a 60 s TTL (`:49-56`). Size still bounded at 128. |
+| P3-2 | `app/src/main/java/com/example/security/Rfc6238TotpValidator.kt:273-280` | Base32 decoding silently **dropped invalid characters**, so a malformed/typo'd secret was accepted as a weaker different secret. | RFC 4648 strict decode: tolerates only whitespace/dashes/padding, rejects any other character by returning an empty secret (fail closed). |
+| P3-3 | `app/src/main/java/com/waqar/institute/session/SessionManager.kt:76-104` | Comment claimed the session token was saved synchronously, but `.apply()` was used (async, can be lost on process death). | `.commit()` with explicit failure logging; added `getLocalSessionDeviceId` accessor for device-binding checks. |
+| P3-4 | `app/src/main/java/com/waqar/institute/session/ConcurrentSessionManager.kt:63-76` | On a cache miss (process restart) the device-binding check was skipped and returned `true`. | Falls back to the device ID persisted with the encrypted session token; mismatch → `false`. Blank (pre-login) keeps prior behavior. |
+| P3-5 | `app/src/main/java/com/waqar/institute/security/DeviceRevocationGuard.kt:136-154,166-173,250-256` | `AdminEncryptedCredentialStore.purgeAdminCredentialsOnRevocation` was **never called** anywhere, and the sealed hardware session token survived revocation. | New `purgeLocalSecretsOnRevocation()` purges the Keystore Admin vault and clears the hardware session token on both persisted and fresh revocation. |
+| P3-6 | `app/src/main/java/com/example/auth/GoogleCredentialSignInHelper.kt:56-57` | Interactive sign-in did not explicitly validate a non-blank server client ID. | `require(serverClientId.isNotBlank())`. Cancellation path still returns `Result.failure` without logging tokens. |
+| P3-7 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt:1519` (cross-check caller) | In-memory TOTP secret (`mfaSecretCache`) survived `signOut`. | Cleared on sign-out. |
+| P3-8 | `app/src/main/java/com/example/auth/FirebaseAuthServiceProvider.kt:2101-2104` | Firebase Auth password update failure was swallowed silently, leaving the old password valid while the admin believed it changed. | Now logs the failure (no behavior change, no silent success). |
+| P3-9 | `app/src/main/java/com/example/security/AppCheckHelper.kt:150` | Posture verdict labelled an emulator `EMULATOR_DEV_TRUSTED`, which is misleading in a security badge. | Renamed to `EMULATOR_DETECTED` (display-only verdict). |
+
+## Verified real (no change)
+
+- `FirebaseAuthServiceProvider` (2,344 lines): real server-side token exchange over pinned TLS; role checks before accepting a credential (`supportsRole` on profile/credential); Admin gate requires configured local admin, verified owner email, or server-backed admin role; inactive accounts rejected; rate limiter (`EnterpriseRateLimiter.checkAndConsume`) runs before authentication for LOGIN/SIGNUP/PASSWORD_RESET; password hashes verified with Argon2id/PBKDF2 constant-time; no hardcoded default password; `isKnownAdminCandidate` only widens the Admin *candidate* set (authentication still required).
+- `PortalAuthRepository`: role flags are derived from `role` + `portalRoles`; inactive credentials rejected; no client-only role creation.
+- `AdminEncryptedCredentialStore`: no hardcoded default credentials (`PLACEHOLDER_ADMIN_USERNAME = ""`), Keystore-backed `EncryptedSharedPreferences`, Argon2id verification, `commit()` result checked, purge API now wired.
+- `Rfc6238TotpValidator`: correct HOTP dynamic truncation, ±1 step window, per-secret 5-failure/5-minute persisted lockout, persisted replay cache, placeholder secrets rejected, secret bytes scrubbed.
+- `SessionFingerprintManager`: AndroidKeystore HMAC key (encrypted-prefs fallback only for JVM tests), constant-time fingerprint + HMAC comparison, role parity, expiry/clock-skew checks, persisted nonce replay + revocation, nonce consumed only after full validation.
+- `SessionManager` / `ConcurrentSessionManager`: single-device token enforcement with server-confirmed token comparison; revocation-by-admin path; force-logout event; both classes cooperate (ConcurrentSession delegates to SessionManager).
+- `DeviceRevocationGuard`: real Remote Config force-update, Firestore revocation lookup, persisted revocation, and fail-closed `RevocationUnverified` on timeout/missing fingerprint.
+- `PortalLoginViewModel`: `EnterpriseRateLimiter` pre-check and `NetworkSecurityGuard` MITM check run before authentication; password CharArray scrubbed in `finally`.
+- `NeonWaveLoginScreen`: no prefilled/demo credentials; password field uses `PasswordVisualTransformation`; no credential logging; `TotpMfaChallengeDialog` has empty `onDismissRequest` (Back/outside cannot bypass) and its only non-verify action signs out.
+
+## Needs follow-up (not fixed in Phase 3)
+
+- **N1 (Medium, architectural):** passwords transits as immutable `String` (`String(passwordChars)`, JSON bodies), which cannot be scrubbed; CharArrays are scrubbed but String copies live until GC.
+- **N2 (Low):** `keepSignedIn` checkbox in `NeonWaveLoginScreen` has no consumer (dead UI state).
+- **N3 (Low):** `GoogleCredentialSignInHelper.clearCredentials` is never called on sign-out, so Credential Manager Google state can persist; wiring needs an Activity context and CI verification.
+- **N4 (Medium):** `toggleMfaEnrollment(true)` enables MFA without confirming the user can generate a code from the new secret (lockout risk).
+- **N5 (Low):** `toggleMfaEnrollment(false)` disables MFA without an explicit re-auth prompt.
+- **N6 (Medium):** `PortalAuthRepository` local-first lookup has no TTL; server-side deactivation applies only after the background refresh.
+- **N7 (Low):** `SessionFingerprintManager` revoked-token map is never pruned and a uid revocation blocks future sessions indefinitely.
+- **N8 (Medium):** `DeviceRevocationGuard` initial state is `Allowed` until the async check completes (same as Phase 1 M3).
+- **N9 (Low):** `RoleCapabilityGate.bindVerifiedFirebaseJwtRole` is called with the client-selected role in `finalizeAuthenticatedSession`; the async claim refresh is the authoritative path.
+- **N10 (Medium):** Spark-plan legacy accounts use `SHA-256(password|domain)` as the Firebase Auth password (fast hash); migrate to the server-authoritative custom-token flow.
+- **N11 (Info):** Firebase API key and Google OAuth web client ID are embedded public client identifiers, not secrets.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 12 Phase 3 files read in full | PASS | 5,795 lines + cross-checked ViewModel/tests |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `d9d8430` |
+| No Gradle/kotlinc/adb/Frida locally | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests | NOT TESTED | deferred (`Argon2*`, `BoundSession*`, `Rfc6238*`, `AdminPersistence*`, `FirstRunAdminSetup*`, `DirectApk*`) |
+| No hardcoded/demo login credentials | PASS | grep + manual review of all 12 files |
+| No `return true` auth/MFA bypass | PASS | manual review; all bypass-shaped branches checked |
+| No non-constant-time secret comparison | PASS | `MessageDigest.isEqual` used for hashes/HMAC/pins |
+| No fail-open catch on revocation/MFA | PASS | `DeviceRevocationGuard` returns `RevocationUnverified`; MFA rejects blank secret |
+| TOTP replay + lockout persistence | PASS (static) | `Rfc6238TotpValidator.kt:94-151` |
+| MFA secret isolation (`mfaSecrets`) | PASS (static) | `InstituteViewModel.kt:1131-1139,1476-1495`; `users.totpSecret` cleared |
+| Admin purge wired on revocation | PASS (static) | `DeviceRevocationGuard.kt:140-154` |
+| No prefilled credentials in login UI | PASS | `NeonWaveLoginScreen.kt:69-70` empty initial state |
+| Password masking | PASS | `PasswordVisualTransformation` (`:381`) |
+| Rate limiting before auth | PASS (static) | `PortalLoginViewModel.kt:66-86`; `FirebaseAuthServiceProvider.kt:1348-1364` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: `paperclip-security-reviewer` dispatched for an independent read-only review; no result was delivered in-session, so none of its output is claimed.
+- Slash commands: none.
+- Mutation testing tooling: not run; guard conditions reviewed manually.
+
+
 

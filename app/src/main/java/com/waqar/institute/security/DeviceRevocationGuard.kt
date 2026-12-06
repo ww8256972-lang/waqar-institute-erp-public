@@ -134,6 +134,26 @@ object DeviceRevocationGuard {
     }
 
     /**
+     * Removes locally cached authority material after a device revocation:
+     * the Keystore-backed Admin credential vault and the sealed hardware session token.
+     */
+    private fun purgeLocalSecretsOnRevocation(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        runCatching {
+            val purged = com.example.security.AdminEncryptedCredentialStore
+                .purgeAdminCredentialsOnRevocation(appCtx)
+            if (!purged) Log.w(TAG, "Admin credential purge was not persisted")
+        }.onFailure { err ->
+            Log.w(TAG, "Admin credential purge failed: ${err.localizedMessage}")
+        }
+        runCatching {
+            com.example.security.HardwareKeystoreVault.clearHardwareSessionToken(appCtx)
+        }.onFailure { err ->
+            Log.w(TAG, "Hardware session token clear failed: ${err.localizedMessage}")
+        }
+    }
+
+    /**
      * Runs both Remote Config `min_supported_version_code` check and Firestore `/revoked_devices/{fp}`
      * check. Safe to call on app launch and `ON_RESUME`.
      */
@@ -147,6 +167,7 @@ object DeviceRevocationGuard {
             runCatching { FirebaseAuth.getInstance().signOut() }
             runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
             runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
+            purgeLocalSecretsOnRevocation(context)
             _lockdownState.value = persistedRevoked
             return@withContext persistedRevoked
         }
@@ -230,6 +251,7 @@ object DeviceRevocationGuard {
                     runCatching { FirebaseAuth.getInstance().signOut() }
                     runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
                     runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
+                    purgeLocalSecretsOnRevocation(context)
                     _lockdownState.value = revokedState
                     return@withContext revokedState
                 }

@@ -31,14 +31,28 @@ object Argon2CredentialHasher {
     private const val LEGACY_PBKDF2_BITS = 256
 
     private const val MAX_CACHE_ENTRIES = 128
+    private const val CACHE_TTL_MS = 60_000L
     private val secureRandom = SecureRandom()
-    private val verifiedDigestCache = ConcurrentHashMap<String, Boolean>()
+
+    /** Process-local HMAC key so cache keys never expose a fast unkeyed hash of a password. */
+    private val cacheKeySecret = ByteArray(32).also { secureRandom.nextBytes(it) }
+    private data class CachedVerification(val matched: Boolean, val cachedAtMs: Long)
+    private val verifiedDigestCache = ConcurrentHashMap<String, CachedVerification>()
 
     private fun cacheVerificationResult(key: String, matched: Boolean) {
         if (verifiedDigestCache.size >= MAX_CACHE_ENTRIES) {
             verifiedDigestCache.clear()
         }
-        verifiedDigestCache[key] = matched
+        verifiedDigestCache[key] = CachedVerification(matched, System.currentTimeMillis())
+    }
+
+    private fun readCachedVerification(key: String): Boolean? {
+        val entry = verifiedDigestCache[key] ?: return null
+        if (System.currentTimeMillis() - entry.cachedAtMs > CACHE_TTL_MS) {
+            verifiedDigestCache.remove(key)
+            return null
+        }
+        return entry.matched
     }
     private val urlSafeBase64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL)
 
@@ -98,11 +112,12 @@ object Argon2CredentialHasher {
     private fun computeCacheKey(passwordChars: CharArray, storedEncodedHash: String): String {
         val passBytes = charArrayToUtf8(passwordChars)
         try {
-            val md = MessageDigest.getInstance("SHA-256")
-            md.update(passBytes)
-            md.update(0x7C.toByte())
-            md.update(storedEncodedHash.toByteArray(Charsets.UTF_8))
-            return md.digest().joinToString("") { "%02x".format(it) }
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+            mac.init(javax.crypto.spec.SecretKeySpec(cacheKeySecret, "HmacSHA256"))
+            mac.update(passBytes)
+            mac.update(0x7C.toByte())
+            mac.update(storedEncodedHash.toByteArray(Charsets.UTF_8))
+            return mac.doFinal().joinToString("") { "%02x".format(it) }
         } finally {
             java.util.Arrays.fill(passBytes, 0.toByte())
         }
@@ -149,7 +164,7 @@ object Argon2CredentialHasher {
             return false
         }
         val cacheKey = computeCacheKey(passwordChars, storedEncodedHash)
-        verifiedDigestCache[cacheKey]?.let {
+        readCachedVerification(cacheKey)?.let {
             java.util.Arrays.fill(passwordChars, '\u0000')
             return it
         }

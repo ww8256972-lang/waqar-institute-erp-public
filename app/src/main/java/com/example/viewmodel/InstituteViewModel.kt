@@ -1516,6 +1516,7 @@ class InstituteViewModel(
         internal_compose_brahmastra.RoleCapabilityGate.clearVerifiedJwtRole()
         com.waqar.institute.biometric.TeacherBiometricGateManager.clearLoginVerificationOnAuthChange()
         com.waqar.institute.biometric.AdminFaceConversionAndGateManager.clearAdminLoginSessionVerification()
+        mfaSecretCache = ""
         com.waqar.institute.session.ConcurrentSessionManager.stopWatchingSession()
         authServiceProvider.signOut(appContext)
         cancelRealtimeStreams()
