@@ -1133,6 +1133,67 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 - Slash commands: none.
 - Mutation testing tooling: not run; paise bounds, UTR lock, Admin guard and homomorphic/ZKP conditions reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 13 OF 30 (2026-12-06): Tally accounting simulator - double-entry engine, GST math, transactional Room DB & UI
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `e25b150`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P13-1 | `app/src/main/java/com/waqar/institute/tally/TallyAccountingEngine.kt:138-169` | `parseRupeesToPaise` used binary `Double` and had no upper bound, so huge/scientific inputs could overflow downstream `Long` sums (₹ input is the main taint source). | Exact decimal parsing with `Math.multiplyExact`/`addExact`, half-up rounding for extra decimals, and a ₹10 crore ceiling. |
+| P13-2 | `TallyAccountingEngine.kt:36-37,196-212,218-228` | `validateDoubleEntry` accepted the same ledger on both Dr and Cr sides, and its `Long` sums had no overflow guard. | Requires at least two distinct ledgers and a per-line maximum amount (`MAX_VOUCHER_LINE_PAISE`). |
+| P13-3 | `TallyAccountingEngine.kt:548-590` | `PdfDocument` was never closed when rendering/writing threw. | `try/finally` closes the document. |
+
+## Verified real (no change)
+
+- `TallyAccountingEngine`: Dr == Cr validation rejects unbalanced, zero, negative and invalid-side lines; GST split is exact integer paise with half-up rounding, 50/50 CGST/SGST intra-state and full IGST inter-state (hand-checked against the test's ₹10,000 @ 18%: 900 + 900 / 1,800); Trial Balance totals both sides; P&L computes gross and net profit from real balances; Balance Sheet tallies assets against liabilities + net profit; Stock Summary guards division by zero (`totalAvailQty > 0`); GST Summary computes net payable from posted vouchers; Indian digit grouping is correct.
+- `TallySimulatorDatabase.kt`: all 8 tables with foreign keys/cascades, `insertVoucherWithLines` is `@Transaction` (voucher + lines + inventory lines are atomic), standard masters are seeded only when a user creates a company (28 groups + Cash + P&L A/c, zero fake parties/vouchers), and every DAO query is parameterized (no SQL injection).
+- `TallySimulatorViewModel.kt`: real Room flows and derived reports computed on `Dispatchers.Default`; GST auto-lines keep every voucher balanced; company switching re-scopes all datasets; numeric inputs use `toLongOrNull`/`toIntOrNull`/`toDoubleOrNull` (no `NumberFormatException`).
+- `TallyPracticeSimulatorScreen.kt`: every pane/tab/action is wired to real ViewModel state (Gateway, Company, Ledger, Inventory, Vouchers F4–F9, Day Book, Trial Balance, P&L, Balance Sheet, Stock, GST, PDF export); no hardcoded figures or no-op buttons; hardware-key and touch shortcuts share the same handlers.
+- Navigation: the drawer includes the Tally simulator for all four roles with Terms & Conditions strictly last (`TallyAccountingEngineTest.kt:160-175`).
+
+## Needs follow-up (not fixed in Phase 13)
+
+- **N1 (Medium):** Stock Summary allows negative closing quantity when outward > available, and voucher entry does not block issuing more stock than on hand.
+- **N2 (Low):** the GST auto-split only runs for exactly two draft lines; multi-line vouchers skip it.
+- **N3 (Low):** voucher date is free text with no strict `YYYY-MM-DD` validation.
+- **N4 (Low):** the company GSTIN input is not format-validated.
+- **N5 (Low):** `computeGstSplit`/`formatPaiseInr` are not hardened for `Long.MAX_VALUE`/`Long.MIN_VALUE` (internal callers are bounded).
+- **N6 (Info):** `TallySimulatorDatabase.getInstance(context.applicationContext)` would NPE on a null application context (not reachable in the app or tests).
+- **N7 (Info):** voucher numbers are count-based and can race; they are display labels, not keys.
+- **N8 (Low):** one-tap company delete has no confirmation dialog (irreversible cascade).
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 4 in-scope files read in full | PASS | 2,746 lines + 176-line test |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `e25b150` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests | NOT TESTED | deferred to CI |
+| Double-entry invariant Dr == Cr | PASS (static) | `validateDoubleEntry` |
+| Zero/negative amount rejection | PASS (static) | `amountPaise <= 0` rejection |
+| Same-ledger voucher rejection | PASS after P13-2 | distinct-ledger check |
+| Long overflow guards | PASS after P13-1/P13-2 | exact math + line ceiling |
+| GST intra/inter exact paise | PASS (static) | integer half-up split |
+| Stock division guard | PASS (static) | `totalAvailQty > 0.0` |
+| Voucher write atomicity | PASS (static) | Room `@Transaction` |
+| Zero dummy data | PASS (static + test) | fresh DB empty; only standard masters on company creation |
+| DAO SQL injection | PASS (static) | parameterized queries |
+| UI dead buttons / hardcoded figures | PASS (static) | all panes wired to VM |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; balance, GST, stock-division and transaction guards reviewed manually.
+
+
 
 
 

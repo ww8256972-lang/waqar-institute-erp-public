@@ -23,6 +23,9 @@ import kotlin.math.roundToLong
  */
 object TallyAccountingEngine {
 
+    /** ₹10 crore per voucher line: keeps all downstream Long sums far from overflow. */
+    const val MAX_VOUCHER_LINE_PAISE: Long = 10_000_000_000L
+
     @Immutable
     data class VoucherDraftLine(
         val ledgerId: Long,
@@ -134,13 +137,35 @@ object TallyAccountingEngine {
 
     /**
      * Parses a user-entered rupee string (e.g. `"1250.50"`) into exact integer paise (`125050L`).
+     * Strict decimal parsing (no binary floating point), bounded to the maximum voucher amount,
+     * so huge or scientific-notation inputs can never overflow downstream `Long` arithmetic.
      */
     fun parseRupeesToPaise(raw: String): Long {
         val clean = raw.replace(",", "").replace("₹", "").trim()
         if (clean.isEmpty()) return 0L
-        val parsed = clean.toDoubleOrNull() ?: return 0L
-        if (parsed <= 0.0) return 0L
-        return (parsed * 100.0).roundToLong()
+        val unsigned = clean.removePrefix("+")
+        if (unsigned.startsWith("-")) return 0L // amounts are strictly positive
+        val parts = unsigned.split('.')
+        if (parts.size > 2) return 0L
+        val rupeesPart = parts[0].ifEmpty { "0" }
+        if (rupeesPart.length > 12 || !rupeesPart.all { it.isDigit() }) return 0L
+        val fractionRaw = parts.getOrElse(1) { "" }
+        if (!fractionRaw.all { it.isDigit() }) return 0L
+        val rupees = rupeesPart.toLongOrNull() ?: return 0L
+        // Exact 2-digit paise; extra decimals round half-up without floating point.
+        val paise = when {
+            fractionRaw.length <= 2 -> fractionRaw.padEnd(2, '0').toLongOrNull() ?: 0L
+            else -> {
+                val base = fractionRaw.take(2).toLongOrNull() ?: 0L
+                base + if ((fractionRaw.getOrNull(2) ?: '0') >= '5') 1L else 0L
+            }
+        }
+        val total = try {
+            Math.addExact(Math.multiplyExact(rupees, 100L), paise)
+        } catch (_: ArithmeticException) {
+            return 0L
+        }
+        return if (total in 1L..MAX_VOUCHER_LINE_PAISE) total else 0L
     }
 
     /**
@@ -185,6 +210,15 @@ object TallyAccountingEngine {
                 errorMessage = "Double-entry voucher requires at least 1 Debit (Dr) and 1 Credit (Cr) line."
             )
         }
+        if (lines.map { it.ledgerId }.toSet().size < 2) {
+            return DoubleEntryValidationResult(
+                isValid = false,
+                totalDebitPaise = 0L,
+                totalCreditPaise = 0L,
+                differencePaise = 0L,
+                errorMessage = "A voucher must involve at least two distinct ledgers."
+            )
+        }
         var totalDr = 0L
         var totalCr = 0L
         for (line in lines) {
@@ -204,6 +238,15 @@ object TallyAccountingEngine {
                     totalCreditPaise = totalCr,
                     differencePaise = abs(totalDr - totalCr),
                     errorMessage = "Line amount for '${line.ledgerName}' must be greater than ₹0.00."
+                )
+            }
+            if (line.amountPaise > MAX_VOUCHER_LINE_PAISE) {
+                return DoubleEntryValidationResult(
+                    isValid = false,
+                    totalDebitPaise = totalDr,
+                    totalCreditPaise = totalCr,
+                    differencePaise = abs(totalDr - totalCr),
+                    errorMessage = "Line amount for '${line.ledgerName}' exceeds the permitted maximum."
                 )
             }
             when (line.entryType.trim().uppercase(Locale.US)) {
@@ -547,24 +590,28 @@ object TallyAccountingEngine {
 
         val linesPerPage = 44
         val chunks = if (lines.isEmpty()) listOf(listOf("No entries recorded yet.")) else lines.chunked(linesPerPage)
-        chunks.forEachIndexed { pageIndex, chunk ->
-            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIndex + 1).create()
-            val page = pdf.startPage(pageInfo)
-            val canvas = page.canvas
-            canvas.drawRect(0f, 0f, pageWidth.toFloat(), 64f, headerPaint)
-            canvas.drawText("TALLY PRACTICE SIMULATOR — $companyName", 24f, 28f, headerTextPaint)
-            canvas.drawText("$reportTitle (Page ${pageIndex + 1}/${chunks.size})", 24f, 48f, headerTextPaint)
+        try {
+            chunks.forEachIndexed { pageIndex, chunk ->
+                val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIndex + 1).create()
+                val page = pdf.startPage(pageInfo)
+                val canvas = page.canvas
+                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 64f, headerPaint)
+                canvas.drawText("TALLY PRACTICE SIMULATOR — $companyName", 24f, 28f, headerTextPaint)
+                canvas.drawText("$reportTitle (Page ${pageIndex + 1}/${chunks.size})", 24f, 48f, headerTextPaint)
 
-            var y = 88f
-            for (line in chunk) {
-                canvas.drawText(line.take(86), 24f, y, bodyPaint)
-                y += 16f
+                var y = 88f
+                for (line in chunk) {
+                    canvas.drawText(line.take(86), 24f, y, bodyPaint)
+                    y += 16f
+                }
+                pdf.finishPage(page)
             }
-            pdf.finishPage(page)
-        }
 
-        FileOutputStream(outFile).use { pdf.writeTo(it) }
-        pdf.close()
+            FileOutputStream(outFile).use { pdf.writeTo(it) }
+        } finally {
+            // Never leak a PdfDocument when rendering or writing fails mid-way.
+            runCatching { pdf.close() }
+        }
 
         val uri = FileProvider.getUriForFile(
             context,
