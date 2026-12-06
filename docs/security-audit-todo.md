@@ -2462,6 +2462,62 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phase
 - Slash commands: none.
 - Mutation testing tooling: not run; privacy isolation, anti-self-approval and scoping guards reviewed manually.
 
+---
+
+# 40-PHASE PROGRAM (40 PHASES) — PHASE 34 OF 40 (2026-12-06): Admin Portal Part 1 (functions 1-30) - student profile & records, requests & approvals, academic administration
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phases 38–40). Starting checkpoint: `17e97d3`.
+
+## File-by-File Table
+
+| # | File | Status | Purpose | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `.../enterprise/AdminEnterpriseModels.kt` | **ADDED** | `DuplicateStudentGroup`, `DocumentExpiryAlert`, `AdminExitClearanceCheck` + pure `AdminEnterpriseCalculators` (duplicate detection, IST document expiry, exit clearance, profile completion) | New file |
+| 2 | `.../enterprise/AdminEnterpriseRepository.kt` | **ADDED** | Bounded Admin reads/writes on the Phase 31 collections + student portal-uid resolution | New file |
+| 3 | `.../enterprise/AdminEnterpriseViewModel.kt` | **ADDED** | Strict `requireAdmin` state holder, real actions for functions 1-30, `clearAll()` | New file |
+| 4 | `.../enterprise/ui/AdminEnterpriseModulesPart1.kt` | **ADDED** | `AdminStudentProfileRecordsHub` (A01), `AdminStudentRequestsApprovalsHub` (A02), `AdminStudentAcademicAdminHub` (A03) | New file |
+| 5 | `.../enterprise/EnterprisePortalModels.kt` | **UPGRADED** | Additive `verificationStatus` on `StudentAcademicRecord` (Admin verification #25) | Default keeps old constructors/maps valid |
+| 6 | `app/src/main/java/com/example/util/DocumentExportHelper.kt` | **UPGRADED** | Generic read-only academic transcript PDF (`exportAndShareTranscriptPdf`) with `try/finally` close and sanitized file name | Additive function only |
+| 7 | `app/src/main/java/com/waqar/institute/navigation/AppDrawer.kt` | **UPGRADED** | `A01`/`A02`/`A03` constants + destinations | Existing untouched |
+| 8 | `app/src/main/java/com/example/ui/portal/PortalShellScreen.kt` | **UPGRADED** | 3 Admin routes + branches | Admin allowlist already includes all destinations |
+| 9 | `app/src/main/java/com/waqar/institute/security/BrahmastraUnifiedWiringOrchestrator.kt` | **UPGRADED** | `A0*` policy is strictly `ADMIN` | Existing policies unchanged |
+| 10 | `app/proguard-rules.pro` | **UPGRADED** | `AdminEnterpriseModels**` keep | Existing rules untouched |
+| 11 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt` | **UPGRADED** | Sign-out clears Admin enterprise state | No signature changed |
+
+## Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `17e97d3` |
+| No Gradle/kotlinc/adb/frida | PASS | Reads, greps, `git`, Python balance checks only |
+| Kotlin compile | NOT TESTED | Deferred to Phases 38–40 |
+| Emulator rules tests | NOT TESTED | Deferred to CI |
+| Kotlin per-line brace/paren balance (10 files) | PASS | Depth 0 for every file |
+| Admin-only route policy | PASS (static) | `A0*` → `setOf("ADMIN")`; drawer lists A01–A03 only in the Admin portal |
+| Admin-only writes | PASS (static) | `requireAdmin` in the ViewModel + `isAdmin()` rules from Phase 31 |
+| Zero dummy data / dead buttons | PASS (static) | Empty states; every control opens a real form or writes |
+| Live sync to Student Portal | PASS (static) | Writes target the Phase 31 collections read by the student hubs |
+| Duplicate detection Admin-only | PASS (static) | Pure calculator, rendered only inside the Admin hub |
+| Fee-clearance check on exit | PASS (static) | `evaluateExitClearance` blocks on fee dues/pending requirements |
+| No rule weakening | PASS | `firestore.rules` untouched this phase |
+
+## Needs follow-up
+
+- **N1 (Medium):** Admin-created records resolve `ownerUid` from `users.linkedEntityId`; if that lookup fails the record still stores `studentId` (rules allow the student to read) but the ownerUid-scoped Student list may miss it (same as Phase 32 N1).
+- **N2 (Low):** gap monitoring only sees the first 50 loaded academic records (bounded page).
+- **N3 (Low):** Alumni conversion is performed by the Admin through the student status update; the clearance record itself does not change `status`.
+- **N4 (Info):** Admin writes are not constrained by the teacher status allow-lists (`isAdmin()` branch).
+- **N5 (Info):** the duplicate detector is a pure O(n·groups) pass and flags students that may legitimately share a name/batch.
+- **N6 (Info):** execution is deferred to Phases 38–40.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; Admin RBAC, fee-clearance and duplicate-detection guards reviewed manually.
+
+
 
 
 

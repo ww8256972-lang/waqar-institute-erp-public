@@ -457,6 +457,8 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
     private fun resolveDefaultRouteAllowedRoles(routeId: String): Set<String> {
         val normalized = routeId.trim().uppercase()
         return when {
+            // Admin enterprise hubs are strictly Admin-only.
+            normalized.startsWith("A0") -> setOf("ADMIN")
             normalized.startsWith("T0") -> setOf("ADMIN", "TEACHER")
             normalized.startsWith("ADMIN_") ||
                 normalized.contains("LEDGER") ||

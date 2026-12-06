@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MenuBook
@@ -58,6 +59,11 @@ object AppDrawer {
     const val ROUTE_TEACHER_CLASSROOM: String = "T03_CLASSROOM_LAB"
     const val ROUTE_TEACHER_WORKFLOW: String = "T04_TEACHER_WORKFLOW"
     const val ROUTE_TEACHER_PERFORMANCE: String = "T05_PERFORMANCE_DEVELOPMENT"
+
+    // Admin enterprise hubs (Part 1: functions 1-30)
+    const val ROUTE_ADMIN_PROFILE_RECORDS: String = "A01_STUDENT_PROFILE_RECORDS"
+    const val ROUTE_ADMIN_REQUESTS: String = "A02_STUDENT_REQUESTS_APPROVALS"
+    const val ROUTE_ADMIN_ACADEMIC_ADMIN: String = "A03_STUDENT_ACADEMIC_ADMIN"
 
     val codingSandboxDestination: ModuleDestination = ModuleDestination(
         routeId = ROUTE_CODING_SANDBOX,
@@ -207,6 +213,36 @@ object AppDrawer {
         icon = Icons.Default.Assessment,
         accentStart = WciColors.SuccessNeon,
         accentEnd = WciColors.IndigoAccent
+    )
+
+    val adminProfileRecordsDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_ADMIN_PROFILE_RECORDS,
+        title = "Student Profile & Records",
+        shortLabel = "Records",
+        category = "Admin Enterprise",
+        icon = Icons.Default.FolderShared,
+        accentStart = WciColors.Info,
+        accentEnd = WciColors.SuccessNeon
+    )
+
+    val adminRequestsDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_ADMIN_REQUESTS,
+        title = "Student Requests & Approvals",
+        shortLabel = "Approvals",
+        category = "Admin Enterprise",
+        icon = Icons.Default.SupportAgent,
+        accentStart = WciColors.Warning,
+        accentEnd = WciColors.PurpleVibrant
+    )
+
+    val adminAcademicAdminDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_ADMIN_ACADEMIC_ADMIN,
+        title = "Student Academic Administration",
+        shortLabel = "Academics",
+        category = "Admin Enterprise",
+        icon = Icons.Default.Assessment,
+        accentStart = WciColors.PurpleVibrant,
+        accentEnd = WciColors.IndigoDeep
     )
 
     val supportedRoles: Set<PortalRole> = setOf(

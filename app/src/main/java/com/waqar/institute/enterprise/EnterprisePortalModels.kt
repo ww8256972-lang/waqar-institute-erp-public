@@ -63,6 +63,7 @@ data class StudentAcademicRecord(
     val remarks: String = "",
     val evaluatedBy: String = "",
     val evaluatedDateIso: String = "",
+    val verificationStatus: String = "PENDING",
     val recordedAt: Timestamp = Timestamp.now()
 ) {
     val scorePercent: Double
@@ -85,6 +86,7 @@ data class StudentAcademicRecord(
         "remarks" to remarks,
         "evaluatedBy" to evaluatedBy,
         "evaluatedDateIso" to evaluatedDateIso,
+        "verificationStatus" to verificationStatus,
         "recordedAt" to recordedAt
     )
 
@@ -103,6 +105,7 @@ data class StudentAcademicRecord(
             remarks = map["remarks"] as? String ?: "",
             evaluatedBy = map["evaluatedBy"] as? String ?: "",
             evaluatedDateIso = map["evaluatedDateIso"] as? String ?: "",
+            verificationStatus = map["verificationStatus"] as? String ?: "PENDING",
             recordedAt = map["recordedAt"] as? Timestamp ?: Timestamp.now()
         )
     }

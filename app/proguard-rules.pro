@@ -168,3 +168,6 @@
 
 # 12. Enterprise Teacher Portal Part 1 models
 -keep class com.waqar.institute.enterprise.TeacherEnterpriseModels** { *; }
+
+# 13. Enterprise Admin Portal Part 1 models
+-keep class com.waqar.institute.enterprise.AdminEnterpriseModels** { *; }

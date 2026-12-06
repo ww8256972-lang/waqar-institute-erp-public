@@ -1,0 +1,364 @@
+package com.waqar.institute.enterprise
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.PortalRole
+import com.example.security.EnterpriseInputUploadValidator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Collections
+import java.util.WeakHashMap
+
+data class AdminEnterpriseUiState(
+    val isLoading: Boolean = false,
+    val uid: String = "",
+    val role: PortalRole = PortalRole.ADMIN,
+    val documents: List<StudentDocumentRecord> = emptyList(),
+    val serviceRecords: List<StudentServiceRecord> = emptyList(),
+    val academicRecords: List<StudentAcademicRecord> = emptyList(),
+    val infoRecords: List<StudentInfoRecord> = emptyList(),
+    val statusMessage: String? = null
+)
+
+/**
+ * Admin Portal Part 1 state holder (functions 1-30).
+ *
+ * Every read and write requires the Admin role. Writes sanitize free-text through
+ * [EnterpriseInputUploadValidator]; Firestore rules remain the server authority.
+ */
+class AdminEnterpriseViewModel : ViewModel() {
+
+    private val repository = AdminEnterpriseRepository()
+
+    private val _uiState = MutableStateFlow(AdminEnterpriseUiState())
+    val uiState: StateFlow<AdminEnterpriseUiState> = _uiState.asStateFlow()
+
+    private var loaderJob: Job? = null
+
+    init {
+        registerInstance(this)
+    }
+
+    fun isAdmin(role: PortalRole): Boolean = role == PortalRole.ADMIN
+
+    fun requireAdmin(role: PortalRole) {
+        require(isAdmin(role)) { "Admin role required." }
+    }
+
+    fun bind(uid: String, role: PortalRole) {
+        if (uid.isBlank() || !isAdmin(role)) {
+            clearAll()
+            return
+        }
+        _uiState.update { it.copy(uid = uid, role = role) }
+        loadAll()
+    }
+
+    fun loadAll() {
+        val uid = _uiState.value.uid
+        if (uid.isBlank()) return
+        loaderJob?.cancel()
+        loaderJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, statusMessage = null) }
+            withContext(Dispatchers.IO) {
+                val docs = repository.loadDocuments()
+                val services = repository.loadServiceRecords()
+                val academic = repository.loadAcademicRecords()
+                val info = repository.loadInfoRecords()
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        documents = docs,
+                        serviceRecords = services,
+                        academicRecords = academic,
+                        infoRecords = info
+                    )
+                }
+            }
+        }
+    }
+
+    fun postStatus(message: String) {
+        _uiState.update { it.copy(statusMessage = message) }
+    }
+
+    private fun sanitize(raw: String, maxLength: Int): String =
+        EnterpriseInputUploadValidator.sanitizeGeneralText(raw, maxLength)
+
+    private fun runAdminWrite(label: String, block: suspend () -> Result<Unit>) {
+        if (!isAdmin(_uiState.value.role)) {
+            postStatus("Admin role required.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = block()
+            withContext(Dispatchers.Main.immediate) {
+                res.onSuccess {
+                    postStatus("$label saved.")
+                    loadAll()
+                }.onFailure { postStatus("$label failed: ${it.localizedMessage ?: "unknown error"}") }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // A01: Student Profile & Records (1-10)
+    // ------------------------------------------------------------------
+
+    fun saveDocument(studentId: String, documentType: String, documentNumber: String, issueIso: String, expiryIso: String, remarks: String) {
+        runAdminWrite("Student document") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertDocument(
+                StudentDocumentRecord(
+                    id = AdminEnterpriseRepository.newRecordId("doc"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    documentType = sanitize(documentType, 60),
+                    documentNumber = sanitize(documentNumber, 80),
+                    issueDateIso = sanitize(issueIso, 25),
+                    expiryDateIso = sanitize(expiryIso, 25),
+                    status = "PENDING",
+                    remarks = sanitize(remarks, 300)
+                )
+            )
+        }
+    }
+
+    fun verifyDocument(documentId: String, verified: Boolean, remarks: String) {
+        runAdminWrite("Document verification") {
+            repository.updateDocumentStatus(
+                documentId = documentId,
+                status = if (verified) "VERIFIED" else "REJECTED",
+                remarks = sanitize(remarks, 300)
+            )
+        }
+    }
+
+    fun renewIdCard(studentId: String, issueIso: String, expiryIso: String) {
+        runAdminWrite("ID card renewal") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertDocument(
+                StudentDocumentRecord(
+                    id = AdminEnterpriseRepository.newRecordId("idc"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    documentType = "ID_CARD",
+                    documentNumber = "WCI-ID-${System.currentTimeMillis() % 1_000_000}",
+                    issueDateIso = sanitize(issueIso, 25),
+                    expiryDateIso = sanitize(expiryIso, 25),
+                    status = "VERIFIED",
+                    remarks = "Renewed by Admin"
+                )
+            )
+        }
+    }
+
+    fun approveProfileChange(recordId: String, approve: Boolean, remarks: String) =
+        updateServiceRequest(recordId, if (approve) "APPROVED" else "REJECTED", remarks)
+
+    fun applyInfoCorrection(studentId: String, fieldName: String, correctedValue: String, remarks: String) {
+        runAdminWrite("Personal information correction") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertInfoRecord(
+                StudentInfoRecord(
+                    id = AdminEnterpriseRepository.newRecordId("cor"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    infoType = "INFO_CORRECTION",
+                    title = "Corrected ${sanitize(fieldName, 40)}",
+                    description = "${sanitize(correctedValue, 200)}${if (remarks.isBlank()) "" else " • ${sanitize(remarks, 200)}"}",
+                    status = "COMPLETED"
+                )
+            )
+        }
+    }
+
+    fun approveIdReissue(recordId: String, approve: Boolean, remarks: String) =
+        updateServiceRequest(recordId, if (approve) "APPROVED" else "REJECTED", remarks)
+
+    fun recordEmergencyContact(studentId: String, contactName: String, contactPhone: String, relation: String) {
+        runAdminWrite("Emergency contact") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertInfoRecord(
+                StudentInfoRecord(
+                    id = AdminEnterpriseRepository.newRecordId("emg"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    infoType = "EMERGENCY_CONTACT",
+                    title = sanitize(contactName, 80),
+                    description = "${sanitize(contactPhone, 30)} • ${sanitize(relation, 40)}",
+                    status = "VERIFIED"
+                )
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // A02: Student Requests & Approvals (11-20)
+    // ------------------------------------------------------------------
+
+    fun createServiceRequest(serviceType: String, studentId: String, studentName: String) {
+        runAdminWrite("Service request") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertServiceRecord(
+                StudentServiceRecord(
+                    id = AdminEnterpriseRepository.newRecordId("svc"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    serviceType = sanitize(serviceType, 60).uppercase(),
+                    status = "OPEN",
+                    adminRemarks = "Created by Admin for ${sanitize(studentName, 80)}"
+                )
+            )
+        }
+    }
+
+    fun updateServiceRequest(recordId: String, status: String, remarks: String) {
+        val allowed = setOf("OPEN", "IN_REVIEW", "APPROVED", "REJECTED", "COMPLETED")
+        val cleanStatus = status.uppercase()
+        if (cleanStatus !in allowed) {
+            postStatus("Invalid service status.")
+            return
+        }
+        runAdminWrite("Service request update") {
+            repository.updateServiceStatus(recordId, cleanStatus, sanitize(remarks, 300))
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // A03: Student Academic Administration (21-30)
+    // ------------------------------------------------------------------
+
+    fun verifyEligibility(studentId: String, eligible: Boolean, reasons: List<String>) {
+        runAdminWrite("Eligibility verification") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertInfoRecord(
+                StudentInfoRecord(
+                    id = AdminEnterpriseRepository.newRecordId("elg"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    infoType = "ELIGIBILITY_VERIFICATION",
+                    title = if (eligible) "Eligible" else "Not Eligible",
+                    description = reasons.joinToString("; ").take(300),
+                    status = "VERIFIED"
+                )
+            )
+        }
+    }
+
+    fun recordCourseCompletion(studentId: String, completionPercent: Int) {
+        runAdminWrite("Course completion") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertInfoRecord(
+                StudentInfoRecord(
+                    id = AdminEnterpriseRepository.newRecordId("cmp"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    infoType = "COURSE_COMPLETION",
+                    title = "Course Completion Verified",
+                    description = "Admin verified $completionPercent% completion",
+                    status = "COMPLETED",
+                    progressPercent = completionPercent.coerceIn(0, 100)
+                )
+            )
+        }
+    }
+
+    fun managePendingRequirement(studentId: String, title: String, resolved: Boolean) {
+        runAdminWrite("Pending requirement") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertInfoRecord(
+                StudentInfoRecord(
+                    id = AdminEnterpriseRepository.newRecordId("req"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    infoType = "PENDING_REQUIREMENT",
+                    title = sanitize(title, 100),
+                    status = if (resolved) "RESOLVED" else "OPEN",
+                    progressPercent = if (resolved) 100 else 0
+                )
+            )
+        }
+    }
+
+    fun verifyAcademicRecord(recordId: String, verified: Boolean) {
+        runAdminWrite("Academic record verification") {
+            repository.updateAcademicVerification(recordId, if (verified) "VERIFIED" else "REJECTED")
+        }
+    }
+
+    fun approveDataCorrection(recordId: String, approve: Boolean, remarks: String) =
+        updateServiceRequest(recordId, if (approve) "APPROVED" else "REJECTED", remarks)
+
+    fun verifyAchievement(studentId: String, title: String, description: String, isRecognition: Boolean) {
+        runAdminWrite("Achievement verification") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertInfoRecord(
+                StudentInfoRecord(
+                    id = AdminEnterpriseRepository.newRecordId("ach"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    infoType = if (isRecognition) "RECOGNITION" else "ACHIEVEMENT",
+                    title = sanitize(title, 100),
+                    description = sanitize(description, 240),
+                    status = "VERIFIED",
+                    isPublicRecognition = isRecognition
+                )
+            )
+        }
+    }
+
+    fun approveExitClearance(studentId: String, approved: Boolean, remarks: String) {
+        runAdminWrite("Exit clearance") {
+            val owner = repository.resolveStudentPortalUid(studentId)
+            repository.upsertInfoRecord(
+                StudentInfoRecord(
+                    id = AdminEnterpriseRepository.newRecordId("ext"),
+                    ownerUid = owner,
+                    studentId = studentId,
+                    infoType = "EXIT_CLEARANCE",
+                    title = if (approved) "Exit Clearance Approved" else "Exit Clearance Rejected",
+                    description = sanitize(remarks, 240),
+                    status = if (approved) "APPROVED" else "REJECTED"
+                )
+            )
+        }
+    }
+
+    fun clearAll() {
+        loaderJob?.cancel()
+        loaderJob = null
+        _uiState.value = AdminEnterpriseUiState()
+    }
+
+    override fun onCleared() {
+        clearAll()
+        unregisterInstance(this)
+        super.onCleared()
+    }
+
+    companion object {
+        private val activeInstances: MutableSet<AdminEnterpriseViewModel> =
+            Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
+
+        internal fun registerInstance(vm: AdminEnterpriseViewModel) {
+            activeInstances.add(vm)
+        }
+
+        internal fun unregisterInstance(vm: AdminEnterpriseViewModel) {
+            activeInstances.remove(vm)
+        }
+
+        /** Clears cached Admin data for every live instance; wired into sign-out. */
+        fun clearAll() {
+            val snapshot = synchronized(activeInstances) { activeInstances.toList() }
+            snapshot.forEach { it.clearAll() }
+        }
+    }
+}

@@ -1717,6 +1717,7 @@ class InstituteViewModel(
         }
         com.waqar.institute.enterprise.EnterprisePortalViewModel.clearAll()
         com.waqar.institute.enterprise.TeacherEnterpriseViewModel.clearAll()
+        com.waqar.institute.enterprise.AdminEnterpriseViewModel.clearAll()
         authServiceProvider.signOut(appContext)
         cancelRealtimeStreams()
         rawStudents = emptyList()

@@ -1,0 +1,152 @@
+package com.waqar.institute.enterprise
+
+import com.example.data.firestore.InstituteRepository
+import com.example.data.firestore.OperationType
+import com.example.data.firestore.handleFirestoreError
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.tasks.await
+
+/**
+ * Admin-scoped enterprise data access (functions 1-30).
+ *
+ * Reads are Admin-only (Firestore rules grant `isAdmin()` full access to the Phase 31
+ * collections) and bounded to 50 documents. Writes are sanitized upstream and enforced
+ * server-side by `firestore.rules`.
+ */
+class AdminEnterpriseRepository(
+    private val db: FirebaseFirestore = InstituteRepository.getConfiguredFirestore(),
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance()
+) {
+
+    // ---------------------------------------------------------------------
+    // Reads
+    // ---------------------------------------------------------------------
+
+    suspend fun loadDocuments(): List<StudentDocumentRecord> =
+        queryAll(COLLECTION_DOCUMENTS) { snap -> StudentDocumentRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadServiceRecords(): List<StudentServiceRecord> =
+        queryAll(COLLECTION_SERVICES) { snap -> StudentServiceRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadAcademicRecords(): List<StudentAcademicRecord> =
+        queryAll(COLLECTION_ACADEMIC) { snap -> StudentAcademicRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadInfoRecords(): List<StudentInfoRecord> =
+        queryAll(COLLECTION_INFO) { snap -> StudentInfoRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    private suspend fun <T> queryAll(collection: String, mapper: (DocumentSnapshot) -> T): List<T> {
+        return try {
+            db.collection(collection)
+                .limit(MAX_PAGE)
+                .get()
+                .await()
+                .documents
+                .map(mapper)
+        } catch (e: Exception) {
+            if (InstituteRepository.isOfflineOrNetworkError(e)) {
+                emptyList()
+            } else {
+                handleFirestoreError(e, OperationType.LIST, collection, auth)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Writes (Admin-only per firestore.rules)
+    // ---------------------------------------------------------------------
+
+    suspend fun upsertDocument(record: StudentDocumentRecord): Result<Unit> = writeGuarded(COLLECTION_DOCUMENTS) {
+        require(record.id.isNotBlank()) { "Document id is required." }
+        db.collection(COLLECTION_DOCUMENTS).document(record.id).set(record.toMap()).await()
+    }
+
+    suspend fun updateDocumentStatus(documentId: String, status: String, remarks: String): Result<Unit> =
+        writeGuarded(COLLECTION_DOCUMENTS) {
+            require(documentId.isNotBlank()) { "Document id is required." }
+            db.collection(COLLECTION_DOCUMENTS).document(documentId).set(
+                mapOf(
+                    "status" to status,
+                    "remarks" to remarks,
+                    "updatedAt" to com.google.firebase.Timestamp.now()
+                ),
+                SetOptions.merge()
+            ).await()
+        }
+
+    suspend fun upsertServiceRecord(record: StudentServiceRecord): Result<Unit> = writeGuarded(COLLECTION_SERVICES) {
+        require(record.id.isNotBlank()) { "Service record id is required." }
+        db.collection(COLLECTION_SERVICES).document(record.id).set(record.toMap()).await()
+    }
+
+    suspend fun updateServiceStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+        writeGuarded(COLLECTION_SERVICES) {
+            require(recordId.isNotBlank()) { "Service record id is required." }
+            db.collection(COLLECTION_SERVICES).document(recordId).set(
+                mapOf(
+                    "status" to status,
+                    "adminRemarks" to adminRemarks,
+                    "updatedAt" to com.google.firebase.Timestamp.now()
+                ),
+                SetOptions.merge()
+            ).await()
+        }
+
+    suspend fun upsertInfoRecord(record: StudentInfoRecord): Result<Unit> = writeGuarded(COLLECTION_INFO) {
+        require(record.id.isNotBlank()) { "Info record id is required." }
+        db.collection(COLLECTION_INFO).document(record.id).set(record.toMap()).await()
+    }
+
+    suspend fun updateAcademicVerification(recordId: String, verificationStatus: String): Result<Unit> =
+        writeGuarded(COLLECTION_ACADEMIC) {
+            require(recordId.isNotBlank()) { "Academic record id is required." }
+            db.collection(COLLECTION_ACADEMIC).document(recordId).set(
+                mapOf("verificationStatus" to verificationStatus),
+                SetOptions.merge()
+            ).await()
+        }
+
+    private fun requireUid(): String =
+        auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw SecurityException("Admin authentication required.")
+
+    /**
+     * Maps a student record id to that student's portal auth uid so Admin-written records appear
+     * in the student's own (ownerUid-scoped) portal lists.
+     */
+    suspend fun resolveStudentPortalUid(studentRecordId: String): String {
+        if (studentRecordId.isBlank()) return ""
+        return try {
+            val snap = db.collection("users")
+                .whereEqualTo("linkedEntityId", studentRecordId)
+                .limit(1)
+                .get()
+                .await()
+            snap.documents.firstOrNull()?.id ?: studentRecordId
+        } catch (e: Exception) {
+            if (InstituteRepository.isOfflineOrNetworkError(e)) studentRecordId
+            else handleFirestoreError(e, OperationType.LIST, "users", auth)
+        }
+    }
+
+    private suspend fun writeGuarded(collection: String, block: suspend () -> Unit): Result<Unit> =
+        runCatching {
+            requireUid()
+            block()
+        }.recoverCatching { err ->
+            handleFirestoreError(err, OperationType.WRITE, collection, auth)
+        }
+
+    companion object {
+        const val MAX_PAGE: Long = 50L
+        const val COLLECTION_DOCUMENTS = "studentDocuments"
+        const val COLLECTION_SERVICES = "studentServiceRecords"
+        const val COLLECTION_ACADEMIC = "studentAcademicRecords"
+        const val COLLECTION_INFO = "studentInfoRecords"
+
+        fun newRecordId(prefix: String): String =
+            "${prefix}_${java.util.UUID.randomUUID().toString().replace("-", "").take(14)}"
+    }
+}
