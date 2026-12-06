@@ -90,7 +90,13 @@ object MemoryScrubberManager {
             val rollingKey = ((seedMask shr (i % 16)) xor (i * 0x37)) and 0xFF
             decodedBytes[i] = (encoded[i].toInt() xor rollingKey).toByte()
         }
-        val chars = String(decodedBytes, Charsets.UTF_8).toCharArray()
+        // Decode UTF-8 through a CharBuffer: no immutable plaintext String is created in the heap.
+        val charBuffer = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(decodedBytes))
+        val chars = CharArray(charBuffer.remaining())
+        charBuffer.get(chars)
+        if (charBuffer.hasArray()) {
+            Arrays.fill(charBuffer.array(), '\u0000')
+        }
         scrubByteArray(decodedBytes)
         return chars
     }

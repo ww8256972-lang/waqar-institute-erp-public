@@ -173,10 +173,16 @@ object TeeSecurityManager {
         val keyInfo = factory.getKeySpec(secretKey, KeyInfo::class.java) as KeyInfo
         @Suppress("DEPRECATION")
         val insideHardware = keyInfo.isInsideSecureHardware
+        // Report the ACTUAL key security level, never mere StrongBox availability.
+        val strongBoxBacked = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
+        } else {
+            false
+        }
         HardwareKeyAttestation(
             keyAlias = TEE_KEY_ALIAS,
             isInsideSecureHardware = insideHardware,
-            isStrongBoxBacked = hasStrongBoxHardware(context),
+            isStrongBoxBacked = strongBoxBacked,
             blockMode = KeyProperties.BLOCK_MODE_GCM,
             keySizeBits = keyInfo.keySize
         )
@@ -184,7 +190,7 @@ object TeeSecurityManager {
         HardwareKeyAttestation(
             keyAlias = TEE_KEY_ALIAS,
             isInsideSecureHardware = false,
-            isStrongBoxBacked = hasStrongBoxHardware(context),
+            isStrongBoxBacked = false, // unknown on failure: never claim StrongBox
             blockMode = KeyProperties.BLOCK_MODE_GCM,
             keySizeBits = 256
         )

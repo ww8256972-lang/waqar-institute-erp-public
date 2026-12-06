@@ -494,8 +494,13 @@ object AiLocalCacheRepository {
         }
     }
 
-    internal fun clearL1ForTests() {
+    /** Clears the in-memory L1 cache (sign-out / account switch). */
+    fun clearMemoryCache() {
         l1HotMemoryCache.clear()
         l1CanonicalTokenIndex.clear()
+    }
+
+    internal fun clearL1ForTests() {
+        clearMemoryCache()
     }
 }

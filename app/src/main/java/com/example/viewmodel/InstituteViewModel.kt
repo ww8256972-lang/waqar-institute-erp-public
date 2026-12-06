@@ -1527,6 +1527,7 @@ class InstituteViewModel(
         com.waqar.institute.session.ConcurrentSessionManager.stopWatchingSession()
         com.waqar.institute.cache.PortalStateCacheManager.clearCache()
         com.waqar.institute.ui.state.ReactiveUdfStateFlowManager.resetState()
+        com.example.ai.AiLocalCacheRepository.clearMemoryCache()
         authServiceProvider.signOut(appContext)
         cancelRealtimeStreams()
         rawStudents = emptyList()

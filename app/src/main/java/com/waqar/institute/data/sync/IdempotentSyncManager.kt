@@ -20,7 +20,9 @@ data class IdempotentMutationOperation(
     val collectionPath: String,
     val documentId: String,
     val payload: Map<String, Any?>,
-    val createdAtEpochMs: Long = System.currentTimeMillis()
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    /** UID that enqueued the mutation; prevents replay under a different account. */
+    val actorUid: String = ""
 )
 
 /**
@@ -72,6 +74,9 @@ object IdempotentSyncManager {
         val cleanPayload = payload.filterKeys { it != "idempotencyToken" && it != "updatedAt" }
         val payloadHash = canonicalPayloadDigest(cleanPayload)
         val token = generateIdempotencyToken(collectionPath, documentId, payloadHash)
+        val actorUid = runCatching {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+        }.getOrDefault("")
         val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext)
 
         synchronized(queueLock) {
@@ -89,7 +94,8 @@ object IdempotentSyncManager {
                 collectionPath = collectionPath,
                 documentId = documentId,
                 payload = cleanPayload,
-                createdAtEpochMs = mutationTimestampMs
+                createdAtEpochMs = mutationTimestampMs,
+                actorUid = actorUid
             )
             persistQueue(prefs, updatedQueue)
             ReactiveUdfStateFlowManager.dispatch(
@@ -107,7 +113,16 @@ object IdempotentSyncManager {
         flushMutex.withLock {
             val prefs = com.example.security.HardwareKeystoreVault.openEncryptedPreferences(context.applicationContext)
             try {
-                val snapshot = synchronized(queueLock) { loadQueue(prefs) }
+                val currentUid = runCatching {
+                    com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+                }.getOrDefault("")
+                // Only replay mutations owned by the active account (legacy entries without
+                // an actor stay eligible for backward compatibility).
+                val snapshot = synchronized(queueLock) {
+                    loadQueue(prefs).filter {
+                        it.actorUid.isBlank() || (currentUid.isNotBlank() && it.actorUid == currentUid)
+                    }
+                }
                 var committed = 0
                 for (chunk in snapshot.chunked(MAX_FIRESTORE_BATCH_OPS)) {
                     val batch = firestore.batch()
@@ -156,7 +171,8 @@ object IdempotentSyncManager {
                     collectionPath = operation.getString("collectionPath"),
                     documentId = operation.getString("documentId"),
                     payload = payload,
-                    createdAtEpochMs = operation.getLong("createdAtEpochMs")
+                    createdAtEpochMs = operation.getLong("createdAtEpochMs"),
+                    actorUid = operation.optString("actorUid", "")
                 )
             }
         } catch (error: Exception) {
@@ -177,6 +193,7 @@ object IdempotentSyncManager {
                         .put("documentId", operation.documentId)
                         .put("payload", encodeValue(operation.payload))
                         .put("createdAtEpochMs", operation.createdAtEpochMs)
+                        .put("actorUid", operation.actorUid)
                 )
             }
         }

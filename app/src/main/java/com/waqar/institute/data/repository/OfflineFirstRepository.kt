@@ -1,6 +1,7 @@
 package com.waqar.institute.data.repository
 
 import android.content.Context
+import android.util.Log
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -34,6 +35,10 @@ class OfflineFirstRepository(
 ) {
     private val localDb = InstituteLocalDatabase.getDatabase(context.applicationContext ?: context)
     private val offlineDao = localDb.offlineDao()
+
+    private companion object {
+        const val TAG = "OfflineFirstRepository"
+    }
 
     fun observeQueuedOfflineAttendance(): Flow<List<QueuedAttendanceEntity>> =
         offlineDao.observeQueuedAttendance()
@@ -166,6 +171,9 @@ class OfflineFirstRepository(
                     .set(payload, SetOptions.merge())
                     .await()
                 offlineDao.markAttendanceSynced(deterministicId)
+            }.onFailure { err ->
+                // Kept in the encrypted queue for a later flush; never silently lost.
+                Log.w(TAG, "Immediate attendance sync deferred to the offline queue: ${err.localizedMessage}")
             }
             deterministicId
         }
@@ -204,6 +212,9 @@ class OfflineFirstRepository(
                 syncedCount++
             }
             offlineDao.clearSyncedAttendance()
+        }.onFailure { err ->
+            // Records stay unsynced so the next worker run retries them.
+            Log.w(TAG, "Offline attendance flush failed; records remain queued: ${err.localizedMessage}")
         }
         syncedCount
     }

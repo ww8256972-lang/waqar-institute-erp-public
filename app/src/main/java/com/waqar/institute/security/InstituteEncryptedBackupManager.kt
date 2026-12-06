@@ -28,6 +28,7 @@ object InstituteEncryptedBackupManager {
     private const val SALT_LEN = 16
     private const val IV_LEN = 12
     private const val GCM_TAG_BITS = 128
+    private const val MAX_BACKUP_BYTES = 128L * 1024L * 1024L
 
     fun encryptFullBackupPayload(jsonPayload: String, passphraseChars: CharArray): ByteArray {
         require(passphraseChars.size >= 6) { "Backup passphrase must be at least 6 characters." }
@@ -62,6 +63,7 @@ object InstituteEncryptedBackupManager {
         val magicBytes = HEADER_MAGIC.toByteArray(Charsets.US_ASCII)
         val minSize = magicBytes.size + SALT_LEN + IV_LEN + 16
         require(encryptedBytes.size >= minSize) { "Invalid or corrupted .wci backup file." }
+        require(encryptedBytes.size <= MAX_BACKUP_BYTES) { "Backup file exceeds the ${MAX_BACKUP_BYTES}-byte safety limit." }
 
         val actualMagic = encryptedBytes.copyOfRange(0, magicBytes.size)
         require(actualMagic.contentEquals(magicBytes)) { "Unsupported backup header (expected WCI_ENC_V1)." }

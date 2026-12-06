@@ -717,6 +717,78 @@ After the fix there are **8 `onRequest` + 2 `onCall`** exports (previously 9 + 1
 - Slash commands: none.
 - Mutation testing tooling: not run; auth/DPoP/rate-limit/grading guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 7 OF 30 (2026-12-06): Local databases, Room, SQLCipher, crypto vaults, encrypted backups & memory scrubbers
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `626339c`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P7-1 | `app/src/main/java/com/example/data/local/InstituteLocalDatabase.kt:233-257` | SQLCipher passphrase was zeroized only on the success path; a Room build/open failure skipped the scrub. | Passphrase scrub moved into `try/finally` around the whole SQLCipher build/open. |
+| P7-2 | `InstituteLocalDatabase.kt:258-273` | Silent plaintext fallback with an ambiguous label ("SQLCipher Native Fallback"). | Logs the SQLCipher error and labels the fallback honestly: `UNENCRYPTED Room SQLite fallback (SQLCipher unavailable)`. `isSqlCipherActive=false` remains truthful. |
+| P7-3 | `app/src/main/java/com/waqar/institute/security/MemoryScrubberManager.kt:87-102` | `deobfuscateToCharArray` created an immutable plaintext `String` of the secret, defeating the anti-heap-string purpose. | UTF-8 decoded through a `CharsetDecoder` into a `CharArray`; the intermediate `CharBuffer` is zeroed and the byte buffer scrubbed. |
+| P7-4 | `app/src/main/java/com/waqar/institute/security/TeeSecurityManager.kt:170-197` | `inspectHardwareKeyAttestation` reported `isStrongBoxBacked = hasStrongBoxHardware(context)` (device support) instead of the actual key backing, and claimed StrongBox on failure. | Reports `KeyInfo.securityLevel == SECURITY_LEVEL_STRONGBOX` (API 31+) and `false` when unknown. |
+| P7-5 | `app/src/main/java/com/waqar/institute/security/InstituteEncryptedBackupManager.kt:31,64-66` | No maximum size on restore; a crafted `.wci` file could exhaust memory. | 128 MB cap enforced before any decryption work. |
+| P7-6 | `app/src/main/java/com/waqar/institute/data/repository/OfflineFirstRepository.kt:174-178,215-218` | A failed immediate attendance sync and a failed queue flush were silent. | Both are logged; records stay in the encrypted queue for retry (never dropped). |
+| P7-7 | `app/src/main/java/com/example/ai/AiResponseCacheDatabase.kt:498-505` + `InstituteViewModel.kt:1530` | The in-memory L1 AI cache survived sign-out (cross-account residue on a shared device). | Added `clearMemoryCache()` and call it on sign-out; `clearL1ForTests()` delegates to it. |
+| P7-8 | `app/src/main/java/com/waqar/institute/data/sync/IdempotentSyncManager.kt:18-25,77,98,123,175,196` | The persisted mutation queue had no actor binding, so a previous account's pending mutations could be flushed under the next account's session. | Added backward-compatible `actorUid`; the flush only replays mutations owned by the active UID (legacy blank entries stay eligible). |
+
+## Verified real (no change)
+
+- `InstituteLocalDatabase`: real SQLCipher factory from a Keystore-bound CSPRNG passphrase; migrations are static SQL without user input (no injection); `MIGRATION_1_2`/`2_3` are non-destructive and match the entity schema.
+- `AiResponseCacheDatabase`: SQLCipher on device (skipped only under Robolectric), passphrase arrays zeroized in `finally`, Tink/EncryptedSharedPreferences keyset; deterministic Jaccard/Cosine math.
+- `TallySimulatorDatabase`: intentionally isolated plaintext practice DB, starts empty, seeds only standard Tally groups and `Cash`/`P&L`, stores no credentials or institute records.
+- `InstituteDatabaseModule`: genuinely wired (dedicated dispatcher used by the DB warm-up; Firestore cache settings applied from the bootstrapper); real bounded thread pool.
+- `OfflineFirstRepository`: deterministic idempotency IDs, encrypted local queue, atomic Firestore batch, retry-safe (records removed only after commit).
+- `IdempotentSyncManager`: queue stored in Keystore-backed encrypted prefs, canonical sorted-payload digest, chunked batches <= 450, commit-then-remove, explicit failure on unsupported payload types.
+- `TinkMaterialVault`: real Tink `Aead`/`StreamingAead` with an AndroidKeystore master key; on real devices it fails closed instead of using an ephemeral key; the ephemeral key exists only for JVM/Robolectric tests.
+- `SecurityVault`: StrongBox-preferring `MasterKey` with honest TEE fallback, `EncryptedSharedPreferences` AES256-SIV/AES256-GCM, 32-byte CSPRNG SQLCipher key, and a `PRAGMA rekey` built from hex only (no injection).
+- `StrongBoxKeymasterVault`: real `KeyGenParameterSpec` with `setIsStrongBoxBacked`, random per-encryption IV, 128-bit GCM tag, and a posture label derived from `KeyInfo` (StrongBox vs TEE vs software).
+- `TeeSecurityManager`: real Keystore AES-256-GCM + HMAC-SHA256, hardware-backed HMAC required for derivation, AAD-bound encryption, no plaintext fallback.
+- `InstituteEncryptedBackupManager`: PBKDF2-HMAC-SHA256 (210k) + random 16-byte salt + random 12-byte IV + AES-256-GCM (128-bit tag); legacy 120k fallback only after authentication failure; key and passphrase buffers scrubbed in `finally`. The backup payload builder (`InstituteViewModel.kt:3540-3665`) contains only students/batches/courses - no MFA seeds, password hashes or tokens.
+- `MemoryScrubberManager` + `MemoryScrubberLifecycleObserver`: multi-pass overwrite, registered buffers scrubbed on `onStop` and explicit logout, observer installed in `MainActivity.onCreate`.
+
+## Needs follow-up (not fixed in Phase 7)
+
+- **N1 (Info):** the `SupportOpenHelperFactory` copy of the SQLCipher passphrase cannot be zeroized after handoff (library API); the source array is scrubbed.
+- **N2 (Medium):** if the Keystore key is invalidated, SQLCipher fails and the app silently switches to the plaintext fallback DB - the encrypted data becomes inaccessible; only a log line is emitted.
+- **N3 (Medium):** `TeeSecurityManager.encryptWithTrustZoneTee` is called in `sealSessionInKeystore` but its return value is discarded, and `decryptWithTrustZoneTee` has no caller - the TEE seal is currently dead protection.
+- **N4 (Medium):** the AI L2 Room cache is device-wide, not user-scoped (only L1 is cleared on sign-out); needs a uid namespace/column.
+- **N5 (Medium):** the Firestore persistent cache is unlimited and unencrypted at rest (app-private SQLite); it is excluded from backup but not SQLCipher-able.
+- **N6 (Low):** `HardwareKeystoreVault.decryptWithHardwareKey` keeps a legacy raw 32-byte fallback that returns the payload as plaintext.
+- **N7 (Low):** `SecurityVault.rekeyLegacySqlCipherDatabaseIfNeeded` does not scrub the caller's legacy passphrase.
+- **N8 (Low):** registered sensitive buffers are held by strong references until a scrub (no unregister API).
+- **N9 (Info):** `TinkMaterialVault.isHardwareMasterKeyBound` can be true even when the Keystore master key is software-backed; it has no consumer.
+- **N10 (Info):** `TallySimulatorDatabase` is intentionally unencrypted (isolated practice data, no PII).
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 12 Phase 7 files read in full | PASS | 2,751 lines + cross-checked `EnterpriseSecuritySuite` sections and backup producer |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `626339c` |
+| No Gradle/kotlinc/NDK/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests (`LocalCryptoVaults*`, `OpenAiSseAndRoomCacheTest`, `EnterpriseAuditRemediationTest`, `StartupResilience*`, `SecurityHardening*`) | NOT TESTED | deferred to CI |
+| No ECB / static IV / hardcoded key | PASS (static) | all ciphers are GCM with cipher-generated or `SecureRandom` IVs; keys come from Keystore/CSPRNG; Tink AEAD elsewhere |
+| AEAD tag failure fails closed | PASS (static) | no catch returns plaintext; tag errors propagate |
+| StrongBox vs TEE reporting honest | PASS after P7-4 | actual `KeyInfo.securityLevel` used; `StrongBoxKeymasterVault` already honest |
+| SQLCipher passphrase zeroized | PASS for source arrays | `InstituteLocalDatabase` try/finally; `AiResponseCacheDatabase` finally (factory copy N1) |
+| Backup restore size cap | PASS after P7-5 | `MAX_BACKUP_BYTES` check |
+| Backup excludes MFA seeds/passwords | PASS (static) | payload builder has no credential/totp/secret keys |
+| Memory scrubbers wired | PASS | `MainActivity.onCreate` observer + `onStop` scrub |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagents: no Phase 7 review was delivered in-session; earlier reviewer reports were integrated in Phases 4/5 after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; encryption/decryption/migration/fallback guards reviewed manually.
+
+
 
 
 

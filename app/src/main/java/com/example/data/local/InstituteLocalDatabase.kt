@@ -233,27 +233,36 @@ abstract class InstituteLocalDatabase : RoomDatabase() {
                 val instance = runCatching {
                     System.loadLibrary("sqlcipher")
                     val passphraseBytes = HardwareKeystoreVault.getOrCreateSqlCipherPassphrase(appCtx)
-                    val passphraseCopy = passphraseBytes.copyOf()
-                    val supportFactory = SupportOpenHelperFactory(passphraseCopy)
-                    val encryptedDb = Room.databaseBuilder(
-                        appCtx,
-                        InstituteLocalDatabase::class.java,
-                        "waqar_institute_encrypted.db"
-                    )
-                        .openHelperFactory(supportFactory)
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                        .build()
-                    // Never block UI Frame 0 opening SQLCipher synchronously on the Main Thread
-                    if (!isMainThread) {
-                        encryptedDb.openHelper.writableDatabase
+                    try {
+                        val passphraseCopy = passphraseBytes.copyOf()
+                        val supportFactory = SupportOpenHelperFactory(passphraseCopy)
+                        val encryptedDb = Room.databaseBuilder(
+                            appCtx,
+                            InstituteLocalDatabase::class.java,
+                            "waqar_institute_encrypted.db"
+                        )
+                            .openHelperFactory(supportFactory)
+                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                            .build()
+                        // Never block UI Frame 0 opening SQLCipher synchronously on the Main Thread
+                        if (!isMainThread) {
+                            encryptedDb.openHelper.writableDatabase
+                        }
+                        isSqlCipherActive = true
+                        databaseEncryptionLabel = "SQLCipher 256-Bit AES (KeyStore Bound)"
+                        encryptedDb
+                    } finally {
+                        // Zeroize the raw passphrase even when the DB build/open throws.
+                        Arrays.fill(passphraseBytes, 0.toByte())
                     }
-                    Arrays.fill(passphraseBytes, 0.toByte())
-                    isSqlCipherActive = true
-                    databaseEncryptionLabel = "SQLCipher 256-Bit AES (KeyStore Bound)"
-                    encryptedDb
-                }.getOrElse {
+                }.getOrElse { sqlCipherError ->
                     isSqlCipherActive = false
-                    databaseEncryptionLabel = "Room SQLite (SQLCipher Native Fallback)"
+                    databaseEncryptionLabel = "UNENCRYPTED Room SQLite fallback (SQLCipher unavailable)"
+                    android.util.Log.e(
+                        "InstituteLocalDatabase",
+                        "SQLCipher initialization failed; using the unencrypted fallback database.",
+                        sqlCipherError
+                    )
                     Room.databaseBuilder(
                         appCtx,
                         InstituteLocalDatabase::class.java,
