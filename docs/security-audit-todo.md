@@ -2356,6 +2356,62 @@ Program note: the remaining phases were renumbered to 40; CI/CD now occupies Pha
 - Slash commands: none.
 - Mutation testing tooling: not run; read-only enforcement, ownership scoping and bounded queries reviewed manually.
 
+---
+
+# 40-PHASE PROGRAM (40 PHASES) — PHASE 32 OF 40 (2026-12-06): Teacher Portal Part 1 (functions 1-25) - profile, academic management & classroom/lab A
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phases 38–40). Starting checkpoint: `40fd837`.
+
+## File-by-File Table
+
+| # | File | Status | Purpose | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `.../enterprise/TeacherEnterpriseModels.kt` | **ADDED** | `@Keep` `TeacherProfileRecord`, `TeacherAcademicOpRecord`, `TeacherClassroomOpRecord`, `TeacherProfileSummary`, `ChapterTeachingProgressItem` + pure `TeacherEnterpriseCalculators` | New file |
+| 2 | `.../enterprise/TeacherEnterpriseRepository.kt` | **ADDED** | Own-teacher bounded reads (`teacherUid == uid`, `limit(50)`), forced-status writes, and `studentAcademicRecords` writes for practical/viva | New file |
+| 3 | `.../enterprise/TeacherEnterpriseViewModel.kt` | **ADDED** | Teacher/Admin-gated actions for all 25 functions, assigned-student validation, no self-approval, companion `clearAll()` | New file |
+| 4 | `.../enterprise/ui/TeacherEnterpriseModulesPart1.kt` | **ADDED** | `TeacherProfessionalProfileHub`, `TeacherAcademicManagementHub`, `TeacherClassroomLabPart1Hub` | New file |
+| 5 | `firestore.rules` | **UPGRADED** | `teacherProfileRecords` (HR Admin-only writes), `teacherAcademicOps` and `teacherClassroomOps` (teacher create with forced status allow-list; Admin full management) | Additive blocks only |
+| 6 | `app/src/main/java/com/example/ui/portal/PortalShellScreen.kt` | **UPGRADED** | 3 Teacher routes + 3 drawer destinations | TEACHER allowlist only extended |
+| 7 | `app/src/main/java/com/waqar/institute/navigation/AppDrawer.kt` | **UPGRADED** | `T01`/`T02`/`T03` constants + destinations | Existing untouched |
+| 8 | `app/src/main/java/com/waqar/institute/security/BrahmastraUnifiedWiringOrchestrator.kt` | **UPGRADED** | `T0*` policy is strictly `ADMIN`/`TEACHER` | Existing route rules unchanged |
+| 9 | `app/proguard-rules.pro` | **UPGRADED** | `TeacherEnterpriseModels**` keep | Existing rules untouched |
+| 10 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt` | **UPGRADED** | `signOut()` clears Teacher enterprise state | No signature changed |
+
+## Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `40fd837` |
+| No Gradle/kotlinc/adb/frida | PASS | Reads, greps, `git`, Python balance checks only |
+| Kotlin compile | NOT TESTED | Deferred to Phases 38–40 |
+| Emulator rules tests | NOT TESTED | Deferred to CI |
+| Kotlin per-line brace/paren balance (8 files) | PASS | Depth 0 for every file |
+| `firestore.rules` balance | PASS | 194/194 braces, 1,286/1,286 parens |
+| Anti-self-approval | PASS (static) | Forced statuses in repository + rules allow-list excludes APPROVED/VERIFIED |
+| Own-teacher scoping | PASS (static) | Rules + queries use `teacherUid == request.auth.uid` |
+| Assigned-batch scoping | PASS (static) | UI passes role-scoped lists; VM validates `allowedStudentIds`; `TeacherScopeMatcher` scopes `state.students` |
+| HR read-only for teacher | PASS (static) | `teacherProfileRecords` writes are `isAdmin()` only |
+| Bounded lists | PASS (static) | `isBoundedListQuery(50)` everywhere |
+| Zero dummy data / dead buttons | PASS (static) | Empty states; every button opens a real form or writes |
+
+## Needs follow-up
+
+- **N1 (Medium):** practical/viva records resolve the student's portal uid from `users.linkedEntityId`; if that lookup fails the record still stores `studentId` (rules allow the student to read), but the ownerUid-scoped Student list may miss it.
+- **N2 (Low):** batch membership is validated client-side (from the role-scoped state); the rule enforces teacher ownership, not batch membership (no cross-document checks in Firestore rules).
+- **N3 (Info):** practical/viva writes intentionally target `studentAcademicRecords` (not `teacherAcademicOps`) so the Student Portal shows them.
+- **N4 (Info):** Admin creates are not constrained by the teacher status allow-list (`isAdmin()` branch).
+- **N5 (Info):** profile completion is a heuristic from `StaffMember`/`UserProfile` fields.
+- **N6 (Info):** teacher attendance/session history reuses the already-scoped `InstituteUiState`.
+- **N7 (Info):** execution deferred to Phases 38–40.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; anti-self-approval, scoping and bounded-query guards reviewed manually.
+
+
 
 
 

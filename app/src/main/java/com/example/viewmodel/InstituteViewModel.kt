@@ -1716,6 +1716,7 @@ class InstituteViewModel(
             runCatching { InstituteRepository.clearDeltaSyncCursors(ctx) }
         }
         com.waqar.institute.enterprise.EnterprisePortalViewModel.clearAll()
+        com.waqar.institute.enterprise.TeacherEnterpriseViewModel.clearAll()
         authServiceProvider.signOut(appContext)
         cancelRealtimeStreams()
         rawStudents = emptyList()

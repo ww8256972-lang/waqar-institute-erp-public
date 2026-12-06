@@ -103,6 +103,9 @@ val AllDrawerDestinations = listOf(
     com.waqar.institute.navigation.AppDrawer.studentPerformanceDestination,
     com.waqar.institute.navigation.AppDrawer.studentServicesDestination,
     com.waqar.institute.navigation.AppDrawer.studentInformationDestination,
+    com.waqar.institute.navigation.AppDrawer.teacherProfileDestination,
+    com.waqar.institute.navigation.AppDrawer.teacherAcademicDestination,
+    com.waqar.institute.navigation.AppDrawer.teacherClassroomDestination,
     com.waqar.institute.navigation.AppDrawer.codingSandboxDestination,
     com.waqar.institute.navigation.AppDrawer.academicProSuiteDestination,
     com.waqar.institute.navigation.AppDrawer.upiAutoEmiVaultDestination,
@@ -131,6 +134,9 @@ fun allowedDrawerDestinationsForRole(role: PortalRole): List<ModuleDestination> 
             com.waqar.institute.navigation.AppDrawer.ROUTE_CODING_SANDBOX,
             com.waqar.institute.navigation.AppDrawer.ROUTE_ACADEMIC_PRO_SUITE,
             com.waqar.institute.navigation.AppDrawer.ROUTE_TALLY_SIMULATOR,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_PROFILE,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_ACADEMIC,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_CLASSROOM,
             com.waqar.institute.navigation.AppDrawer.ROUTE_TERMS_AND_CONDITIONS
         )
         PortalRole.STUDENT -> setOf(
@@ -882,6 +888,15 @@ private fun PortalShellBody(
                                 }
                                 com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_INFORMATION -> {
                                     com.waqar.institute.enterprise.ui.StudentInformationHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_PROFILE -> {
+                                    com.waqar.institute.enterprise.ui.TeacherProfessionalProfileHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_ACADEMIC -> {
+                                    com.waqar.institute.enterprise.ui.TeacherAcademicManagementHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_TEACHER_CLASSROOM -> {
+                                    com.waqar.institute.enterprise.ui.TeacherClassroomLabPart1Hub(state = state)
                                 }
                                 else -> AdminDashboardModule(
                                     state = state,

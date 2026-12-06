@@ -457,6 +457,7 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
     private fun resolveDefaultRouteAllowedRoles(routeId: String): Set<String> {
         val normalized = routeId.trim().uppercase()
         return when {
+            normalized.startsWith("T0") -> setOf("ADMIN", "TEACHER")
             normalized.startsWith("ADMIN_") ||
                 normalized.contains("LEDGER") ||
                 normalized.contains("SECURITY_VAULT") ||

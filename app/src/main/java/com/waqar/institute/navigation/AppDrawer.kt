@@ -3,6 +3,9 @@ package com.waqar.institute.navigation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MenuBook
@@ -48,6 +51,11 @@ object AppDrawer {
     const val ROUTE_STUDENT_PERFORMANCE: String = "S03_ACADEMIC_PERFORMANCE"
     const val ROUTE_STUDENT_SERVICES: String = "S04_STUDENT_SERVICES"
     const val ROUTE_STUDENT_INFORMATION: String = "S05_STUDENT_INFORMATION"
+
+    // Teacher enterprise hubs (Part 1: functions 1-25)
+    const val ROUTE_TEACHER_PROFILE: String = "T01_PROFESSIONAL_PROFILE"
+    const val ROUTE_TEACHER_ACADEMIC: String = "T02_ACADEMIC_MANAGEMENT"
+    const val ROUTE_TEACHER_CLASSROOM: String = "T03_CLASSROOM_LAB"
 
     val codingSandboxDestination: ModuleDestination = ModuleDestination(
         routeId = ROUTE_CODING_SANDBOX,
@@ -146,6 +154,36 @@ object AppDrawer {
         category = "Student Portal",
         icon = Icons.Default.Info,
         accentStart = WciColors.NeonPinkCoral,
+        accentEnd = WciColors.PurpleVibrant
+    )
+
+    val teacherProfileDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_TEACHER_PROFILE,
+        title = "Professional Profile",
+        shortLabel = "Profile",
+        category = "Teacher Portal",
+        icon = Icons.Default.Badge,
+        accentStart = WciColors.SuccessNeon,
+        accentEnd = WciColors.ScannerTeal
+    )
+
+    val teacherAcademicDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_TEACHER_ACADEMIC,
+        title = "Academic Management",
+        shortLabel = "Academics",
+        category = "Teacher Portal",
+        icon = Icons.Default.Assignment,
+        accentStart = WciColors.Info,
+        accentEnd = WciColors.IndigoAccent
+    )
+
+    val teacherClassroomDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_TEACHER_CLASSROOM,
+        title = "Classroom & Lab",
+        shortLabel = "Classroom",
+        category = "Teacher Portal",
+        icon = Icons.Default.Computer,
+        accentStart = WciColors.Warning,
         accentEnd = WciColors.PurpleVibrant
     )
 

@@ -165,3 +165,6 @@
 
 # 11. Enterprise Student Portal Firestore models (@Keep + toMap/fromMap reflection-safe)
 -keep class com.waqar.institute.enterprise.EnterprisePortalModels** { *; }
+
+# 12. Enterprise Teacher Portal Part 1 models
+-keep class com.waqar.institute.enterprise.TeacherEnterpriseModels** { *; }
