@@ -309,7 +309,7 @@ service cloud.firestore {
     }
 
     function isValidLedgerEntry(data) {
-      let allowedKeys = ['id', 'entryType', 'type', 'category', 'title', 'vendorOrParty', 'amountPaise', 'amount', 'paymentMode', 'referenceNo', 'notes', 'description', 'dateIso', 'recordedByUid', 'ownerUid', 'createdAt'];
+      let allowedKeys = ['id', 'entryType', 'type', 'category', 'title', 'vendorName', 'vendorOrParty', 'amountPaise', 'amount', 'gstAmountPaise', 'paymentMode', 'referenceNo', 'notes', 'description', 'dateIso', 'approvedBy', 'recordedByUid', 'ownerUid', 'createdAt'];
       return data.keys().hasAll(['id', 'category', 'title', 'amountPaise', 'paymentMode', 'createdAt']) &&
         data.keys().hasOnly(allowedKeys) &&
         isValidString(data.id, 1, 80) &&

@@ -557,6 +557,89 @@ The `paperclip-security-reviewer` subagent dispatched in Phase 3 finally returne
 
 Reviewer claims I did **not** confirm: none were rejected outright; F2 was downgraded from "any account can escalate" to "requires authentication, but client trust boundary is weak".
 
+---
+
+# 30-PHASE PROGRAM — PHASE 5 OF 30 (2026-12-06): Firestore rules, Storage rules, indexes, Firebase config & verify hosting
+
+Static-only pass: no Gradle, Firebase emulator, `firebase deploy` or adb locally. Runtime rules verification is deferred to Phases 28–30 (and the emulator suite to Phase 27). Starting checkpoint: `23678e2`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P5-1 | `firestore.rules:311-321` (`isValidLedgerEntry`) | `hasOnly(allowedKeys)` did not include `vendorName`, `gstAmountPaise` or `approvedBy`, which `LedgerEntry.toMap()` always writes. **Every admin ledger/expense write would be rejected** by the rules. | Added the three keys to `allowedKeys` (no access broadening: the rule is still Admin-only and length/type validated where present). |
+| P5-2 | `firebase/hosting/index.html`, `firebase/hosting/verify/index.html`, `firebase/hosting-prod/index.html`, `firebase/hosting-prod/verify/index.html` | `cert_id` from `URLSearchParams` was inserted into the Firestore REST path without validation. | Added the same allowlist as the Android app (`^[A-Za-z0-9._-]{1,128}$`) before any fetch. |
+| P5-3 | `firebase/hosting-prod/verify/index.html:296-303` | The page told users the certificate was verified against a "64-byte Ed25519 Institute Digital Signature", but the browser only checks that the string looks like 128 hex chars and does a prefix comparison. | Wording now says the QR signature is **display only** and that cryptographic verification happens in the Waqar ERP app. |
+| P5-4 | `firebase/hosting*/index.html`, `firebase/hosting-prod/verify/index.html` | Brand/subtitle/footer implied Ed25519 verification in the browser. | Changed to Cloud Firestore registry wording. |
+| P5-5 | `firebase.json:45` | CSP lacked `object-src` and `form-action`. | Added `object-src 'none'; form-action 'self';` (inline script still requires `'unsafe-inline'`, documented below). |
+| P5-6 | `firebase-blueprint.json` (`UserProfile`) | Schema declared `totpSecret` as a required user field, contradicting the MFA-seed isolation policy (`/mfaSecrets` only). | Removed the property and its `required` entry. |
+
+## Verified real (no change)
+
+- **`firestore.rules` (all 1,265 lines):** no `request.auth == null` shortcut; helpers fail closed on missing auth/role; `isBootstrappedAdminEmail` requires `email_verified == true` (owner email) and `email_verified + role()=='admin'` for the legacy waqar portal email; self-service `users` create/update cannot change `role`, `linkedEntityId`, `isAdmin`, `isTeacher`, `isStudent`, `isParent` or `portalRoles`; `portalCredentials` is Admin-only; `mfaSecrets` is owner-write/owner-or-admin-read; `examPapers` and `examAnswerKeys` are staff-only; students cannot write `examResults`, `attendance` or `examSessions`; UPI `used_utr_locks` and `upi_transactions` are atomically cross-bound with `existsAfter`/`getAfter` and students cannot self-verify; `feeTransactions`, `auditLogs`, `institute_audit_logs`, `immutableLedger`, `server_audit_hash_chain`, `server_audit_chain_meta`, `dpop_nonces`, `rateLimits`, `registrationCounters/Numbers` are append-only or server-only; `certificates` allows exact-document public `get` but `list` only for Admin; the global `match /{document=**} { allow read, write: if false; }` catch-all is intact.
+- **Collection coverage:** every collection used by `app/src/main` and `functions/index.js` has a matching rule block (scripted name comparison).
+- **Write-schema cross-check:** key sets of the app-written models (`users`, `portalCredentials`, `mfaSecrets`, `students`, `attendance`, `fees`, `exams`, `examPapers`, `examResults`, `materials`, `certificates`, `staff`, `guardians`, `announcements`, `liveClasses`, `aiLogs`, `assets`, `tickets`, `auditLogs`, `backups`, `feesLedger`, `teacherAttendance`, `staffPayroll`, `immutableLedger`, UPI transactions/locks) were compared with the validators; only the ledger mismatch above was found and fixed.
+- **`storage.rules`:** strict deny-all; grep confirms the app never uses Firebase Storage (`Firebase.storage`/`StorageReference` absent), so deny-all is correct.
+- **`firebase.json`:** database ID matches `firebase_applet_config.xml`; hosting serves `firebase/hosting-prod`; HSTS/preload, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` and the `/verify` + `/verify/**` rewrites are correct.
+- **`.firebaserc`:** project ID only, no secrets.
+- **`firebase/firestore.indexes.json`:** valid JSON; `InstituteRepository` has only single-field `whereEqualTo`/`orderBy` queries (automatic indexes), so no missing composite index was identified (the 12 declared indexes are currently unused by that repository).
+- **`404.html` (both copies):** static, no script, no user input.
+- **Hosting rendering:** every dynamic value is written with `textContent`/`createElement`; no `innerHTML`, `outerHTML` or `document.write` anywhere (grep + full read).
+- **`firebase-blueprint.json`:** no secrets; only public project/collection descriptions.
+
+## Needs follow-up (not fixed in Phase 5)
+
+- **N1 (High, rules over-permission):** `payroll` and `staffPayroll` are readable by `isStaffOrAdmin()`, so any teacher can list every staff salary. The app's UI scopes payroll, but rules do not. Fix requires a query-based rule plus an app query filtered by the teacher's own staff ID.
+- **N2 (Medium):** `teacherAttendance` create/update allows any staff member to write any teacher's record.
+- **N3 (Medium):** `sessions/{id}` create does not constrain `role`, `expiresAt` or `active`; nothing server-side trusts those fields today (grep: functions never read `sessions`), but that is brittle.
+- **N4 (Medium):** `certificates` public `get` allows enumeration when certificate IDs are guessable (student names are PII). It is required by `/verify`, `list` is blocked, and no rate limiting exists at the rules layer.
+- **N5 (Low):** `announcements`, `notifications`, `aiLogs`, `payroll`, `teacherAttendance`, `feeInvoices`, `feeTransactions` have no schema validators (role checks only).
+- **N6 (High for Phase 27): `firestore.test.js` is stale against hardened rules.** Test 2 expects a self-created `users` doc with `linkedEntityId: 'stu_101'` to succeed, while `firestore.rules:528` requires `linkedEntityId == ''` (the rule is correct: allowing it would grant cross-student reads via `matchesAuthenticatedIdentity`). Test 11 expects an unverified `waqar@portal...` token to bootstrap Admin, which `isBootstrappedAdminEmail` correctly denies. Do **not** loosen the rules; update the tests in Phase 27.
+- **N7 (Phase 27 coverage gaps):** no tests for `payroll` read scoping, `teacherAttendance` writes, `sessions` role fields, `exams` student read (questionsJson/DRAFT hiding + batch filter), `examPapers` student denial, `fees` student read, `tickets` requester scoping, `guardians`, `aiLogs`, `announcements`, `feeTransactions` immutability, `certificates` admin write schema, or `students` teacher fee-field protection.
+- **N8 (Low):** the verify pages do not cryptographically verify Ed25519 in the browser (no public key is shipped to hosting); the `verificationHash` vs signature prefix heuristic is advisory. CSP keeps `'unsafe-inline'` because the scripts are inline.
+- **N9 (Info):** `firebase/hosting/` is not deployed (`firebase.json` serves `hosting-prod`) and still differs cosmetically from prod; both were hardened for certificate-ID validation in this phase.
+- **N10 (Info):** `firebase-blueprint.json` still maps `/teachers/{id}` to the biometric entity even though rules forbid `faceEmbedding` there, and it lacks newer collections (`mfaSecrets`, `examPapers`, `teacherBiometricVault`, `device_pubkeys`, `revoked_devices`, server audit chain).
+- **N11 (Info):** DEX/AI response cache and other stores are unaffected here; see Phase 1.
+
+## Independent Paperclip review of Phase 4 (received during Phase 5)
+
+Re-checked the material claims myself before recording them:
+
+| Reviewer | Sev | Claim | My check | Disposition |
+|---|---|---|---|---|
+| F1 | Medium | `RoleCapabilityGate` proves HMAC self-consistency, not a server role, for non-admins without a bound JWT role; `issueCapabilityToken` is public | Confirmed by reading `RoleCapabilityGate.kt:144-201` | NEEDS FOLLOW-UP |
+| F3 | Medium | Module content is not inline-gated; `routeAllowed` runs in effects/click handlers | Confirmed; no setter allows an unauthorized route, so this is defense-in-depth | NEEDS FOLLOW-UP |
+| F4 | Medium | Route gate is tautological (caller passes its own role), clock-rollback result is ignored, and omitting `allowedRoles` allows every role for `M0*-M2*` | Confirmed at `BrahmastraUnifiedWiringOrchestrator.kt:414-454` (`allowedRoles` default empty → all roles; `causality` stored but not enforced) | NEEDS FOLLOW-UP |
+| F7 | Low | `ReactiveUdfStateFlowManager` defaults to ADMIN and accepts unchecked role switch | Confirmed; `resetState()` now clears on sign-out, but the default and unchecked switch remain | NEEDS FOLLOW-UP |
+| F8 | Low | In-flight cache write can repopulate after `clearCache()` | Confirmed by reading `PortalStateCacheManager.kt:97-131` | NEEDS FOLLOW-UP |
+| F11 | Low | Pre-hydration window where the ADMIN shell can render from the stale role hint | Confirmed (`InstituteViewModel.kt:189-198`, `MainActivity.kt:211`); routes remain fail-closed | NEEDS FOLLOW-UP |
+| F12 | Low | Substring name matching in `matchesStudent` can over-match another student | Confirmed (`InstituteViewModel.kt:382-390`) | NEEDS FOLLOW-UP |
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All Phase 5 files read in full | PASS | 4,775 lines (rules 1,265; tests 1,281; hosting 1,319; config 1,610) |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `23678e2` |
+| No Gradle/Firebase emulator/deploy/adb/frida | PASS | reads, greps, `git`, Python JSON parse, `node --check` only |
+| JSON syntax (`firebase.json`, `.firebaserc`, indexes, blueprint) | PASS | Python `json.load` → all OK |
+| `firestore.rules` brace balance | PASS | 178 `{` vs 178 `}` |
+| Inline hosting JS syntax | PASS | `node --check` on all 4 extracted scripts → OK |
+| Firestore rules unit tests / emulator | NOT TESTED | deferred to Phase 27 / CI |
+| Storage rules deployment behavior | NOT TESTED | deny-all static only |
+| Hosting DOM XSS runtime test | NOT TESTED | static: `textContent` only, no `innerHTML` |
+| Collection names vs rules | PASS | scripted comparison: no missing block |
+| Write key-set vs validators | PASS (static) | one mismatch (ledger) found and fixed; type-level validation deferred |
+| No secrets in Phase 5 files | PASS | only public project/database IDs |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagents: the Phase 3 and Phase 4 `paperclip-security-reviewer` reports were delivered and their material claims re-verified above; no Phase 5 reviewer result was delivered in-session.
+- Slash commands: none.
+- Mutation testing tooling: not run; rule predicates reviewed manually.
+
+
 
 
 

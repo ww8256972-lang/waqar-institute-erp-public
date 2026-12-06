@@ -12,11 +12,10 @@
         "username": { "type": "string" },
         "phone": { "type": "string" },
         "mfaEnabled": { "type": "boolean" },
-        "totpSecret": { "type": "string" },
         "linkedEntityId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "displayName", "role", "username", "phone", "mfaEnabled", "totpSecret", "linkedEntityId", "createdAt"]
+      "required": ["uid", "email", "displayName", "role", "username", "phone", "mfaEnabled", "linkedEntityId", "createdAt"]
     },
     "UsernameAlias": {
       "title": "UsernameAlias",

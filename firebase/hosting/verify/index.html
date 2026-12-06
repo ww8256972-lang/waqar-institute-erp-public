@@ -127,7 +127,7 @@
     </form>
 
     <p id="statusSubtitle" style="color: var(--muted); font-size: 0.9rem; line-height: 1.45;">
-      Validating cryptographic signature and official Cloud Firestore academic registry...
+      Looking up the official Cloud Firestore academic registry...
     </p>
 
     <section id="detailsGrid" class="grid" style="display: none;"></section>
@@ -179,9 +179,12 @@
       grid.style.display = "grid";
     }
 
+    const CERT_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
     async function fetchFirestoreCert(certId) {
       const clean = (certId || "").trim();
-      if (!clean) return null;
+      // Same allowlist as the Android app: never place unvalidated input in the REST path.
+      if (!CERT_ID_PATTERN.test(clean)) return null;
       const endpoint = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents/certificates/${encodeURIComponent(clean)}`;
       try {
         const res = await fetch(endpoint);

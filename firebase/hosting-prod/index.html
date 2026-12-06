@@ -119,7 +119,7 @@
     <div class="brand">
       <div>
         <h1>Waqar Computer Institute ERP</h1>
-        <p>ED25519 &amp; CLOUD FIRESTORE CREDENTIAL VERIFICATION PORTAL</p>
+        <p>CLOUD FIRESTORE CREDENTIAL VERIFICATION PORTAL</p>
       </div>
       <span id="statusBadge" class="badge pending">CHECKING...</span>
     </div>
@@ -130,7 +130,7 @@
     </form>
 
     <p id="statusSubtitle" style="color: var(--muted); font-size: 0.9rem; line-height: 1.45;">
-      Validating Ed25519 asymmetric digital signature and official Cloud Firestore academic registry...
+      Looking up the official Cloud Firestore academic registry...
     </p>
 
     <div id="cryptoBanner" class="crypto-banner"></div>
@@ -138,7 +138,7 @@
 
     <div class="footer">
       <span>Authorized Signatory: <strong>Waqar</strong></span>
-      <span class="mono" id="hashFooter">ED25519 + SHA-256 TAMPER CHECK</span>
+      <span class="mono" id="hashFooter">CLOUD REGISTRY TAMPER CHECK</span>
     </div>
   </main>
 
@@ -187,9 +187,12 @@
       grid.style.display = "grid";
     }
 
+    const CERT_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
     async function fetchFirestoreCert(certId) {
       const clean = (certId || "").trim();
-      if (!clean) return null;
+      // Same allowlist as the Android app: never place unvalidated input in the REST path.
+      if (!CERT_ID_PATTERN.test(clean)) return null;
       const endpoint = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents/certificates/${encodeURIComponent(clean)}`;
       try {
         const res = await fetch(endpoint);
