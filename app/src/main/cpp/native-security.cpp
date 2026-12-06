@@ -998,8 +998,52 @@ static jstring JNICALL native_unshieldNative(JNIEnv* env, jobject /* thiz */, jb
         const uint8_t k = static_cast<uint8_t>((mask ^ (static_cast<uint32_t>(i) * 0x1Fu)) & 0xFFu);
         plain[static_cast<size_t>(i)] ^= k;
     }
-    plain[static_cast<size_t>(len)] = '\0';
-    jstring result = env->NewStringUTF(reinterpret_cast<const char*>(plain.data()));
+    // NewStringUTF expects JNI "modified UTF-8": 4-byte UTF-8 (emoji/non-BMP) is invalid there.
+    // Decode standard UTF-8 to UTF-16 and use NewString (also preserves embedded NULs).
+    std::vector<jchar> utf16;
+    utf16.reserve(static_cast<size_t>(len));
+    size_t i = 0;
+    while (i < static_cast<size_t>(len)) {
+        const uint8_t b0 = plain[i];
+        uint32_t cp = 0;
+        size_t extra = 0;
+        if (b0 < 0x80u) {
+            cp = b0;
+        } else if ((b0 & 0xE0u) == 0xC0u) {
+            cp = b0 & 0x1Fu;
+            extra = 1;
+        } else if ((b0 & 0xF0u) == 0xE0u) {
+            cp = b0 & 0x0Fu;
+            extra = 2;
+        } else if ((b0 & 0xF8u) == 0xF0u) {
+            cp = b0 & 0x07u;
+            extra = 3;
+        } else {
+            cp = 0xFFFDu;
+        }
+        ++i;
+        bool valid = true;
+        for (size_t k = 0; k < extra; ++k) {
+            if (i >= static_cast<size_t>(len) || (plain[i] & 0xC0u) != 0x80u) {
+                valid = false;
+                break;
+            }
+            cp = (cp << 6) | (plain[i] & 0x3Fu);
+            ++i;
+        }
+        if (!valid || cp > 0x10FFFFu) {
+            cp = 0xFFFDu;
+        }
+        if (cp <= 0xFFFFu) {
+            utf16.push_back(static_cast<jchar>(cp));
+        } else {
+            const uint32_t v = cp - 0x10000u;
+            utf16.push_back(static_cast<jchar>(0xD800u + (v >> 10)));
+            utf16.push_back(static_cast<jchar>(0xDC00u + (v & 0x3FFu)));
+        }
+    }
+    jstring result = env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
+    secureZeroMemory(utf16.data(), utf16.size() * sizeof(jchar));
     secureZeroMemory(plain.data(), plain.size());
     return result != nullptr ? result : env->NewStringUTF("");
 }

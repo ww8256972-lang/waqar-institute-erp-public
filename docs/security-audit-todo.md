@@ -1486,6 +1486,69 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 - Slash commands: none.
 - Mutation testing tooling: not run; field/prime/subgroup, Poincaré norm, FFT variance and liveness thresholds reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 19 OF 30 (2026-12-06): Native C++20 engine (Part 1: CMake, native-security, Frida/Kernel/TamperTrap/MemoryVault)
+
+Static-only pass: no CMake/NDK/clang++/adb/Frida locally. Native builds and adversarial tests are deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `ba1b4cf`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P19-1 | `app/src/main/cpp/native-security.cpp:981-1049` (`native_unshieldNative`) | `NewStringUTF` was fed decoded bytes. JNI *modified UTF-8* rejects 4-byte UTF-8 (emoji/non-BMP) and truncates at embedded NUL, so shielded non-BMP strings could be corrupted (or abort under CheckJNI). | Decodes UTF-8 → UTF-16 (surrogate pairs, U+FFFD on malformed input) and calls `NewString`; both buffers are zeroized. |
+| P19-2 | `app/src/main/cpp/TamperTrapDaemon.cpp:47-72` | The `rwxp` + `memfd:` rule false-positived on the normal ART JIT code cache (memfd-backed since Android 10), which could set a tamper flag and trigger a key wipe. | Known JIT/dalvik/libart regions are excluded before flagging. |
+| P19-3 | `app/src/main/cpp/KernelIntegrityDaemon.cpp:186-200` | Same ART JIT `memfd` false positive in the maps scanner. | Same JIT/dalvik exclusion. |
+
+## Verified real (no change)
+
+- `CMakeLists.txt`: all 11 engine sources are listed; C++20; `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2`, hidden visibility, RELRO/NOW, noexecstack, gc-sections, `--exclude-libs,ALL`, release strip; `JNIEXPORT` keeps `JNI_OnLoad` visible.
+- `secureZeroMemory`: volatile stores plus `std::atomic_signal_fence` → not elidable at `-O2`/`-O3`.
+- `JNI_OnLoad`/`RegisterNatives`: 16 registered methods across 7 classes; every name and signature matches the Kotlin `external fun` declarations; local refs are deleted and pending exceptions cleared; `GetStringUTFChars` is null-checked and released on every path; `GetByteArrayRegion` needs no release.
+- `verifyApkDexAndSignatureDigest`: bounds-checked ZIP/EOCD/central-directory parsing, fd closed on every exit path, 32 MB central-directory cap, 64 KB micro-chunked reads, dex CRC pin compared with an accumulating diff.
+- `antiTamperWatchdogLoop`/`startPtraceDebuggerWatchdogThread`: atomic flags, sleep-based pacing (no busy spin), low-priority/CPU-pinning with graceful fallbacks, detached thread with CAS start guard.
+- Raw syscall wrappers: `EINTR` retry, `O_CLOEXEC`, `close` on every branch.
+- `NativeMemoryVaultGuard.cpp`: `PR_SET_DUMPABLE`/`PR_SET_PTRACER`, `MADV_DONTDUMP`, `mlock` with graceful fallback, `munmap`, never crashes on OEM denial.
+- `FridaShieldDetector.cpp`: bounded 64 KB heap chunks, 128-char sliding window, `comm` buffer null-terminated, DIR/fd closed on every path.
+
+## Needs follow-up (not fixed in Phase 19)
+
+- **N1 (Medium):** the "in-RAM text segment checksum" hashes the `.rodata` SHA-256 constant table plus a deterministic state machine; it detects rodata patching but does not prove `.text` code integrity (the XOM limitation is documented in-source).
+- **N2 (Medium):** the checksum baseline is captured on first call, so a patch applied before the first check is not detected.
+- **N3 (Info):** the C++ layer does not cryptographically verify APK signatures (ZIP structure + dex CRC pin); the PackageManager certificate pin is the authority.
+- **N4 (Low):** several translation units still export `Java_*` symbols (FridaShieldDetector, KernelIntegrityDaemon, TamperTrapDaemon, NativeMemoryVaultGuard), contradicting the "zero exported `Java_*` symbols" comment in `NativeSecurityBridge`.
+- **N5 (Low):** `/proc/self/maps` line parsing truncates at 1,024 chars (possible false negative for very long paths).
+- **N6 (Info):** `native_computeRuntimeSignatureMask` contains a dead `mask == -1` check.
+- **N7 (Low):** `scanKernelMapsAndTracerForHooks` uses a 64 KB stack buffer (safe on Android thread stacks but above typical guidance).
+- **N8 (Info):** `deriveKeyMaterial` and `deriveTrustZoneBoundKeyMask` intentionally return empty arrays (no hardware input / not a TEE secret).
+- **N9 (Info):** native builds and the adversarial C++ tests are deferred to Phases 28–30.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 6 in-scope files read in full | PASS | 1,815 lines |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `ba1b4cf` |
+| No cmake/ndk-build/clang++/gradle/adb/frida | PASS | reads, greps, `git`, Python brace check only |
+| C++ compile / linking | NOT TESTED | deferred to Phases 28–30 |
+| Adversarial native tests | NOT TESTED | deferred to CI |
+| Brace/paren/bracket balance (static) | PASS | Python scan: all five audited TUs balanced |
+| `secureZeroMemory` resists DSE | PASS (static) | volatile pointer + signal fence |
+| JNI name/signature parity | PASS (static) | 16 registrations checked against Kotlin declarations |
+| Get/Release and local-ref pairing | PASS (static) | manual trace of every JNI call site |
+| fd closed on every exit path | PASS (static) | manual trace of all raw-syscall helpers |
+| Buffer bounds / null termination | PASS (static) | `buf[n]='\0'` with `n < sizeof-1`; CD parsing bounds-checked |
+| ART JIT RWX false positive | PASS after P19-2/P19-3 | JIT/dalvik/libart exclusions |
+| `mlock` graceful fallback | PASS (static) | failure only skips `munlock` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; anti-Frida, TracerPid, CRC32, RWX-patch and JNI guards reviewed manually.
+
+
 
 
 

@@ -183,12 +183,18 @@ bool detectRawSyscallInjectedMaps() noexcept {
         if (n <= 0) break;
         totalRead += static_cast<size_t>(n);
         window.append(chunk.data(), static_cast<size_t>(n));
+        const bool rwxMemfd =
+            containsCaseInsensitive(window.data(), window.size(), "rwxp") &&
+            containsCaseInsensitive(window.data(), window.size(), "/memfd:");
+        // ART JIT code cache can be rwxp + memfd-backed; never flag it as injected.
+        const bool knownJitRegion =
+            containsCaseInsensitive(window.data(), window.size(), "jit") ||
+            containsCaseInsensitive(window.data(), window.size(), "dalvik");
         if (containsCaseInsensitive(window.data(), window.size(), "frida") ||
             containsCaseInsensitive(window.data(), window.size(), "lsposed") ||
             containsCaseInsensitive(window.data(), window.size(), "zygisk") ||
             containsCaseInsensitive(window.data(), window.size(), "xposed") ||
-            (containsCaseInsensitive(window.data(), window.size(), "rwxp") &&
-             containsCaseInsensitive(window.data(), window.size(), "/memfd:"))) {
+            (rwxMemfd && !knownJitRegion)) {
             detected = true;
             break;
         }

@@ -46,15 +46,21 @@ namespace {
                 char c = buf[static_cast<size_t>(i)];
                 if (c == '\n') {
                     if (currentLine.find("rwxp") != std::string::npos) {
-                        if (currentLine.find("frida") != std::string::npos ||
-                            currentLine.find("substrate") != std::string::npos ||
-                            currentLine.find("lsplant") != std::string::npos ||
-                            currentLine.find("lsposed") != std::string::npos ||
-                            currentLine.find("zygisk") != std::string::npos ||
-                            currentLine.find("xposed") != std::string::npos ||
-                            currentLine.find("gameguardian") != std::string::npos ||
-                            currentLine.find("mt_hook") != std::string::npos ||
-                            currentLine.find("memfd:") != std::string::npos) {
+                        // ART JIT code cache is legitimately rwxp and may be memfd-backed.
+                        const bool knownJitRegion =
+                            currentLine.find("jit") != std::string::npos ||
+                            currentLine.find("dalvik") != std::string::npos ||
+                            currentLine.find("libart") != std::string::npos;
+                        if (!knownJitRegion &&
+                            (currentLine.find("frida") != std::string::npos ||
+                             currentLine.find("substrate") != std::string::npos ||
+                             currentLine.find("lsplant") != std::string::npos ||
+                             currentLine.find("lsposed") != std::string::npos ||
+                             currentLine.find("zygisk") != std::string::npos ||
+                             currentLine.find("xposed") != std::string::npos ||
+                             currentLine.find("gameguardian") != std::string::npos ||
+                             currentLine.find("mt_hook") != std::string::npos ||
+                             currentLine.find("memfd:") != std::string::npos)) {
                             raw_sys_close(fd);
                             return true;
                         }
