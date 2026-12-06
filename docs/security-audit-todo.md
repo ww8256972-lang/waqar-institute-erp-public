@@ -2137,6 +2137,65 @@ Static-only pass: no Gradle/emulator/vitest/tsc locally. `node --check` on the t
 - Slash commands: none.
 - Mutation testing tooling: not run; assertions were reviewed for whether they would fail if the guarded behavior were removed or inverted.
 
+---
+
+# 30-PHASE PROGRAM (RENUMBERED TO 33) — PHASE 28 OF 33 (2026-12-06): 1-lakh-student ultra-smooth storage, Room FTS4 instant search, immutable Compose UI & adaptive low-RAM performance
+
+Program note: the remaining phases were renumbered to 33; CI/CD now occupies Phases 31–33.
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. All builds and tests are deferred to GitHub Actions (Phases 31–33). Starting checkpoint: `9140b17`.
+
+## File-by-File Upgrade & Verification
+
+| # | File | Status | Change | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `gradle/libs.versions.toml` | **ADDED** | `kotlinxCollectionsImmutable = "0.3.8"` + `kotlinx-collections-immutable` alias | Pure-Kotlin/Apache-2.0, no native `.so`; TOML parses |
+| 2 | `app/build.gradle.kts` | **ADDED** | `implementation(libs.kotlinx.collections.immutable)` | Additive only; `minSdk = 24` unchanged |
+| 3 | `app/src/main/java/com/example/data/local/InstituteLocalDatabase.kt` | **UPGRADED** | `@Fts4(contentEntity = CachedStudentEntity::class)` entity; version 3→4; `MIGRATION_3_4` (FTS table + triggers + `rebuild`); `FTS_SYNC_CALLBACK` re-ensures triggers on every open (fresh installs); `sanitizeFtsQuery`; `searchStudentsFtsPaging` + `searchStudentsFtsLimited` | SQLCipher factory and `MIGRATION_1_2`/`2_3` untouched; migration is additive; existing DAO methods unchanged |
+| 4 | `app/src/main/java/com/example/data/local/PreferencesManager.kt` | **UPGRADED** | Adaptive tier: Android 7–9 → `REDUCED`, low-RAM or < 4 GB → `STANDARD`; explicit user override still wins | No disk I/O added; Robolectric/service null-safe |
+| 5 | `app/src/main/java/com/example/ui/designsystem/DesignTokens.kt` | **ADDED** | `toStableImmutableList()` helper | No existing signature changed; adoption is incremental (N3) |
+| 6 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt` | **UPGRADED** | `PagingConfig(pageSize = 30, prefetchDistance = 10, maxSize = 150, enablePlaceholders = false)`; non-blank search routes through `sanitizeFtsQuery` + FTS paging with LIKE fallback | `pagingStudents`, `observeStudents` and all public APIs unchanged |
+| 7 | `app/src/main/java/com/waqar/institute/security/ZeroHangSecurityGovernor.kt` | **VERIFIED** | Bounded 2-thread dispatcher + per-check timeouts; scroll-idle throttling applies only to optional sensors/telemetry | Tier0/Tier1 RASP, auth, MFA, session and crypto are never skipped or disabled |
+| 8 | `app/src/main/java/com/waqar/institute/performance/Smooth120HzOptimizer.kt` | **VERIFIED** | Coil cache sizing and camera-analysis FPS throttling only | No security behavior touched |
+| 9 | `app/proguard-rules.pro` | **UPGRADED** | Keeps for `kotlinx.collections.immutable.**` and `CachedStudentFtsEntity` | Existing rules untouched; Room FTS entity already covered by the `@Entity` rule |
+
+## Mandatory Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All target files read before editing | PASS | Full reads across Phases 4/7/8/15/16/18/26 |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `9140b17` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git`, Python TOML/brace checks only |
+| Kotlin/Gradle compile | NOT TESTED | deferred to Phases 31–33 |
+| `libs.versions.toml` parses | PASS | Python `tomllib` with the new alias |
+| Brace/paren balance of modified Kotlin | PASS | static scan (DB 30/30 & 115/115, VM 812/812, Preferences 28/28, DesignTokens 12/12) |
+| FTS query sanitization | PASS (static) | operators/quotes/control chars stripped, 8 terms, 64 chars, parameterized `MATCH :ftsQuery` |
+| SQL/FTS injection | PASS (static) | never string-concatenated; sanitizer allow-list |
+| Room migration non-destructive | PASS (static) | creates table/triggers + rebuild only; no DROP/DELETE |
+| Triggers exist on fresh installs | PASS (static) | `FTS_SYNC_CALLBACK` on both builders |
+| Existing SQLCipher/security logic preserved | PASS (static) | no security file changed; only additive DB/Gradle/ProGuard edits |
+| Zero dummy data | PASS (static) | FTS/table contents derive only from real rows |
+| Low-RAM tier guards | PASS (static) | SDK ≤ P / `isLowRamDevice` / `totalMem < 4 GB`; override wins |
+
+## Needs follow-up (not fixed in Phase 28)
+
+- **N1 (High for CI):** Room schema validation of the manually written FTS `CREATE VIRTUAL TABLE` text is only provable in a real build (Phases 31–33). Fallback if Room rejects it: drop `CachedStudentFtsEntity` from `@Database` and keep the raw virtual table (DAOs unchanged).
+- **N2 (Low):** `INSERT OR REPLACE` does not fire the FTS DELETE trigger (recursive triggers off); orphaned postings are unreachable through the rowid JOIN, and `rebuild` compacts them.
+- **N3 (Low):** the immutable-collections helper is exposed but no existing `List`-based composable signature was changed (zero regression); adoption is incremental.
+- **N4 (Info):** the default simple FTS tokenizer is used (no stemming).
+- **N5 (Info):** `maxSize = 150` can drop old pages during very fast scrolling (standard Paging behavior).
+- **N6 (Low):** the sanitizer also removes the words OR/AND/NOT/NEAR when used as name fragments.
+- **N7 (Info):** migration/DAO execution is not tested locally.
+- **N8 (Info):** `registrationNumber` was mapped to the real `enrollmentNo` column (no such column exists in `CachedStudentEntity`).
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; FTS sanitization, migration safety and low-RAM tier guards reviewed manually.
+
+
 
 
 

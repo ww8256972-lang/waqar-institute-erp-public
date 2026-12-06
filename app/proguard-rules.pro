@@ -157,3 +157,8 @@
 -keepclasseswithmembers class * {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# 10. kotlinx.collections.immutable (Compose snapshot stability) + Room FTS entity
+-keep class kotlinx.collections.immutable.** { *; }
+-dontwarn kotlinx.collections.immutable.**
+-keep class com.example.data.local.CachedStudentFtsEntity { *; }

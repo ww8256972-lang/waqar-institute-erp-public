@@ -150,9 +150,28 @@ class InstituteViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val pagedStudentsFlow: Flow<PagingData<CachedStudentEntity>> = studentSearchQuery
         .flatMapLatest { query ->
+            val safeQuery = query.trim()
             Pager(
-                config = PagingConfig(pageSize = 30, enablePlaceholders = false, prefetchDistance = 10),
-                pagingSourceFactory = { localDb.offlineDao().pagingStudents(query) }
+                config = PagingConfig(
+                    pageSize = 30,
+                    prefetchDistance = 10,
+                    maxSize = 150,
+                    enablePlaceholders = false
+                ),
+                pagingSourceFactory = {
+                    if (safeQuery.isBlank()) {
+                        localDb.offlineDao().pagingStudents("")
+                    } else {
+                        // FTS4 instant search for 100k+ students; fall back to LIKE if the
+                        // sanitized query has no usable terms.
+                        val ftsQuery = InstituteLocalDatabase.sanitizeFtsQuery(safeQuery)
+                        if (ftsQuery.isBlank()) {
+                            localDb.offlineDao().pagingStudents(safeQuery)
+                        } else {
+                            localDb.offlineDao().searchStudentsFtsPaging(ftsQuery)
+                        }
+                    }
+                }
             ).flow
         }
         .cachedIn(viewModelScope)

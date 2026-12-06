@@ -92,8 +92,21 @@ class PreferencesManager(private val context: Context) {
 
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val isLowRam = am?.isLowRamDevice == true
+        val totalRamBytes = runCatching {
+            ActivityManager.MemoryInfo().also { info -> am?.getMemoryInfo(info) }.totalMem
+        }.getOrDefault(0L)
+
+        // Adaptive Low-RAM Graphics Tier: legacy Android 7-9 devices and phones with less than
+        // 4 GB RAM stay on a lightweight, blur-free tier so budget hardware holds 60 FPS.
+        // An explicit uiTierOverride above always wins; this path does no disk I/O.
+        val legacyOrMemoryConstrained = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P ||
+            isLowRam ||
+            (totalRamBytes in 1L until 4L * 1024L * 1024L * 1024L)
+        if (legacyOrMemoryConstrained) {
+            return if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) UiTier.REDUCED else UiTier.STANDARD
+        }
+
         return when {
-            isLowRam -> UiTier.STANDARD
             Build.VERSION.SDK_INT >= 33 -> UiTier.ULTRA
             Build.VERSION.SDK_INT >= 31 -> UiTier.HIGH
             else -> UiTier.STANDARD

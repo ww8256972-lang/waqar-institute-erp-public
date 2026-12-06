@@ -340,3 +340,11 @@ val LocalRolePalette = staticCompositionLocalOf { WciColors.AdminPalette }
 val LocalPortalRole = staticCompositionLocalOf { PortalRole.ADMIN }
 val LocalIsDarkTheme = staticCompositionLocalOf { true }
 val LocalAppLanguage = staticCompositionLocalOf { "EN" }
+
+/**
+ * Snapshot-stable list for Compose parameters. Existing `List`-based signatures are
+ * intentionally unchanged (zero regression); new UI code can opt in to this helper so
+ * Compose treats the collection as stable.
+ */
+fun <T> List<T>.toStableImmutableList(): kotlinx.collections.immutable.ImmutableList<T> =
+    kotlinx.collections.immutable.toImmutableList()

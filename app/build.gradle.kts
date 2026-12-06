@@ -280,6 +280,7 @@ dependencies {
   debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.kotlinx.collections.immutable)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
   implementation(libs.firebase.config)
