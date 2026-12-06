@@ -62,6 +62,16 @@
 -keep class io.agora.** { *; }
 -dontwarn io.agora.**
 
+# 4b. RegisterNatives FindClass targets (explicit; complements the generic native rule above)
+-keep class com.example.security.EnterpriseRaspGuard { native <methods>; }
+-keep class com.example.security.StringShield { native <methods>; }
+-keep class com.waqar.institute.security.TeeSecurityManager { native <methods>; }
+-keep class com.waqar.institute.security.AntiHookManager { native <methods>; }
+-keep class com.waqar.institute.security.EnterpriseRaspShield { native <methods>; }
+-keep class com.waqar.institute.security.BytecodeMutator { native <methods>; }
+-keep class com.waqar.institute.security.PlayIntegrityEnforcer { native <methods>; }
+-keep class com.waqar.institute.security.AppSelfHealingManager { native <methods>; }
+
 # 5. Keep Rules for Firebase Firestore Data Models (Required for deserialization on student devices)
 -keep class com.example.data.model.** {
     public <init>();
@@ -133,5 +143,17 @@
 
 # Reflection-instantiated WorkManager worker (must keep constructor) + Firebase Functions callable types
 -keep class com.waqar.institute.security.SecurityMaintenanceWorker { *; }
+# WorkManager instantiates workers reflectively by class name + (Context, WorkerParameters) ctor
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 -keep class com.google.firebase.functions.** { *; }
 -dontwarn com.google.firebase.functions.**
+
+# 9. kotlinx.serialization generated serializers (in addition to the compiler plugin's consumer rules)
+-keepclassmembers @kotlinx.serialization.Serializable class ** {
+    *** Companion;
+}
+-keepclasseswithmembers class * {
+    kotlinx.serialization.KSerializer serializer(...);
+}

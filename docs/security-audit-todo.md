@@ -2013,6 +2013,70 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally. Runtime/UI verification i
 - Slash commands: none.
 - Mutation testing tooling: not run; empty-list chart guards, role-gated buttons and confirmation flows reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 26 OF 30 (2026-12-06): Dependencies, ProGuard/R8 JNI & Worker keep rules, duplicate check & fresh FUNCTION-INDEX
+
+Static-only pass: no Gradle/npm/pnpm/kotlinc/adb/Frida locally. Python cross-checks and the index generator were the only executable steps. R8 release builds and dependency test runs are deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `5e15557`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P26-1 | `app/proguard-rules.pro` §4b | Eight `RegisterNatives`/JNI target classes relied only on the generic native rule: `EnterpriseRaspGuard`, `StringShield`, `TeeSecurityManager`, `AntiHookManager`, `EnterpriseRaspShield`, `BytecodeMutator`, `PlayIntegrityEnforcer`, `AppSelfHealingManager`. | Explicit `-keep class … { native <methods>; }` for each. |
+| P26-2 | `app/proguard-rules.pro` §8 | WorkManager instantiates workers reflectively by class name + `(Context, WorkerParameters)`; only `SecurityMaintenanceWorker` was kept (`InstituteBackgroundSyncWorker`, `ExamSubmissionSyncWorker`, `OfflineMaterialCacheWorker` were unkept → release `NoSuchMethodException` risk). | `-keep class * extends androidx.work.ListenableWorker { public <init>(android.content.Context, androidx.work.WorkerParameters); }`. |
+| P26-3 | `app/proguard-rules.pro` §9 | kotlinx.serialization relied only on the plugin's consumer rules. | Canonical `Companion` + `serializer(...)` keeps added. |
+| P26-4 | `docs/FUNCTION-INDEX.md` | Stale (generated 2026-12-05, before Phases 1–25) and missing the native C++ section. | Regenerated from the current tracked tree: 2,692 declarations across 202 files (Kotlin, Cloud Functions, MCP orchestrator, native C++20). |
+
+## Verified real (no change)
+
+- Debug isolation: `chucker` is `debugImplementation` with `chucker-no-op` in release, `leakcanary` and `firebase-appcheck-debug` are `debugImplementation` only.
+- R8 wiring: release has `isMinifyEnabled` + `isShrinkResources` with the default optimize file and `proguard-rules.pro`; R8 full mode is enabled; `:app` lint aborts on error and checks release builds; release signing fails fast when secrets are missing (Phase 1).
+- Existing keeps cover Room (`RoomDatabase`/`Entity`/`Dao` + constructor), Firestore models (`com.example.data.model.**`), BouncyCastle (incl. ML-KEM-768), Tink, SQLCipher, Talsec, RootBeer, ML Kit, Agora, OkHttp/Okio, and Startup `Initializer` (generic + explicit `SecurityInitializer`).
+- `proguard-dictionary.txt`: 14 non-empty entries using only valid identifier characters.
+- `gradle/libs.versions.toml` parity with `:security` pins (BouncyCastle 1.79, OkHttp 4.12.0, coroutines 1.10.2, Play Integrity 1.4.0, serialization 1.7.3).
+- `functions/package.json`: declared ranges match the lockfile root; installed `firebase-admin` 12.7.0 and `firebase-functions` 6.6.0 are within range.
+- `mcp-orchestrator/package.json`: `zod ^3.25.76` resolves to exactly 3.25.76 in `pnpm-lock.yaml` (no drift).
+- Duplicate classes across phases are intentional: `WaqarInstituteApplication` (legacy, unused) vs `WaqarUniversalAppBootstrapper` (active), `NativeSecurityBridge` ×2 (app-level vs native bridge), `SecureWindowController` ×2 (delegate), `CertificatePinningClient` ×2 (delegate).
+
+## Needs follow-up (not fixed in Phase 26)
+
+- **N1 (Info):** the generic `-keepclasseswithmembernames class * { native <methods>; }` already covered every JNI class; the explicit rules are defense-in-depth.
+- **N2 (Low):** some keep rules reference classes that no longer exist (`MobileFaceNetCosineMatcher`, `FridaShieldDetector`, `NativeMemoryVaultGuard`); harmless but misleading.
+- **N3 (Low):** duplicate version aliases in `libs.versions.toml` (`rootbeer-lib`/`scottyab-rootbeer`, `play-integrity`/`google-play-integrity`) should be consolidated.
+- **N4 (Medium):** Compose BOM 2024.09.00 alongside AGP 9.1.1 and Kotlin 2.2.10 is an old BOM; upgrades need CI verification (no local Gradle).
+- **N5 (Info):** the release R8 build was not executed locally (deferred to Phases 28–30).
+- **N6 (Info):** FUNCTION-INDEX is a static-grep index; multiline signatures are truncated to their declaration head.
+- **N7 (Low):** `android.uniquePackageNames=false` remains in `gradle.properties` (legacy setting).
+- **N8 (Info):** broad keeps (`org.bouncycastle.**`, `com.google.mlkit.**`, `io.agora.**`) increase APK size but are release-safe.
+- **N9 (Info):** the Kotlin index covers `app/src/main`, `:security`, `shared-crypto` and `security-gateway` sources (tests excluded).
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| In-scope files audited | PASS | 11 files; FUNCTION-INDEX audited as a generated artifact (format + coverage) and regenerated |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `5e15557` |
+| No Gradle/npm/pnpm/kotlinc/adb/frida | PASS | reads, greps, `git`, Python only |
+| R8 release build | NOT TESTED | deferred to Phases 28–30 |
+| Kotlin compile | NOT TESTED | deferred to CI |
+| JNI keep audit | PASS after fix | every class with `external fun` is explicitly kept (script) |
+| Worker keep | PASS after fix | `ListenableWorker` constructor rule |
+| Startup Initializer keep | PASS | generic rule + explicit |
+| Debug deps never in release | PASS (static) | `debugImplementation` + release no-op |
+| Version parity (Gradle/JS/TS) | PASS | pins cross-checked; zod 3.25.76 in lockfile |
+| Duplicate artifacts | DOCUMENTED | two redundant alias pairs |
+| Dictionary valid and non-empty | PASS | 14 entries, valid identifier chars |
+| FUNCTION-INDEX freshness | PASS after fix | regenerated 2026-12-06 from the tracked tree |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; ProGuard keep rules and debug-vs-release dependency boundaries reviewed manually plus a scripted JNI keep cross-check.
+
+
 
 
 
