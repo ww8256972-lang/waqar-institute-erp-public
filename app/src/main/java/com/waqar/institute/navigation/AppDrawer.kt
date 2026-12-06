@@ -2,7 +2,12 @@ package com.waqar.institute.navigation
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VerifiedUser
 import com.example.data.model.PortalRole
@@ -36,6 +41,13 @@ object AppDrawer {
     const val ROUTE_TERMS_AND_CONDITIONS: String = "M29_TERMS_AND_CONDITIONS"
     const val TITLE_TERMS_AND_CONDITIONS: String = "Terms & Conditions"
     const val SHORT_LABEL_TERMS_AND_CONDITIONS: String = "Terms"
+
+    // Student read-only enterprise hubs (50 view-only functions)
+    const val ROUTE_STUDENT_OVERVIEW: String = "S01_ACADEMIC_OVERVIEW"
+    const val ROUTE_STUDENT_RECORDS: String = "S02_ACADEMIC_RECORDS"
+    const val ROUTE_STUDENT_PERFORMANCE: String = "S03_ACADEMIC_PERFORMANCE"
+    const val ROUTE_STUDENT_SERVICES: String = "S04_STUDENT_SERVICES"
+    const val ROUTE_STUDENT_INFORMATION: String = "S05_STUDENT_INFORMATION"
 
     val codingSandboxDestination: ModuleDestination = ModuleDestination(
         routeId = ROUTE_CODING_SANDBOX,
@@ -85,6 +97,56 @@ object AppDrawer {
         icon = Icons.Default.Gavel,
         accentStart = WciColors.Info,
         accentEnd = WciColors.IndigoDeep
+    )
+
+    val studentOverviewDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_STUDENT_OVERVIEW,
+        title = "My Academic Overview",
+        shortLabel = "Overview",
+        category = "Student Portal",
+        icon = Icons.Default.Person,
+        accentStart = WciColors.Info,
+        accentEnd = WciColors.SuccessNeon
+    )
+
+    val studentRecordsDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_STUDENT_RECORDS,
+        title = "Academic Records",
+        shortLabel = "Records",
+        category = "Student Portal",
+        icon = Icons.Default.MenuBook,
+        accentStart = WciColors.SuccessNeon,
+        accentEnd = WciColors.ScannerTeal
+    )
+
+    val studentPerformanceDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_STUDENT_PERFORMANCE,
+        title = "Academic Performance",
+        shortLabel = "Performance",
+        category = "Student Portal",
+        icon = Icons.Default.Assessment,
+        accentStart = WciColors.PurpleVibrant,
+        accentEnd = WciColors.NeonOrchid
+    )
+
+    val studentServicesDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_STUDENT_SERVICES,
+        title = "Student Services",
+        shortLabel = "Services",
+        category = "Student Portal",
+        icon = Icons.Default.SupportAgent,
+        accentStart = WciColors.Warning,
+        accentEnd = WciColors.IndigoAccent
+    )
+
+    val studentInformationDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_STUDENT_INFORMATION,
+        title = "Student Information",
+        shortLabel = "Information",
+        category = "Student Portal",
+        icon = Icons.Default.Info,
+        accentStart = WciColors.NeonPinkCoral,
+        accentEnd = WciColors.PurpleVibrant
     )
 
     val supportedRoles: Set<PortalRole> = setOf(

@@ -98,6 +98,11 @@ val AllDrawerDestinations = listOf(
         WciColors.SuccessNeon,
         WciColors.Info
     ),
+    com.waqar.institute.navigation.AppDrawer.studentOverviewDestination,
+    com.waqar.institute.navigation.AppDrawer.studentRecordsDestination,
+    com.waqar.institute.navigation.AppDrawer.studentPerformanceDestination,
+    com.waqar.institute.navigation.AppDrawer.studentServicesDestination,
+    com.waqar.institute.navigation.AppDrawer.studentInformationDestination,
     com.waqar.institute.navigation.AppDrawer.codingSandboxDestination,
     com.waqar.institute.navigation.AppDrawer.academicProSuiteDestination,
     com.waqar.institute.navigation.AppDrawer.upiAutoEmiVaultDestination,
@@ -147,6 +152,11 @@ fun allowedDrawerDestinationsForRole(role: PortalRole): List<ModuleDestination> 
             com.waqar.institute.navigation.AppDrawer.ROUTE_ACADEMIC_PRO_SUITE,
             com.waqar.institute.navigation.AppDrawer.ROUTE_UPI_EMI_COMMAND,
             com.waqar.institute.navigation.AppDrawer.ROUTE_TALLY_SIMULATOR,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_OVERVIEW,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_RECORDS,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_PERFORMANCE,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_SERVICES,
+            com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_INFORMATION,
             com.waqar.institute.navigation.AppDrawer.ROUTE_TERMS_AND_CONDITIONS
         )
         PortalRole.PARENT -> setOf(
@@ -857,6 +867,21 @@ private fun PortalShellBody(
                                 }
                                 com.waqar.institute.navigation.AppDrawer.ROUTE_TERMS_AND_CONDITIONS -> {
                                     com.waqar.institute.ui.legal.TermsAndConditionsScreen()
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_OVERVIEW -> {
+                                    com.waqar.institute.enterprise.ui.StudentAcademicOverviewHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_RECORDS -> {
+                                    com.waqar.institute.enterprise.ui.StudentAcademicRecordsHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_PERFORMANCE -> {
+                                    com.waqar.institute.enterprise.ui.StudentAcademicPerformanceHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_SERVICES -> {
+                                    com.waqar.institute.enterprise.ui.StudentServicesViewOnlyHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_STUDENT_INFORMATION -> {
+                                    com.waqar.institute.enterprise.ui.StudentInformationHub(state = state)
                                 }
                                 else -> AdminDashboardModule(
                                     state = state,

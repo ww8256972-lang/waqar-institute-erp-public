@@ -2301,6 +2301,62 @@ Static-only pass: no Gradle/emulator/adb/Frida locally. `node --check`, Python r
 - Slash commands: none.
 - Mutation testing tooling: not run; every new assertion was checked to fail if its guard were removed.
 
+---
+
+# 40-PHASE PROGRAM (RENUMBERED TO 40) — PHASE 31 OF 40 (2026-12-06): Enterprise zero-trust foundation & complete Student Portal (50 view-only functions)
+
+Program note: the remaining phases were renumbered to 40; CI/CD now occupies Phases 38–40. Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phases 38–40). Starting checkpoint: `51a20ea`.
+
+## File-by-File Table
+
+| # | File | Status | Purpose | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `app/src/main/java/com/waqar/institute/enterprise/EnterprisePortalModels.kt` | **ADDED** | `@Keep` stored records (`StudentDocumentRecord`, `StudentAcademicRecord`, `StudentServiceRecord`, `StudentInfoRecord`, `AcademicCalendarEvent`) with `toMap`/`fromMap`, plus pure summary models (`StudentOverviewSummary`, `SkillCompetencyItem`, `AcademicGapItem`, `AcademicPerformanceSummary`, `AcademicEligibilitySummary`, `AcademicTimelineEntry`) | New package only |
+| 2 | `.../enterprise/EnterprisePortalCalculators.kt` | **ADDED** | Pure, deterministic, NaN/div-zero-safe calculators: overview, subject progress, syllabus coverage, skill tiers, gap detection, performance summary, eligibility, attendance %, weighted completion, timeline | No existing code touched |
+| 3 | `.../enterprise/EnterprisePortalRepository.kt` | **ADDED** | Read-only owner-scoped queries (`whereEqualTo("ownerUid", uid).limit(50)`) for the 5 collections + Admin/Teacher write helpers (not exposed to Student) | New file |
+| 4 | `.../enterprise/EnterprisePortalViewModel.kt` | **ADDED** | `StateFlow` bound to uid + role, no write methods, instance/companion `clearAll()` (wired to sign-out) | New file |
+| 5 | `.../enterprise/ui/StudentReadOnlyEnterpriseScreens.kt` | **ADDED** | 5 native Compose hubs covering functions 1–50 with `EmptyStateCard`s and zero edit/submit/delete controls | New file |
+| 6 | `firestore.rules` | **UPGRADED** | Added `studentDocuments`, `studentAcademicRecords`, `studentServiceRecords`, `studentInfoRecords`, `academicCalendarEvents` with bounded lists and role-restricted writes | Additive; no existing collection changed |
+| 7 | `app/src/main/java/com/example/ui/portal/PortalShellScreen.kt` | **UPGRADED** | 5 drawer destinations for the Student role and 5 route branches | Only the STUDENT allowlist was extended |
+| 8 | `app/src/main/java/com/waqar/institute/navigation/AppDrawer.kt` | **UPGRADED** | 5 route constants + destinations | Existing destinations untouched |
+| 9 | `app/src/main/java/com/waqar/institute/security/BrahmastraUnifiedWiringOrchestrator.kt` | **UPGRADED** | `S0*` read-only routes recognized by the route policy | Existing Admin-only route rules unchanged |
+| 10 | `app/proguard-rules.pro` | **UPGRADED** | Keep rule for `EnterprisePortalModels**` | Existing rules untouched |
+| 11 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt` | **UPGRADED** | `signOut()` calls `EnterprisePortalViewModel.clearAll()` | No signature changed |
+
+## Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `51a20ea` |
+| No Gradle/kotlinc/adb/frida | PASS | Reads, greps, `git`, Python balance checks only |
+| Kotlin compile | NOT TESTED | Deferred to Phases 38–40 |
+| Emulator rules tests | NOT TESTED | Deferred to CI |
+| Kotlin per-line brace/paren balance (9 files) | PASS | depth 0 for every file |
+| `firestore.rules` balance | PASS | 188/188 braces, 1,243/1,243 parens |
+| Student write paths | PASS (static) | VM exposes none; repository writes are Admin/Teacher-only; rules restrict create/update/delete |
+| Owner-only read scoping | PASS (static) | `whereEqualTo("ownerUid", uid)` + `limit(50)` |
+| Bounded lists | PASS (static) | `isBoundedListQuery(50)` on every new list |
+| Zero dummy data | PASS (static) | empty defaults + `EmptyStateCard` |
+| Existing routes/collections/tests unchanged | PASS (static) | additive edits only |
+
+## Needs follow-up
+
+- **N1 (Medium):** the five new rule blocks are only provable in the emulator suite (Phases 38–40).
+- **N2 (Low):** the repository write helpers have no unit tests yet.
+- **N3 (Info):** exam results and attendance come from the existing role-scoped `InstituteUiState` rather than new queries.
+- **N4 (Info):** the `S0*` route policy is read-only for all roles; the drawer exposes the hubs only in the Student portal.
+- **N5 (Info):** the 50 functions share 5 hub screens with sub-cards (no per-function deep-link routes).
+- **N6 (Info):** the Teacher/Admin halves of the 180-function foundation arrive in Phases 32–36.
+- **N7 (Info):** execution is deferred to CI.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; read-only enforcement, ownership scoping and bounded queries reviewed manually.
+
+
 
 
 

@@ -465,7 +465,8 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
                     "M22_SECURITY", "M23_BACKUP", "M26_ADMIN_CONVERSION"
                 ) ->
                 setOf("ADMIN")
-            normalized == "M01_DASHBOARD" || normalized.startsWith("M0") || normalized.startsWith("M1") || normalized.startsWith("M2") ->
+            normalized == "M01_DASHBOARD" || normalized.startsWith("M0") || normalized.startsWith("M1") || normalized.startsWith("M2") ||
+                normalized.startsWith("S0") ->
                 setOf("ADMIN", "TEACHER", "STAFF", "STUDENT", "PARENT")
             else -> emptySet() // Fail closed for unrecognized routes without explicit policy
         }

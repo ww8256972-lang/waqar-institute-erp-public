@@ -162,3 +162,6 @@
 -keep class kotlinx.collections.immutable.** { *; }
 -dontwarn kotlinx.collections.immutable.**
 -keep class com.example.data.local.CachedStudentFtsEntity { *; }
+
+# 11. Enterprise Student Portal Firestore models (@Keep + toMap/fromMap reflection-safe)
+-keep class com.waqar.institute.enterprise.EnterprisePortalModels** { *; }

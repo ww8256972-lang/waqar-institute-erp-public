@@ -1296,6 +1296,69 @@ service cloud.firestore {
       allow create, update, delete: if false; // server-only
     }
 
+    // ===============================================================
+    // [ENTERPRISE STUDENT PORTAL] Read-only student hubs (50 view-only functions).
+    // Students NEVER write these collections; Admin/Teacher manage them.
+    // Every list is bounded by isBoundedListQuery(50) (Phase 30 helper).
+    // ===============================================================
+    match /studentDocuments/{docId} {
+      allow get: if isStaffOrAdmin() || (isSignedIn() && (
+        resource.data.get('ownerUid', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+      ));
+      allow list: if (isStaffOrAdmin() || (isSignedIn() && (
+        resource.data.get('ownerUid', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+      ))) && isBoundedListQuery(50);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /studentAcademicRecords/{docId} {
+      allow get: if isStaffOrAdmin() || (isSignedIn() && (
+        resource.data.get('ownerUid', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+      ));
+      allow list: if (isStaffOrAdmin() || (isSignedIn() && (
+        resource.data.get('ownerUid', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+      ))) && isBoundedListQuery(50);
+      allow create, update: if isStaffOrAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /studentServiceRecords/{docId} {
+      allow get: if isAdmin() || (isSignedIn() && (
+        resource.data.get('ownerUid', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+      ));
+      allow list: if (isAdmin() || (isSignedIn() && (
+        resource.data.get('ownerUid', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+      ))) && isBoundedListQuery(50);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /studentInfoRecords/{docId} {
+      allow get: if isStaffOrAdmin() || (isSignedIn() && (
+        resource.data.get('ownerUid', '') == request.auth.uid ||
+        resource.data.get('isPublicRecognition', false) == true ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+      ));
+      allow list: if (isStaffOrAdmin() || (isSignedIn() && (
+        resource.data.get('ownerUid', '') == request.auth.uid ||
+        resource.data.get('isPublicRecognition', false) == true ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+      ))) && isBoundedListQuery(50);
+      allow create, update: if isStaffOrAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /academicCalendarEvents/{docId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && isBoundedListQuery(50);
+      allow create, update, delete: if isAdmin();
+    }
+
     // Explicit global default-deny catch-all (defense-in-depth; Firestore denies by default).
     match /{document=**} {
       allow read, write: if false;
