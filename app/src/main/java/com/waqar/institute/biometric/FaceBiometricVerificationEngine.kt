@@ -181,7 +181,7 @@ object FaceBiometricVerificationEngine {
                 put("photoUri", photoDataUri.take(48000))
                 put("enrolledByAdminUid", enrolledByAdminUid.ifBlank { "admin_root" })
                 if (embedding != null) {
-                    put("faceEmbedding", embedding.map { it.toDouble() })
+                    // Biometric template goes to /teacherBiometricVault below, never to the directory doc.
                     put("biometricEnrolledAt", System.currentTimeMillis())
                 }
             }
@@ -199,6 +199,21 @@ object FaceBiometricVerificationEngine {
                     kotlinx.coroutines.withTimeout(FIRESTORE_LOOKUP_TIMEOUT_MS) {
                         firestore.collection("teachers").document(key).set(
                             payload + ("id" to key),
+                            SetOptions.merge()
+                        ).await()
+                    }
+                }
+            }
+            // Restricted biometric vault: admin or the owning teacher only.
+            if (embedding != null) {
+                runCatching {
+                    kotlinx.coroutines.withTimeout(FIRESTORE_LOOKUP_TIMEOUT_MS) {
+                        firestore.collection("teacherBiometricVault").document(primaryKey).set(
+                            mapOf(
+                                "teacherId" to primaryKey,
+                                "faceEmbedding" to embedding.map { it.toDouble() },
+                                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                            ),
                             SetOptions.merge()
                         ).await()
                     }
@@ -388,11 +403,20 @@ object FaceBiometricVerificationEngine {
                 null
             }
 
-            if (doc == null || !doc.exists()) continue
-
+            // Dedicated biometric vault first (admin or owning teacher only), then legacy field.
+            val vaultSnap = runCatching {
+                withContext(Dispatchers.IO) {
+                    kotlinx.coroutines.withTimeout(FIRESTORE_LOOKUP_TIMEOUT_MS) {
+                        firestore.collection("teacherBiometricVault").document(key)
+                            .get(com.google.firebase.firestore.Source.SERVER).await()
+                    }
+                }
+            }.getOrNull()
             @Suppress("UNCHECKED_CAST")
-            val storedEmbeddingList = doc.get("faceEmbedding") as? List<*>
-            if (storedEmbeddingList != null) {
+            val vaultEmbeddingList = vaultSnap?.get("faceEmbedding") as? List<*>
+            @Suppress("UNCHECKED_CAST")
+            val legacyEmbeddingList = if (doc != null && doc.exists()) doc.get("faceEmbedding") as? List<*> else null
+            for (storedEmbeddingList in listOfNotNull(vaultEmbeddingList, legacyEmbeddingList)) {
                 val parsed = storedEmbeddingList.mapNotNull { (it as? Number)?.toFloat() }
                 val vec = parsed.toFloatArray()
                 if (parsed.size == storedEmbeddingList.size && isValidEmbeddingVector(vec)) {
@@ -402,6 +426,8 @@ object FaceBiometricVerificationEngine {
                     encounteredCorruptedReason = "Enrolled biometric signature for '$key' is corrupted or invalid."
                 }
             }
+
+            if (doc == null || !doc.exists()) continue
 
             val remotePhotoUri = doc.getString("photoUri").orEmpty()
             if (remotePhotoUri.isNotBlank()) {
@@ -702,7 +728,6 @@ object FaceBiometricVerificationEngine {
                     "id" to primaryKey,
                     "name" to teacherName,
                     "enrolledByAdminUid" to "admin_live_enrollment_$primaryKey",
-                    "faceEmbedding" to liveEmbedding.map { it.toDouble() },
                     "biometricEnrolled" to true,
                     "biometricEnrolledAt" to System.currentTimeMillis()
                 )
@@ -720,6 +745,18 @@ object FaceBiometricVerificationEngine {
                                 SetOptions.merge()
                             ).await()
                         }
+                    }
+                }
+                runCatching {
+                    kotlinx.coroutines.withTimeout(FIRESTORE_LOOKUP_TIMEOUT_MS) {
+                        firestore.collection("teacherBiometricVault").document(primaryKey).set(
+                            mapOf(
+                                "teacherId" to primaryKey,
+                                "faceEmbedding" to liveEmbedding.map { it.toDouble() },
+                                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                            ),
+                            SetOptions.merge()
+                        ).await()
                     }
                 }
             }

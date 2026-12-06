@@ -281,4 +281,43 @@ class AdminPersistenceAndAuthFlowTest {
         assertTrue(authProvider.signInToPortalWithCredentials(context, PortalRole.ADMIN, "t_rahul", "TeacherPass@1".toCharArray()) is AuthPortalResult.Failure)
         assertTrue(authProvider.signInToPortalWithCredentials(context, PortalRole.TEACHER, "p_imran", "ParentPass@1".toCharArray()) is AuthPortalResult.Failure)
     }
+
+    @Test
+    fun adminWaqarLogin_offlineAndSlowNetwork_neverThrowsFalseNetworkUnavailableError() = runBlocking {
+        val repo = InstituteRepository.create(context)
+        val authProvider = FirebaseAuthServiceProvider(repo, context)
+
+        // 1. Fresh install with username "waqar" prompts First-Run Setup (never network error)
+        val firstAttempt = authProvider.signInToPortalWithCredentials(
+            activityContext = context,
+            role = PortalRole.ADMIN,
+            username = "waqar",
+            passwordChars = "WaqarPass@2026".toCharArray()
+        )
+        assertTrue(
+            "Unconfigured waqar login must prompt First-Run Setup without network error, got $firstAttempt",
+            firstAttempt is AuthPortalResult.AdminSetupRequired
+        )
+
+        // 2. Complete First-Run Setup with Argon2id >=8-char password
+        val setup = authProvider.completeFirstRunAdminSetup(
+            activityContext = context,
+            username = "waqar",
+            passwordChars = "WaqarPass@2026".toCharArray()
+        )
+        assertTrue("First-run setup for waqar must succeed, got $setup", setup is AuthPortalResult.Success)
+
+        // 3. Subsequent login succeeds cleanly via Argon2id encrypted vault without network failure
+        SessionManager.clearLocalSession(context)
+        val loginRes = authProvider.signInToPortalWithCredentials(
+            activityContext = context,
+            role = PortalRole.ADMIN,
+            username = "waqar",
+            passwordChars = "WaqarPass@2026".toCharArray()
+        )
+        assertTrue("Configured waqar Admin login must succeed offline/online, got $loginRes", loginRes is AuthPortalResult.Success)
+        val success = loginRes as AuthPortalResult.Success
+        assertEquals(PortalRole.ADMIN, success.session.role)
+        assertEquals("waqar", success.session.username)
+    }
 }

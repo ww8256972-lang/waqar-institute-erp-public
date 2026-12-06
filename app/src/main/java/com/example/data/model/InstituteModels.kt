@@ -64,7 +64,8 @@ data class UserProfile(
             "username" to username,
             "phone" to phone,
             "mfaEnabled" to mfaEnabled,
-            "totpSecret" to totpSecret,
+            // SECURITY: TOTP seeds are never persisted in /users. They live in /mfaSecrets/{uid}
+            // (owner-only). `totpSecret` is kept on the model only to read legacy documents.
             "linkedEntityId" to linkedEntityId,
             "isStudent" to (isStudent || "student" in roles),
             "isTeacher" to (isTeacher || "teacher" in roles),
@@ -484,6 +485,18 @@ data class ExamRecord(
         "createdAt" to createdAt
     )
 }
+
+/**
+ * Staff-only question paper document (`/examPapers/{examId}`). Kept out of the
+ * student-readable `exams` document so `questionsJson` can never leak to students.
+ */
+data class ExamPaperRecord(
+    val examId: String = "",
+    val questionsJson: String = "[]",
+    val ownerUid: String = "",
+    val createdAt: Timestamp = Timestamp.now(),
+    val updatedAt: Timestamp = Timestamp.now()
+)
 
 data class ExamResult(
     val id: String = "",

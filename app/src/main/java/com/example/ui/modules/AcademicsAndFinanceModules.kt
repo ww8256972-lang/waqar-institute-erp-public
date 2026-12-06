@@ -1269,10 +1269,14 @@ fun AttendanceModuleScreen(
                         }
                         if (targetStudent != null) {
                             scope.launch {
+                                var geoLat: Double? = null
+                                var geoLng: Double? = null
                                 val geoOk = if (geofenceVerified || isAdmin) true else {
                                     when (val geo = AntiProxyAttendanceManager.verifyStudentCampusGeofence(context)) {
                                         is GeofenceVerificationResult.VerifiedInsideCampus -> {
                                             geofenceVerified = true
+                                            geoLat = geo.latitude
+                                            geoLng = geo.longitude
                                             geofenceStatusText = "✓ Campus Geofence Verified (${geo.distanceMeters.toInt()}m)"
                                             true
                                         }
@@ -1291,15 +1295,20 @@ fun AttendanceModuleScreen(
                                     }
                                 }
                                 if (geoOk) {
-                                    viewModel.markAttendance(
-                                        targetType = "STUDENT",
-                                        targetId = targetStudent.id,
-                                        targetName = targetStudent.fullName,
-                                        batchName = targetStudent.batchName.ifBlank { activeBatchName },
-                                        status = "PRESENT",
-                                        method = "QR_SCAN",
-                                        remarks = "CameraX ML Kit Verified Rolling HMAC QR ($verifiedBatchId)"
-                                    )
+                                    if (state.activePortalRole == PortalRole.STUDENT) {
+                                        // Server-authoritative QR verification; rules block direct student writes.
+                                        viewModel.markQrAttendanceViaServer(rawScanned, geoLat, geoLng)
+                                    } else {
+                                        viewModel.markAttendance(
+                                            targetType = "STUDENT",
+                                            targetId = targetStudent.id,
+                                            targetName = targetStudent.fullName,
+                                            batchName = targetStudent.batchName.ifBlank { activeBatchName },
+                                            status = "PRESENT",
+                                            method = "QR_SCAN",
+                                            remarks = "CameraX ML Kit Verified Rolling HMAC QR ($verifiedBatchId)"
+                                        )
+                                    }
                                     showQrScanDialog = false
                                 }
                             }

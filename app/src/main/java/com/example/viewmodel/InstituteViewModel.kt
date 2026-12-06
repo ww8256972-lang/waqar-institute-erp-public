@@ -1126,6 +1126,18 @@ class InstituteViewModel(
 
                 com.waqar.institute.biometric.TeacherBiometricGateManager.clearLoginVerificationOnAuthChange()
                 prefsManager.setSelectedPortalRole(resolvedRole)
+                // Hydrate the owner-only MFA seed and migrate any legacy /users.totpSecret
+                // out of the staff-readable profile document BEFORE the MFA gate can show.
+                runCatching {
+                    val dedicated = repository.getMfaSecret(profile.uid)
+                    val legacy = profile.totpSecret.takeIf { it.isNotBlank() }
+                    mfaSecretCache = dedicated?.takeIf { it.isNotBlank() } ?: legacy.orEmpty()
+                    if (dedicated.isNullOrBlank() && !legacy.isNullOrBlank()) {
+                        repository.saveMfaSecret(profile.uid, legacy)
+                        repository.saveUserProfile(profile.copy(totpSecret = ""))
+                    }
+                }
+
                 _uiState.update {
                     it.copy(
                         userProfile = profile,
@@ -1417,6 +1429,10 @@ class InstituteViewModel(
         }
     }
 
+    /** In-memory only MFA seed, hydrated from /mfaSecrets/{uid}. Never persisted in UI state. */
+    @Volatile
+    private var mfaSecretCache: String = ""
+
     fun verifyTotpMfa(code: String): Boolean {
         val actorKey = _uiState.value.userProfile?.uid ?: _uiState.value.userProfile?.username ?: "mfa_default"
         val rateDecision = com.example.security.EnterpriseRateLimiter.checkAndConsume(
@@ -1431,7 +1447,11 @@ class InstituteViewModel(
         }
         // FAIL CLOSED: no predictable fallback secret. A missing/blank MFA secret rejects
         // verification and forces proper MFA enrollment/provisioning.
-        val secret = _uiState.value.userProfile?.totpSecret?.takeIf { it.isNotBlank() }
+        val secret = (mfaSecretCache.takeIf { it.isNotBlank() }
+            ?: _uiState.value.userProfile?.totpSecret.orEmpty())
+            .takeIf {
+                it.isNotBlank() && !com.example.security.Rfc6238TotpValidator.isKnownPlaceholderSecret(it)
+            }
         if (secret == null) {
             recordAudit("MFA_NOT_PROVISIONED", "M01_AUTH", actorKey, "CRITICAL", "TOTP secret missing or blank; MFA enrollment required before verification")
             postMessage("MFA is not provisioned. Enroll a TOTP authenticator before verifying.")
@@ -1456,12 +1476,17 @@ class InstituteViewModel(
     fun toggleMfaEnrollment(enabled: Boolean) {
         val profile = _uiState.value.userProfile ?: return
         viewModelScope.launch {
-            val newSecret = if (enabled && (profile.totpSecret.isBlank() || profile.totpSecret == "WCI2026TOTP")) {
+            val currentSecret = mfaSecretCache.takeIf { it.isNotBlank() } ?: profile.totpSecret
+            val newSecret = if (enabled && (currentSecret.isBlank() ||
+                    com.example.security.Rfc6238TotpValidator.isKnownPlaceholderSecret(currentSecret))) {
                 com.example.security.Rfc6238TotpValidator.generateBase32Secret()
             } else {
-                profile.totpSecret
+                currentSecret
             }
-            val updated = profile.copy(mfaEnabled = enabled, totpSecret = newSecret)
+            mfaSecretCache = newSecret
+            // Seed goes to the owner-only vault; /users only keeps the boolean flag.
+            runCatching { repository.saveMfaSecret(profile.uid, newSecret) }
+            val updated = profile.copy(mfaEnabled = enabled, totpSecret = "")
             runCatching { repository.saveUserProfile(updated) }
             _uiState.update { it.copy(userProfile = updated) }
             recordAudit("TOGGLE_MFA", "M01_AUTH", profile.uid, "INFO", "TOTP 2FA set to $enabled")
@@ -2187,6 +2212,33 @@ class InstituteViewModel(
                 postMessage("Marked ${record.targetName} as ${record.status}")
             }.onFailure {
                 postMessage("Saved ${record.targetName} to Offline Attendance Queue (will auto-sync)")
+            }
+        }
+    }
+
+    /**
+     * Student QR attendance: the server verifies the rolling HMAC token, identity, batch and
+     * anti-replay. Direct student writes to /attendance are denied by firestore.rules.
+     */
+    fun markQrAttendanceViaServer(
+        rawQrPayload: String,
+        latitude: Double? = null,
+        longitude: Double? = null
+    ) {
+        if (!ensureActiveSessionOrSignOut()) return
+        viewModelScope.launch {
+            runCatching {
+                com.example.security.QrAttendanceClient.mark(rawQrPayload, latitude, longitude)
+            }.onSuccess { outcome ->
+                val msg = if (outcome.alreadyMarked) {
+                    "Attendance already marked today (${outcome.status})"
+                } else {
+                    "QR Attendance verified & marked ${outcome.status}"
+                }
+                postMessage(msg)
+                recordAudit("QR_ATTENDANCE_VERIFIED", "M07_ATTENDANCE", outcome.attendanceId, "INFO", msg)
+            }.onFailure {
+                postMessage("QR attendance rejected: ${it.localizedMessage ?: "server verification failed"}")
             }
         }
     }

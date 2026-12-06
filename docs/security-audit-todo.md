@@ -1,0 +1,197 @@
+# Security Audit TODO — Waqar Institute ERP Secure
+
+Goal: review every security surface with its real logic, attack it with tests, fix what breaks, re-test until green.
+Rule: no unverified PASS. Every item gets evidence (file:line, test output) or stays FAIL/NOT TESTED.
+
+## Test runtimes available
+- [ ] Node: `node --test functions/test/security_adversarial.test.js`
+- [ ] Node: mcp-orchestrator tests (pnpm)
+- [ ] Firestore rules: firebase emulator + rules unit tests (firebase CLI + Java present)
+- [ ] Kotlin: `./gradlew :security:testDebugUnitTest` / `:app:testDebugUnitTest` (Gradle cache present)
+- [ ] Native C++: compile `app/src/main/cpp/tests/*` with clang++ if available
+- [ ] Authz: OpenFGA model test (needs docker/openfga CLI)
+
+## A. Firestore rules (firestore.rules, 1124 lines)
+- [ ] A1 Role/admin helpers: `isBootstrappedAdminEmail`, `isAdmin`, `role()` token trust, `currentUserRole`
+- [ ] A2 `users` create/update: role escalation, unknown fields, linkedEntityId tamper
+- [ ] A3 `portalCredentials`: admin-only read/write, hash exposure
+- [ ] A4 Marks/attendance/fees: student/teacher/parent cross-account writes
+- [ ] A5 Exams/questions/answers: answer leakage, grading tamper
+- [ ] A6 Tenant/collection wildcard: default-deny, list abuse, cost limits
+- [ ] A7 Field validators: type/size/range/time checks, unknown keys (`hasOnly`)
+- [ ] A8 Rule attack tests on emulator (student/teacher/parent/admin personas)
+- [ ] A9 Fix what breaks + rerun
+
+## B. Cloud Functions (functions/index.js, 2763 lines)
+- [ ] B1 Auth: `verifyIdToken`, role resolution, admin checks on every handler
+- [ ] B2 Rate limiting: transaction, fallback buckets, key collisions, fail-open
+- [ ] B3 Input validation: unknown fields, length, type, injection
+- [ ] B4 AI tutor: prompt injection, secret leakage, cost abuse
+- [ ] B5 Exam session + grading: server-authoritative, HMAC, replay
+- [ ] B6 Audit chain seal/verify: hash chain forgery, truncation
+- [ ] B7 Registration number: callable envelope, uniqueness, race
+- [ ] B8 Custom token issue: credential verification, user enumeration, brute force
+- [ ] B9 Adversarial tests + fixes
+
+## C. Security module (security/src/main/kotlin)
+- [ ] C1 DpopSigner: nonce/replay, alg confusion, key binding
+- [ ] C2 SessionManager: expiry, revocation, race, storage
+- [ ] C3 SecureHttp: pinning, hostname verification, redirects, header leakage
+- [ ] C4 AuthzClient: fail-closed, caching, token parse
+- [ ] C5 SecureEnvelope / HybridKem (shared-crypto): KEM/KDF correctness, tamper detection, key reuse
+- [ ] C6 DeviceKeyManager: StrongBox fallback, key attestation, alias collisions
+- [ ] C7 IntegrityProvider: fail-open paths
+- [ ] C8 Tests + fixes
+
+## D. App security classes (app/src/main/java)
+- [ ] D1 AdminEncryptedCredentialStore + Argon2CredentialHasher (defaults, salt, timing)
+- [ ] D2 Rfc6238TotpValidator (window, replay, secret handling)
+- [ ] D3 EnterpriseInputUploadValidator (polyglot, MIME/magic parity, zip bomb, path traversal)
+- [ ] D4 TinkMaterialVault + StrongBoxKeymasterVault + SecurityVault (key storage)
+- [ ] D5 SessionFingerprintManager / ConcurrentSessionManager
+- [ ] D6 EnterpriseRateLimiter (client-only limits, reset bypass)
+- [ ] D7 RequireAccess / PreExamSecurityGate (role gate bypass)
+- [ ] D8 NetworkSecurityGuard / CertificatePinnedHttpClient / CertificatePinningClient
+- [ ] D9 SignedDirectApkUpdateVerifier / GitHubOtaUpdater (downgrade, signature)
+- [ ] D10 AntiOverlayShield, ExamDisplayAndKioskShield, ActiveExamAntiCheatGuard
+- [ ] D11 AntiProxyAttendanceManager, TeacherGpsGeofenceVerifier
+- [ ] D12 ZeroTrustAttestationEngine / PlayIntegrityEnforcer / DeviceRevocationGuard
+- [ ] D13 Ed25519DocumentSigner, HardwareDpopRequestSigner, ServerAuditHashChainClient
+- [ ] D14 ZkpSchnorrAuth, ShamirMemoryVault, LorenzChaosCipher (custom crypto!)
+- [ ] D15 WebView/deep links/exported intent/file provider/backup rules
+- [ ] D16 Native C++ security (FridaShieldDetector, NativeMemoryVaultGuard, cosine matcher, VM)
+- [ ] D17 App tests + fixes
+
+## E. MCP orchestrator (mcp-orchestrator/src)
+- [ ] E1 secrets.ts redaction/leak paths
+- [ ] E2 policy.ts allow/deny bypass
+- [ ] E3 ServerRegistry / Orchestrator authorization
+- [ ] E4 audit.ts tamper/truncation
+- [ ] E5 Tests + fixes
+
+## F. Storage rules
+- [ ] F1 storage.rules deny-by-default + firebase.json block
+- [ ] F2 Upload paths inventory (is Storage actually used?)
+- [ ] F3 Tests/verification
+
+## G. Authz model (authz/model.fga)
+- [ ] G1 Relations, inheritance, tenant isolation
+- [ ] G2 Seeded tuples least privilege
+- [ ] G3 model test (if tool available)
+
+## H. Secrets / config / CI
+- [ ] H1 Secret scan tracked files + history (no value printed)
+- [ ] H2 .gitignore secret patterns
+- [ ] H3 .env.example / security.properties / google-services client keys
+- [ ] H4 GitHub workflows: token permissions, pull_request_target, script injection
+- [ ] H5 network_security_config pins correctness (could pinning break legit hosts?)
+- [ ] H6 opencode.json / mcp config secrets
+
+## I. Dependencies
+- [ ] I1 functions npm audit + lockfile integrity
+- [ ] I2 Gradle dependencies (libs.versions.toml) + plugins
+- [ ] I3 mcp-orchestrator pnpm audit
+
+## J. Final verification
+- [ ] J1 All available test suites run (Pass/Fail/Not tested with evidence)
+- [ ] J2 No regressions: existing tests still pass
+- [ ] J3 Report: fixed findings + remaining risks
+
+## Log
+(append results here as items complete: PASS/FAIL with evidence)
+
+---
+
+# PHASE 1 COMPLETION (2026-12-06) — Exam Security, Role Isolation, Secret Audit
+
+**Boundary:** static review + in-place hardening only. No production deploy, no live write-probes, no active Firebase attacks, no Gradle/NDK build on the 3.5 GB phone. Working tree already had uncommitted changes from another agent; they were preserved.
+
+## Fixed
+
+### T1 — Exam self-grading loop closed
+- `firestore.rules` `/examResults`: the one-time student/parent create path and the staff update path were removed. Reads stay owner/linked-parent/staff. Writes are now Admin-only in rules (the `gradeExamSubmission` Admin SDK write bypasses rules); the Admin manual marksheet screen is the only trusted client write and is schema-validated.
+- `firestore.rules` `/examMarks`: new `isValidExamMarkEntry` (`hasAll`/`hasOnly`, type/range/length checks) applied to create/update; students and parents remain read-only.
+- `firestore.rules` `/examSessions`: client write narrowed from staff/admin to admin only (server functions write via Admin SDK).
+- `functions/index.js`: paper JSON delivered to students is stripped of `correctOptionIndex`/`correctAnswer`/`answerKey` by `stripCorrectOptionIndex` (fail-closed to `"[]"` on malformed JSON).
+- `ExamRepository.kt`: deleted the legacy client-grading `submitStudentExamResult`; `submitSanitizedExamResult` no longer persists locally when the server did not grade; `ExamSubmissionSyncWorker` no longer writes results from the device.
+- `ExamViewModel.kt`: removed the client-graded submit branch; a non-server outcome now keeps the exam open, re-arms kiosk + watchdog and shows an error instead of marking the attempt submitted.
+
+### T2 — Exam paper / questionsJson confidentiality
+- `firestore.rules` `/exams`: staff-only for full documents. Non-staff may read only metadata documents that contain no `questionsJson`, are not `DRAFT` and are not `published == false`.
+- `firestore.rules` `/examPapers/{examId}`: new staff-only collection for question papers (`isValidExamPaperPayload`).
+- `InstituteRepository.saveExam`: writes exam metadata without `questionsJson` and the paper to `/examPapers` in one batch.
+- `InstituteRepository.observeExams`: merges staff-readable papers in memory; a denied paper listener degrades to an empty list so students still receive exam metadata.
+- `functions/index.js` `startExamSession`: now 404s unknown exams, enforces publication state, start/deadline time window and batch eligibility for non-staff, and returns the paper (`questionsJson`) only inside the authenticated session response.
+
+### T3 — Role isolation
+- `startExamSession` and `gradeExamSubmission` reject parent accounts (`resolveAuthoritativeRole`), so parents can only read linked results.
+- Exam results/sessions reads remain owner, linked parent or staff; server grading derives `studentId` from `decoded.uid` only.
+
+### T4 — Secret audit
+- `android-pt/scripts/find-secrets.sh` on `app/src/main`: 0 critical, 0 high; 14 medium username-pattern matches and 1 low Google OAuth **public client ID** reviewed as non-secrets.
+- Same scan on `functions/`, `security/`, `mcp-orchestrator/src`, rules and gradle config: 4 high false positives (a test bearer literal and DPoP JWT field names), no live secret.
+- `opencode.json` Paperclip values are local-dev placeholders; `firestore-debug.log` and `opencode.json.bak` are untracked and contain no token/password patterns.
+- `"WCI2026TOTP"` literal removed from `InstituteViewModel`; it is now rejected centrally by `Rfc6238TotpValidator.isKnownPlaceholderSecret` (MFA verification fails closed and enrollment regenerates the secret).
+
+## Verification
+- `node --check functions/index.js` → PASS.
+- `git diff --check` → PASS.
+- Brace/paren balance on every edited Kotlin/rules file → PASS (approximate check; no Kotlin compiler in this environment).
+- `node --test functions/test/security_adversarial.test.js` → **FAIL (environment)**: 1 pass / 25 fail because `functions/node_modules/firebase-functions` is incomplete (`Cannot find module 'firebase-functions/v2/https'`), so `_pure` never loads. Re-run after `npm ci`.
+- `firestore.test.js` updated for the closed loophole (test 11 now expects denial) but the emulator suite was NOT run here.
+- Kotlin compilation, Gradle unit tests, Firebase emulator rules tests and CI are **NOT VERIFIED** in this environment.
+
+## Deferred to Phase 2/3
+- Legacy exam documents that still carry `questionsJson` must be re-saved by staff (or migrated) before students can see them again under the new rule.
+- Parent/student exam metadata is not batch-scoped yet (all signed-in non-staff can list metadata).
+- `/users.totpSecret` and `/teachers.faceEmbedding` are still readable by staff roles; move to admin-only/encrypted stores.
+- `assertDeviceNotRevoked` and DPoP key lookup still fail open on Firestore errors.
+- App Check remains best-effort on most endpoints (sideload design).
+- Full gitleaks history + APK/AAB scan, Gradle dependency audit, emulator rules/load tests, custom-crypto review.
+
+---
+
+# PHASE 2 COMPLETION (2026-12-06) — MFA Isolation, Biometric Privacy, QR Attendance, UPI UTR
+
+**Boundary:** static review + in-place hardening. No production deploy, no live write-probes, no emulator, no Gradle/NDK build on this phone. All Phase 1 and pre-existing uncommitted changes preserved.
+
+## T1 — MFA TOTP seed isolation (`users.totpSecret` → `mfaSecrets/{uid}`)
+- `firestore.rules`: new `/mfaSecrets/{uid}` block — `get` owner or Admin, `list` Admin only, create/update owner-only with `isValidMfaSecretDoc` (`hasAll`/`hasOnly`, `uid == request.auth.uid`, seed 0..128, timestamp window). `/users` validator no longer requires `totpSecret` and rejects any client write with a non-empty seed (legacy value must be cleared).
+- `UserProfile.toMap()` no longer serializes `totpSecret`; the model field remains only for legacy reads.
+- `InstituteRepository`: `getMfaSecret(uid)` / `saveMfaSecret(uid, secret)`.
+- `InstituteViewModel`: in-memory-only `mfaSecretCache`, hydrated from `/mfaSecrets` and migrated from any legacy `/users.totpSecret` (then the legacy field is cleared). Verification and enrollment use the vault; enrollment leaves only `mfaEnabled` in `/users`.
+- `functions/index.js`: admin rotation no longer copies `existingUserData.totpSecret` back into `/users`.
+
+## T2 — Biometric template isolation (`teachers.faceEmbedding` → `teacherBiometricVault/{teacherId}`)
+- `firestore.rules`: `/teachers` writes can no longer carry `faceEmbedding`; new `/teacherBiometricVault/{teacherId}` is readable/writable only by Admin, the owning teacher (`request.auth.uid == teacherId`) or a linked verified teacher entity (`linkedEntityId() == teacherId`), with `isValidTeacherBiometricDoc` schema validation. `list` is Admin-only.
+- `FaceBiometricVerificationEngine`: enrollment and live-enrollment write the embedding to the vault instead of the directory doc; verification reads the vault first and falls back to the legacy field. Liveness checks and `MobileFaceNetCosineMatcher` are unchanged.
+
+## T3 — QR attendance self-marking closed
+- `functions/index.js`: new `markQrAttendance` (`onRequest`, asia-east1, `maxInstances: 20`) — Bearer ID token, `resolveAuthoritativeRole(decoded) == 'student'`, server rate limit, HMAC-SHA256 verification of the 15s rolling `WCI-QR|batch|window|nonce|sig` token (`ATTENDANCE_QR_HMAC_KEY`), current/previous window only, student identity from `decoded.uid` + linked student profile, batch match, optional campus geofence (haversine), and an atomic `attendance` write with deterministic per-day id (anti-replay). Direct student writes are gone.
+- `firestore.rules` `/attendance`: students/parents read-only; `create, update` require `isStaffOrAdmin()` + `isValidAttendanceRecord`.
+- Kotlin: new `QrAttendanceClient`; `InstituteViewModel.markQrAttendanceViaServer`; the student camera-QR path now calls the function, the staff manual path keeps direct writes.
+
+## T4 — UPI UTR double-spend lock + enumeration
+- `firestore.rules` `/used_utr_locks`: `get` limited to the claim owner/Admin; `create` for non-admin requires `existsAfter`/`getAfter` binding to the matching `upi_transactions` doc (same batch, `PENDING_APPROVAL`, same UTR/student/amount); `update` stays false.
+- `firestore.rules` `/upi_transactions`: `PENDING_APPROVAL` create/update now requires the same atomically bound UTR lock; `VERIFIED_PAID` remains Admin-only; `amount_paise`, `tr_ref`, `intent_hash`, `timestamp`, `signal_nonce`, `expires_at_ms`, `payment_type` stay immutable for students.
+- `ZeroFeeUpiPaymentEngine`: lock + payment are committed in one `WriteBatch`; a rejected batch now fails the FSM (`SERVER_UTR_CLAIM_REJECTED`) instead of silently claiming success.
+- `registrationNumbers` reads are now Admin-only (no client flow reads them). `revoked_devices` `get` intentionally stays available to signed-in users because `DeviceRevocationGuard` must check its own fingerprint and rules cannot see the local fingerprint; writes stay Admin-only.
+
+## T5 — Phase 1 follow-up
+- `startExamSession` already prefers `/examPapers/{examId}` and falls back to a legacy `exams.questionsJson`, always stripping `correctOptionIndex` for non-staff (implemented in Phase 1, re-verified).
+- `firestore.rules` `/exams` metadata reads now batch-scope: when the exam defines `batchId` and the caller's linked student profile has a `batchId`, they must match.
+- `firestore.test.js` updated: student `examResults` self-grade now expects denial; UTR lock test uses one atomic batch; new test 13 covers `mfaSecrets`, biometric vault, attendance and registration-number isolation.
+
+## Verification
+- `node --check functions/index.js` → PASS.
+- `git diff --check` → PASS.
+- Brace/paren balance on every edited Kotlin/rules/JS file → PASS (approximate; `kotlinc` unavailable).
+- `firestore.test.js` emulator suite → **NOT RUN** (heavy emulator forbidden on this device).
+- Kotlin compilation, Gradle unit tests, CI → **NOT VERIFIED** in this environment.
+- `functions/test/security_adversarial.test.js` still blocked by the incomplete `firebase-functions` install (Phase 3: `npm ci` + CI).
+
+## Remaining for Phase 3
+- Run `npm ci`, the Node adversarial suite, Firestore emulator rules tests, Gradle unit tests and CI; fix any red results.
+- Deploy-order note: functions (`markQrAttendance`, `startExamSession` paper delivery) and rules must ship together; `ATTENDANCE_QR_HMAC_KEY` must be provisioned identically on server and teacher devices.
+- Legacy `exams.questionsJson` documents need re-saving by staff; legacy `teachers.faceEmbedding` migrates on next verification; legacy `users.totpSecret` migrates on next login.
+- `revoked_devices` get stays signed-in-readable by design (documented above).

@@ -140,18 +140,45 @@ class ExamViewModel(
             serverHardDeadlineAtMs = 0L
         )
 
-        // Layer 2 — Request authoritative server exam session nonce & hard deadline
+        // Layer 2 — Request the authoritative server exam session, paper, nonce & hard deadline.
+        // The paper is delivered by the server after time-window/batch validation; the answer
+        // key is stripped server-side. A local timer is never treated as authoritative.
         viewModelScope.launch {
             val sessionInfo = examRepository.startAuthoritativeExamSession(
                 examId = exam.id,
                 durationSeconds = exam.effectiveDurationSeconds.coerceAtLeast(10)
             )
-            if (_examState.value.exam?.id == exam.id && !_examState.value.isSubmitted) {
+            if (_examState.value.exam?.id != exam.id || _examState.value.isSubmitted) return@launch
+            if (!sessionInfo.isAuthoritativeServerSession) {
                 _examState.value = _examState.value.copy(
-                    activeSessionNonce = sessionInfo.sessionNonce,
-                    serverHardDeadlineAtMs = sessionInfo.hardDeadlineAtMs
+                    securityAlertBanner = "AUTHORITATIVE EXAM SERVER UNAVAILABLE: secure exam cannot start. Reconnect and try again."
                 )
+                return@launch
             }
+            val serverExam = if (sessionInfo.questionsJson.isNotBlank()) {
+                exam.copy(questionsJson = sessionInfo.questionsJson)
+            } else {
+                exam
+            }
+            val serverPaper = examRepository.prepareSanitizedPaperForExam(studentId = studentId, exam = serverExam)
+            if (serverPaper.isEmpty()) {
+                _examState.value = _examState.value.copy(
+                    securityAlertBanner = "EXAM PAPER UNAVAILABLE: the server did not deliver a valid paper."
+                )
+                return@launch
+            }
+            val cached = examRepository.getCachedAnswers(
+                examId = exam.id,
+                studentId = studentId,
+                questionIds = serverPaper.map { it.id }
+            )
+            _examState.value = _examState.value.copy(
+                exam = serverExam,
+                sanitizedQuestions = serverPaper,
+                selectedAnswers = cached,
+                activeSessionNonce = sessionInfo.sessionNonce,
+                serverHardDeadlineAtMs = sessionInfo.hardDeadlineAtMs
+            )
         }
     }
 
@@ -246,40 +273,41 @@ class ExamViewModel(
         runCatching { com.waqar.institute.security.NativeSecurityBridge.armHighSecurityExamWatchdog(false) }
         disengageAndroidKioskLockTaskMode(activeExamActivityRef?.get())
         viewModelScope.launch {
-            if (current.sanitizedQuestions.isNotEmpty() || current.questions.isEmpty()) {
-                val outcome = examRepository.submitSanitizedExamResult(
-                    exam = exam,
-                    studentId = current.studentId,
-                    studentName = current.studentName,
-                    sanitizedQuestions = current.sanitizedQuestions,
-                    selectedAnswers = current.selectedAnswers,
-                    isPreviewOnly = isPreviewOnly,
-                    violationReason = violationReason,
-                    ownerUid = ownerUid,
-                    sessionNonce = current.activeSessionNonce
-                )
+            if (current.sanitizedQuestions.isEmpty()) {
+                runCatching { engageAndroidKioskLockTaskMode(activeExamActivityRef?.get()) }
+                runCatching { com.waqar.institute.security.NativeSecurityBridge.armHighSecurityExamWatchdog(true) }
                 _examState.value = _examState.value.copy(
-                    isKioskLockTaskActive = false,
-                    isSubmitted = true,
-                    submittedResult = outcome.savedResult,
-                    lastGradingOutcome = outcome
+                    securityAlertBanner = "SECURE SUBMISSION BLOCKED: the exam paper was not delivered by the authoritative server. Reconnect and restart the exam."
                 )
-            } else {
-                val result = examRepository.submitStudentExamResult(
-                    exam = exam,
-                    studentId = current.studentId,
-                    studentName = current.studentName,
-                    questions = current.questions,
-                    selectedAnswers = current.selectedAnswers,
-                    violationReason = violationReason,
-                    ownerUid = ownerUid
-                )
-                _examState.value = _examState.value.copy(
-                    isKioskLockTaskActive = false,
-                    isSubmitted = true,
-                    submittedResult = result
-                )
+                return@launch
             }
+            val outcome = examRepository.submitSanitizedExamResult(
+                exam = exam,
+                studentId = current.studentId,
+                studentName = current.studentName,
+                sanitizedQuestions = current.sanitizedQuestions,
+                selectedAnswers = current.selectedAnswers,
+                isPreviewOnly = isPreviewOnly,
+                violationReason = violationReason,
+                ownerUid = ownerUid,
+                sessionNonce = current.activeSessionNonce
+            )
+            if (!outcome.gradedByRemoteServer && !isPreviewOnly) {
+                // FAIL CLOSED: never accept a client-graded result. Keep the exam open and
+                // re-arm the kiosk/watchdog so the student can retry when the server is back.
+                runCatching { engageAndroidKioskLockTaskMode(activeExamActivityRef?.get()) }
+                runCatching { com.waqar.institute.security.NativeSecurityBridge.armHighSecurityExamWatchdog(true) }
+                _examState.value = _examState.value.copy(
+                    securityAlertBanner = outcome.remarks
+                )
+                return@launch
+            }
+            _examState.value = _examState.value.copy(
+                isKioskLockTaskActive = false,
+                isSubmitted = true,
+                submittedResult = outcome.savedResult,
+                lastGradingOutcome = outcome
+            )
         }
     }
 

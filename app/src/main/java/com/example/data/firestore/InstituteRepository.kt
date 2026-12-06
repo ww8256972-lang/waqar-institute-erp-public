@@ -9,10 +9,12 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -302,6 +304,38 @@ class InstituteRepository(
         val path = "users/${profile.uid}"
         try {
             db.collection("users").document(profile.uid).set(profile.toMap()).await()
+        } catch (e: Exception) {
+            if (!isOfflineOrNetworkError(e)) {
+                handleFirestoreError(e, OperationType.WRITE, path, auth)
+            }
+        }
+    }
+
+    /** Owner-only MFA TOTP seed (`/mfaSecrets/{uid}`). Never stored in the user profile. */
+    suspend fun getMfaSecret(uid: String): String? {
+        return try {
+            val snap = db.collection("mfaSecrets").document(uid).get(Source.SERVER).await()
+            if (snap.exists) snap.getString("totpSecret") else null
+        } catch (e: Exception) {
+            if (!isOfflineOrNetworkError(e)) {
+                handleFirestoreError(e, OperationType.GET, "mfaSecrets/$uid", auth)
+            }
+            null
+        }
+    }
+
+    /** Writes the owner-only MFA seed. Callers must already be the authenticated owner. */
+    suspend fun saveMfaSecret(uid: String, secret: String) {
+        val path = "mfaSecrets/$uid"
+        try {
+            db.collection("mfaSecrets").document(uid).set(
+                mapOf(
+                    "uid" to uid,
+                    "totpSecret" to secret,
+                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
         } catch (e: Exception) {
             if (!isOfflineOrNetworkError(e)) {
                 handleFirestoreError(e, OperationType.WRITE, path, auth)
@@ -831,15 +865,59 @@ class InstituteRepository(
     // M10: Exams, Question Bank & Mark Sheets
     // =========================================================================
 
-    fun observeExams(): Flow<List<ExamRecord>> = observeCollection("exams", ExamRecord::class.java)
+    fun observeExams(): Flow<List<ExamRecord>> = kotlinx.coroutines.flow.combine(
+        observeCollection("exams", ExamRecord::class.java),
+        // /examPapers is staff-only. Students get PERMISSION_DENIED, which degrades to an
+        // empty paper map; their active paper is delivered by startExamSession instead.
+        observeCollection("examPapers", ExamPaperRecord::class.java)
+            .catch { emit(emptyList()) }
+    ) { exams, papers ->
+        val paperByExamId = papers.associateBy { it.examId }
+        exams.map { exam ->
+            val paper = paperByExamId[exam.id]
+            if (paper != null && paper.questionsJson.isNotBlank()) {
+                exam.copy(questionsJson = paper.questionsJson)
+            } else {
+                exam
+            }
+        }
+    }
     fun observeExamResults(): Flow<List<ExamResult>> = observeCollection("examResults", ExamResult::class.java)
 
     suspend fun saveExam(exam: ExamRecord) {
         val path = "exams/${exam.id}"
         try {
-            db.collection("exams").document(exam.id).set(exam.toMap()).await()
+            // The question paper never lives in the student-readable exam document.
+            // It is written to the staff-only /examPapers collection in the same batch.
+            val examMetadata = exam.toMap().toMutableMap()
+            examMetadata.remove("questionsJson")
+            val paperOwnerUid = exam.ownerUid.ifBlank { auth.currentUser?.uid.orEmpty() }
+            val batch = db.batch()
+            batch.set(db.collection("exams").document(exam.id), examMetadata)
+            batch.set(
+                db.collection("examPapers").document(exam.id),
+                mapOf(
+                    "examId" to exam.id,
+                    "questionsJson" to exam.questionsJson,
+                    "ownerUid" to paperOwnerUid,
+                    "createdAt" to exam.createdAt,
+                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path, auth)
+        }
+    }
+
+    /** Staff-only read of a question paper. Students receive their paper from startExamSession. */
+    suspend fun getExamPaper(examId: String): String? {
+        return try {
+            val snap = db.collection("examPapers").document(examId).get().await()
+            if (snap.exists) snap.getString("questionsJson") else null
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "examPapers/$examId", auth)
+            null
         }
     }
 

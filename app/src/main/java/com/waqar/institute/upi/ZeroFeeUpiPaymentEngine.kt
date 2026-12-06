@@ -988,22 +988,31 @@ object ZeroFeeUpiPaymentEngine {
                         }
                     }
 
-                    // Lock UTR in `used_utr_locks` and write `PENDING_APPROVAL` record to `upi_transactions`
-                    runCatching {
-                        db.collection("used_utr_locks").document(cleanUtr).set(
-                            mapOf(
-                                "utr_number" to cleanUtr,
-                                "txn_id" to record.id,
-                                "student_id" to record.student_id,
-                                "amount_paise" to record.amount_paise,
-                                "locked_at_ms" to nowMs
-                            )
-                        ).await()
-                    }
-                    runCatching {
-                        db.collection("upi_transactions").document(record.id)
-                            .set(record.toFirestoreMap())
-                            .await()
+                    // Atomic server-enforced claim: UTR lock + PENDING_APPROVAL record in ONE batch.
+                    // firestore.rules rejects either write unless they are bound to each other.
+                    val claimBatch = db.batch()
+                    claimBatch.set(
+                        db.collection("used_utr_locks").document(cleanUtr),
+                        mapOf(
+                            "utr_number" to cleanUtr,
+                            "txn_id" to record.id,
+                            "student_id" to record.student_id,
+                            "amount_paise" to record.amount_paise,
+                            "locked_at_ms" to nowMs
+                        )
+                    )
+                    claimBatch.set(
+                        db.collection("upi_transactions").document(record.id),
+                        record.toFirestoreMap()
+                    )
+                    try {
+                        claimBatch.commit().await()
+                    } catch (claimError: Exception) {
+                        _fsmState.value = UpiPaymentFsmState.Failed(
+                            errorCode = "SERVER_UTR_CLAIM_REJECTED",
+                            reason = "Server rejected UTR claim: ${claimError.localizedMessage ?: "atomic lock failed"}"
+                        )
+                        throw SecurityException("Atomic UTR claim rejected: ${claimError.localizedMessage}", claimError)
                     }
                 }
 

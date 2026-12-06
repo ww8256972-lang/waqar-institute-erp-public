@@ -354,3 +354,99 @@ test('validateFirstRunAdminInput: accepts 8-digit username/password and legacy n
   assert.equal(P.validateFirstRunAdminInput({ username: '12345678', password: '1234567' }).ok, false);
   assert.equal(P.validateFirstRunAdminInput({ username: '', password: '' }).ok, false);
 });
+
+test('stripCorrectOptionIndex: student paper never carries the answer key', () => {
+  assert.equal(typeof P.stripCorrectOptionIndex, 'function', 'missing _pure.stripCorrectOptionIndex');
+  const input = JSON.stringify({
+    perStudentCount: 2,
+    answerKey: { Q1: 2 },
+    questions: [
+      { id: 'Q1', questionText: 'q', options: ['a', 'b', 'c'], correctOptionIndex: 2 },
+      { id: 'Q2', questionText: 'q2', options: ['x', 'y'], correctOptionIndex: 1 },
+    ],
+  });
+  const out = JSON.parse(P.stripCorrectOptionIndex(input));
+  assert.equal(out.perStudentCount, 2);
+  assert.equal(out.questions.length, 2);
+  assert.equal('correctOptionIndex' in out.questions[0], false);
+  assert.equal('correctOptionIndex' in out.questions[1], false);
+  assert.equal('answerKey' in out, false);
+  assert.equal(P.stripCorrectOptionIndex('not-json'), '[]');
+  const legacyArray = JSON.parse(P.stripCorrectOptionIndex(JSON.stringify([{ id: 'Q1', correctOptionIndex: 0 }])));
+  assert.equal(legacyArray.length, 1);
+  assert.equal('correctOptionIndex' in legacyArray[0], false);
+});
+
+// ---- Phase 3: fail-closed hardening ----
+const fs = require('node:fs');
+const path = require('node:path');
+const nodeCrypto = require('node:crypto');
+
+test('verifyAttendanceQrPayload: window, HMAC and malformed payload rejection', () => {
+  assert.equal(typeof P.verifyAttendanceQrPayload, 'function', 'missing _pure.verifyAttendanceQrPayload');
+  const key = Buffer.alloc(32, 7);
+  const now = 1_800_000_000_000;
+  const win = Math.floor(now / 15000);
+  const nonce = 'a'.repeat(16);
+  const sign = (w, b = 'bat_01') => nodeCrypto.createHmac('sha256', key).update(`${b}|${w}|${nonce}`).digest('hex');
+
+  const good = P.verifyAttendanceQrPayload(`WCI-QR|bat_01|${win}|${nonce}|${sign(win)}`, key, now);
+  assert.equal(good.ok, true);
+  assert.equal(good.batchId, 'bat_01');
+
+  // previous window is tolerated for network latency
+  assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_01|${win - 1}|${nonce}|${sign(win - 1)}`, key, now).ok, true);
+  // expired window rejected
+  assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_01|${win - 2}|${nonce}|${sign(win - 2)}`, key, now).ok, false);
+  // tampered batch rejected
+  assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_02|${win}|${nonce}|${sign(win)}`, key, now).ok, false);
+  // tampered signature rejected
+  assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_01|${win}|${nonce}|${'0'.repeat(64)}`, key, now).ok, false);
+  // malformed payload rejected
+  assert.equal(P.verifyAttendanceQrPayload('garbage', key, now).ok, false);
+  // missing/weak key fails closed with 503
+  assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_01|${win}|${nonce}|${sign(win)}`, null, now).status, 503);
+  assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_01|${win}|${nonce}|${sign(win)}`, Buffer.alloc(8), now).status, 503);
+});
+
+test('assertDeviceNotRevoked: Firestore lookup failure fails closed', async () => {
+  assert.equal(typeof P.assertDeviceNotRevoked, 'function', 'missing _pure.assertDeviceNotRevoked');
+  const failingDb = {
+    collection: () => ({ doc: () => ({ get: async () => { throw new Error('offline'); } }) }),
+  };
+  const req = { header: (h) => (h === 'X-WCI-Device-Fp' ? 'HW_FP_TEST' : ''), body: {} };
+  const out = await P.assertDeviceNotRevoked(failingDb, req);
+  assert.equal(out.unavailable, true);
+  assert.equal(out.revoked, false);
+});
+
+test('verifyDpopProof: key-registry lookup failure fails closed (503)', async () => {
+  assert.equal(typeof P.verifyDpopProof, 'function', 'missing _pure.verifyDpopProof');
+  const nowSec = Math.floor(Date.now() / 1000);
+  const payload = Buffer.from(JSON.stringify({
+    jti: 'jti_test_1',
+    iat: nowSec,
+    htm: 'POST',
+    htu: 'https://example.test/startExamSession',
+    deviceFp: 'HW_FP_TEST',
+  })).toString('base64url');
+  const dpop = `${payload}.${Buffer.alloc(64, 1).toString('base64url')}`;
+  const failingDb = {
+    collection: () => ({ doc: () => ({ get: async () => { throw new Error('offline'); } }) }),
+  };
+  const req = {
+    header: (h) => (h === 'X-WCI-DPoP' ? dpop : h === 'X-WCI-Device-Fp' ? 'HW_FP_TEST' : ''),
+    body: {},
+    method: 'POST',
+    path: '/startExamSession',
+    rawBody: Buffer.alloc(0),
+  };
+  const out = await P.verifyDpopProof(req, failingDb, 'uid_test');
+  assert.equal(out.ok, false);
+  assert.equal(out.status, 503);
+});
+
+test('Cloud Function 500 responses never echo raw err.message', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+  assert.equal(/error:\s*err\??\.message/.test(src), false);
+});

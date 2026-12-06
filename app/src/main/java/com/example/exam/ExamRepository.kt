@@ -57,7 +57,9 @@ data class ServerExamSessionInfo(
     val serverStartedAtMs: Long,
     val hardDeadlineAtMs: Long,
     val serverNowMs: Long,
-    val isAuthoritativeServerSession: Boolean
+    val isAuthoritativeServerSession: Boolean,
+    /** Paper delivered by the server after session/time/batch validation. Answer key stripped. */
+    val questionsJson: String = ""
 )
 
 data class ExamGradingSubmissionRequest(
@@ -85,7 +87,7 @@ data class ExamGradingOutcome(
 /**
  * Clean Backend Grading Interface (`ExamGradingGateway`).
  * Routes submission grading through Firebase Cloud Functions protected by App Check + ID Token
- * when configured, falling back gracefully to an ephemeral sealed answer vault when offline.
+ * when configured. The local sealed vault is used for previews only; real submissions fail closed.
  */
 interface ExamGradingGateway {
     suspend fun gradeSubmission(request: ExamGradingSubmissionRequest): ExamGradingOutcome
@@ -417,7 +419,8 @@ class ExamRepository(
     /**
      * Layer 2 — Requests an authoritative server-enforced exam start timestamp, hard deadline,
      * and single-use `sessionNonce` from `startExamSession` (`asia-east1`), protected by
-     * Firebase ID token + App Check + Hardware DPoP. Falls back gracefully offline/in Robolectric.
+     * Firebase ID token + App Check + Hardware DPoP. Fails closed on real devices (no local
+     * authoritative fallback); Robolectric tests keep the local timer.
      */
     suspend fun startAuthoritativeExamSession(
         examId: String,
@@ -436,11 +439,14 @@ class ExamRepository(
         )
         val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         if (isRobolectric) return@withContext localFallback
+        // FAIL CLOSED on real devices: without an authoritative server session there is no
+        // secure exam. Never pretend a local timer is authoritative and never grade locally.
+        val offlineFailure = localFallback.copy(sessionNonce = "")
 
         runCatching {
             val idToken = withTimeoutOrNull(3_000L) {
                 FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
-            }?.takeIf { it.isNotBlank() } ?: return@runCatching localFallback
+            }?.takeIf { it.isNotBlank() } ?: return@runCatching offlineFailure
 
             val appCheckToken = withTimeoutOrNull(3_000L) {
                 FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
@@ -469,13 +475,14 @@ class ExamRepository(
             )
 
             sessionHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching localFallback
+                if (!resp.isSuccessful) return@runCatching offlineFailure
                 val json = JSONObject(resp.body?.string().orEmpty())
                 val nonce = json.optString("sessionNonce", "").trim()
+                val paperJson = json.optString("questionsJson", "")
                 val startedAtMs = json.optLong("serverStartedAtMs", localNow)
                 val hardDeadlineAtMs = json.optLong("hardDeadlineAtMs", startedAtMs + safeDurationSec * 1_000L)
                 val serverNowMs = json.optLong("serverNowMs", startedAtMs)
-                if (nonce.isBlank()) return@runCatching localFallback
+                if (nonce.isBlank()) return@runCatching offlineFailure
                 TamperProofExamClock.anchorAuthoritativeServerDeadline(serverNowMs, hardDeadlineAtMs)
                 ServerExamSessionInfo(
                     sessionId = json.optString("sessionId", "${examId}_server"),
@@ -484,10 +491,11 @@ class ExamRepository(
                     serverStartedAtMs = startedAtMs,
                     hardDeadlineAtMs = hardDeadlineAtMs,
                     serverNowMs = serverNowMs,
-                    isAuthoritativeServerSession = true
+                    isAuthoritativeServerSession = true,
+                    questionsJson = paperJson
                 )
             }
-        }.getOrDefault(localFallback)
+        }.getOrDefault(offlineFailure)
     }
 
     fun generateShuffledExamPaper(
@@ -653,83 +661,6 @@ class ExamRepository(
         }
     }
 
-    suspend fun submitStudentExamResult(
-        exam: ExamRecord,
-        studentId: String,
-        studentName: String,
-        questions: List<ExamQuestionItem>,
-        selectedAnswers: Map<String, Int>,
-        violationReason: String? = null,
-        ownerUid: String
-    ): ExamResult {
-        var rawScore = 0
-        var maxPossible = 0
-        for (q in questions) {
-            maxPossible += q.marks
-            val chosen = selectedAnswers[q.id]
-            if (chosen != null && chosen == q.correctOptionIndex) {
-                rawScore += q.marks
-            }
-        }
-        val scaledMarks = if (maxPossible > 0) {
-            ((rawScore.toDouble() / maxPossible.toDouble()) * exam.totalMarks.toDouble()).toInt()
-        } else 0
-
-        val pct = if (exam.totalMarks > 0) (scaledMarks * 100) / exam.totalMarks else 0
-        val grade = when {
-            pct >= 90 -> "A+"
-            pct >= 80 -> "A"
-            pct >= 70 -> "B+"
-            pct >= 60 -> "B"
-            pct >= 40 -> "C"
-            else -> "F"
-        }
-        val passed = scaledMarks >= exam.passingMarks
-        val safeNow = Timestamp(Date(System.currentTimeMillis() - 1000))
-        val remarksText = buildString {
-            append("Answered ${selectedAnswers.size}/${questions.size} questions ($pct%).")
-            if (!violationReason.isNullOrBlank()) {
-                append(" [Auto-Submitted: $violationReason]")
-            } else {
-                append(" [Verified Proctored CBT]")
-            }
-        }
-
-        val exactPct = if (exam.totalMarks > 0) (scaledMarks.toDouble() * 100.0) / exam.totalMarks.toDouble() else 0.0
-        val roundedPctLabel = "${(kotlin.math.round(exactPct * 100.0) / 100.0)}%"
-        val correctCount = questions.count { q -> selectedAnswers[q.id] == q.correctOptionIndex }
-        val effectiveOwnerUid = runCatching {
-            FirebaseAuth.getInstance().currentUser?.uid
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: ownerUid.ifBlank { studentId.ifBlank { "stu_online" } }
-        val result = ExamResult(
-            id = "${exam.id}_${effectiveOwnerUid}",
-            examId = exam.id,
-            examTitle = exam.title,
-            studentId = studentId.ifBlank { effectiveOwnerUid },
-            studentName = studentName.ifBlank { "WCI Student" },
-            marksObtained = scaledMarks.coerceIn(0, exam.totalMarks),
-            totalMarks = exam.totalMarks,
-            exactPercentage = exactPct,
-            formattedPercentage = roundedPctLabel,
-            correctCount = correctCount,
-            totalQuestions = questions.size,
-            grade = grade,
-            rank = 1,
-            status = if (passed) "PASSED" else "FAILED",
-            remarks = remarksText.take(480),
-            ownerUid = effectiveOwnerUid,
-            createdAt = safeNow
-        )
-
-        runCatching {
-            instituteRepository.saveExamResult(result)
-            clearCachedAnswers(exam.id, studentId, questions.map { it.id })
-        }.onFailure {
-            enqueueOfflineResultSync(result)
-        }
-        return result
-    }
-
     /**
      * Grades answers via `ExamGradingGateway` (server Cloud Function or ephemeral sealed vault)
      * without ever holding plaintext `correctOptionIndex` in UI state, then persists & scrubs.
@@ -763,6 +694,14 @@ class ExamRepository(
             return outcome
         }
 
+        if (!outcome.gradedByRemoteServer) {
+            // FAIL CLOSED: no authoritative server grade means no saved result and no
+            // client-side grading fallback. Cached answers stay so the student can retry.
+            return outcome.copy(
+                remarks = "Server grading unavailable. Result NOT saved. Reconnect and submit again."
+            )
+        }
+
         val safeNow = Timestamp(Date(TamperProofExamClock.currentTrustedEpochMs() - 1000L))
         val exactPct = if (exam.totalMarks > 0) {
             (outcome.scaledMarks.toDouble() * 100.0) / exam.totalMarks.toDouble()
@@ -773,7 +712,7 @@ class ExamRepository(
             FirebaseAuth.getInstance().currentUser?.uid
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: ownerUid.ifBlank { studentId.ifBlank { "stu_online" } }
         val result = ExamResult(
-            id = if (outcome.gradedByRemoteServer) "${exam.id}_${studentId.ifBlank { effectiveOwnerUid }}" else "${exam.id}_${effectiveOwnerUid}",
+            id = "${exam.id}_${effectiveOwnerUid}",
             examId = exam.id,
             examTitle = exam.title,
             studentId = studentId.ifBlank { effectiveOwnerUid },
@@ -793,17 +732,8 @@ class ExamRepository(
             hashChainHead = hashHead
         )
 
-        if (outcome.gradedByRemoteServer) {
-            // Authoritative result already persisted server-side by gradeExamSubmission Admin SDK
-            clearCachedAnswers(exam.id, studentId, questionIds)
-        } else {
-            runCatching {
-                instituteRepository.saveExamResult(result)
-                clearCachedAnswers(exam.id, studentId, questionIds)
-            }.onFailure {
-                enqueueOfflineResultSync(result)
-            }
-        }
+        // Authoritative result already persisted server-side by gradeExamSubmission Admin SDK.
+        clearCachedAnswers(exam.id, studentId, questionIds)
         return outcome.copy(savedResult = result)
     }
 
@@ -921,35 +851,6 @@ class ExamRepository(
             )
         }
     }
-
-    private fun enqueueOfflineResultSync(result: ExamResult) {
-        val data = workDataOf(
-            "id" to result.id,
-            "examId" to result.examId,
-            "examTitle" to result.examTitle,
-            "studentId" to result.studentId,
-            "studentName" to result.studentName,
-            "marksObtained" to result.marksObtained,
-            "totalMarks" to result.totalMarks,
-            "grade" to result.grade,
-            "status" to result.status,
-            "remarks" to result.remarks,
-            "ownerUid" to result.ownerUid
-        )
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val workRequest = OneTimeWorkRequestBuilder<ExamSubmissionSyncWorker>()
-            .setConstraints(constraints)
-            .setInputData(data)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            "sync_exam_${result.id}",
-            ExistingWorkPolicy.REPLACE,
-            workRequest
-        )
-    }
 }
 
 class ExamSubmissionSyncWorker(
@@ -958,29 +859,9 @@ class ExamSubmissionSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val repo = InstituteRepository.create(applicationContext)
-        val id = inputData.getString("id") ?: return Result.failure()
-        val safeNow = Timestamp(Date(System.currentTimeMillis() - 1000))
-        val examResult = ExamResult(
-            id = id,
-            examId = inputData.getString("examId").orEmpty(),
-            examTitle = inputData.getString("examTitle").orEmpty(),
-            studentId = inputData.getString("studentId").orEmpty(),
-            studentName = inputData.getString("studentName").orEmpty(),
-            marksObtained = inputData.getInt("marksObtained", 0),
-            totalMarks = inputData.getInt("totalMarks", 100),
-            grade = inputData.getString("grade").orEmpty().ifBlank { "B" },
-            rank = 1,
-            status = inputData.getString("status").orEmpty().ifBlank { "PASSED" },
-            remarks = inputData.getString("remarks").orEmpty(),
-            ownerUid = inputData.getString("ownerUid").orEmpty().ifBlank { "cred_admin" },
-            createdAt = safeNow
-        )
-        return runCatching {
-            repo.saveExamResult(examResult)
-            Result.success()
-        }.getOrElse {
-            Result.retry()
-        }
+        // SECURITY: legacy client-graded results must never be written to Firestore from the
+        // device. Authoritative grading happens server-side in gradeExamSubmission; queued
+        // jobs from older app versions are dropped instead of replayed.
+        return Result.failure()
     }
 }

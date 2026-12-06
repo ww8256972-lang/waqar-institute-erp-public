@@ -253,6 +253,7 @@ async function syncFirebaseAuthPortalUser({
   };
 
   let targetUid = portalUid;
+  let authSynced = false;
   try {
     let existingUser = null;
     try {
@@ -289,10 +290,17 @@ async function syncFirebaseAuthPortalUser({
       ...claims,
       portalUid: targetUid,
     });
+    authSynced = true;
   } catch (err) {
-    console.warn(`[syncFirebaseAuthPortalUser] non-fatal auth sync warning for ${cleanUser}: ${err?.message || "unknown"}`);
+    console.error(JSON.stringify({
+      event: "AUTH_SYNC_FAILED",
+      username: cleanUser,
+      code: err?.code || "unknown",
+      message: String(err?.message || "unknown").slice(0, 300),
+      impact: "Firestore portal credentials may exist without a matching Firebase Auth user",
+    }));
   }
-  return targetUid;
+  return { uid: targetUid, synced: authSynced };
 }
 
 function validateAdminRotationInput(body) {
@@ -397,10 +405,26 @@ async function assertDeviceNotRevoked(db, req) {
       const reason = String(snap.data()?.reason || "Device revoked by Institute Admin.");
       return { revoked: true, deviceFp: safeFp, reason };
     }
-  } catch (_) {
-    // Allow through if lookup momentarily unavailable
+  } catch (err) {
+    // FAIL CLOSED: a revocation lookup failure must never let a request through.
+    console.error(JSON.stringify({
+      event: "DEVICE_REVOCATION_LOOKUP_FAILED",
+      deviceFp: safeFp,
+      code: err?.code || "unknown",
+      message: String(err?.message || "lookup failed").slice(0, 200),
+    }));
+    return { revoked: false, unavailable: true, deviceFp: safeFp };
   }
   return { revoked: false, deviceFp: safeFp };
+}
+
+/** Returns true (and writes a 503) when the device-revocation check could not be performed. */
+function rejectIfDeviceCheckUnavailable(revCheck, res) {
+  if (revCheck?.unavailable === true) {
+    res.status(503).json({ error: "Device revocation verifier temporarily unavailable. Try again." });
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -517,8 +541,15 @@ async function verifyDpopProof(req, db, uid) {
         if (regData && (regData.spkiBase64 || regData.publicKeySpkiBase64)) {
           return { ok: false, status: 401, error: "Missing required X-WCI-DPoP proof for hardware-bound device." };
         }
-      } catch (_) {
-        // Non-blocking if key registry lookup fails
+      } catch (err) {
+        // FAIL CLOSED: we cannot decide whether this device is hardware-bound.
+        console.error(JSON.stringify({
+          event: "DPOP_KEY_LOOKUP_FAILED",
+          uid: String(uid || "").slice(0, 64),
+          code: err?.code || "unknown",
+          message: String(err?.message || "lookup failed").slice(0, 200),
+        }));
+        return { ok: false, status: 503, error: "DPoP key registry temporarily unavailable." };
       }
     }
     return { ok: true, verified: false };
@@ -559,9 +590,23 @@ async function verifyDpopProof(req, db, uid) {
   // Verify ECDSA P-256 signature against registered hardware public key when available
   if (uid) {
     const pubKeyDocId = `${sanitizeDocKey(uid, 64)}_${payloadFp}`;
-    const pubSnap = await db.collection("device_pubkeys").doc(pubKeyDocId).get();
+    let pubSnap;
+    try {
+      pubSnap = await db.collection("device_pubkeys").doc(pubKeyDocId).get();
+    } catch (err) {
+      console.error(JSON.stringify({
+        event: "DPOP_KEY_LOOKUP_FAILED",
+        uid: String(uid).slice(0, 64),
+        code: err?.code || "unknown",
+        message: String(err?.message || "lookup failed").slice(0, 200),
+      }));
+      return { ok: false, status: 503, error: "DPoP key registry temporarily unavailable." };
+    }
     const pubData = pubSnap.exists ? pubSnap.data() : null;
     const spkiB64 = String(pubData?.spkiBase64 || pubData?.publicKeySpkiBase64 || "").trim();
+    if (pubData && !spkiB64) {
+      return { ok: false, status: 401, error: "Registered device key is invalid." };
+    }
     if (spkiB64) {
       try {
         const spkiDer = Buffer.from(spkiB64, "base64");
@@ -660,7 +705,26 @@ async function checkAndConsumeServerRateLimit(bucketKey, maxRequests = RATE_LIMI
       });
       return { allowed: true, retryAfterSec: 0, blockedUntilMs: 0 };
     });
-  } catch (_) {
+  } catch (err) {
+    // Firestore transaction unavailable: bounded per-instance fallback (never unbounded).
+    console.warn(JSON.stringify({
+      event: "RATE_LIMIT_FALLBACK_ACTIVE",
+      bucket: safeKey,
+      code: err?.code || "unknown",
+      trackedBuckets: fallbackBuckets.size,
+    }));
+    if (fallbackBuckets.size > 5000) {
+      for (const [k, v] of fallbackBuckets) {
+        if (v.blockedUntilMs <= nowMs && nowMs - v.windowStartMs > RATE_LIMIT_WINDOW_MS) {
+          fallbackBuckets.delete(k);
+        }
+      }
+      while (fallbackBuckets.size > 5000) {
+        const oldestKey = fallbackBuckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        fallbackBuckets.delete(oldestKey);
+      }
+    }
     const existing = fallbackBuckets.get(safeKey);
     if (existing && nowMs < existing.blockedUntilMs) {
       const retryAfterSec = Math.max(1, Math.ceil((existing.blockedUntilMs - nowMs) / 1000));
@@ -960,6 +1024,7 @@ async function handleFirstRunAdminSetup(req, res) {
 
   const db = namedDb();
   const revCheck = await assertDeviceNotRevoked(db, req);
+  if (rejectIfDeviceCheckUnavailable(revCheck, res)) return;
   if (revCheck.revoked) {
     return res.status(403).json({
       error: `Device access revoked by Institute Admin (${revCheck.reason}).`,
@@ -1059,7 +1124,7 @@ async function handleFirstRunAdminSetup(req, res) {
       );
     });
 
-    const effectiveUid = await syncFirebaseAuthPortalUser({
+    const authSync = await syncFirebaseAuthPortalUser({
       portalUid,
       username: cleanUsername,
       rawPassword,
@@ -1067,6 +1132,7 @@ async function handleFirstRunAdminSetup(req, res) {
       role: "admin",
       linkedEntityId: "ADMIN_ROOT",
     });
+    const effectiveUid = authSync.uid;
 
     if (effectiveUid !== portalUid) {
       await db.collection("portalCredentials").doc(cleanUsername).set({ portalUid: effectiveUid }, { merge: true });
@@ -1177,6 +1243,7 @@ async function handleRotateAdminPortalCredentials(req, res) {
   const newUsername = validation.newUsername;
   const newPassword = validation.newPassword;
   const revCheck = await assertDeviceNotRevoked(db, req);
+  if (rejectIfDeviceCheckUnavailable(revCheck, res)) return;
   if (revCheck.revoked) {
     return res.status(403).json({ error: `Device access revoked by Institute Admin (${revCheck.reason}).` });
   }
@@ -1271,7 +1338,7 @@ async function handleRotateAdminPortalCredentials(req, res) {
         role: "admin",
         phone: String(existingUserData.phone || ""),
         mfaEnabled: Boolean(existingUserData.mfaEnabled || false),
-        totpSecret: String(existingUserData.totpSecret || ""),
+        totpSecret: "",
         isAdmin: true,
         isTeacher: false,
         isStudent: false,
@@ -1283,7 +1350,7 @@ async function handleRotateAdminPortalCredentials(req, res) {
       }, { merge: true });
     });
 
-    const effectiveUid = await syncFirebaseAuthPortalUser({
+    const authSync = await syncFirebaseAuthPortalUser({
       portalUid,
       username: newUsername,
       rawPassword: newPassword,
@@ -1291,6 +1358,7 @@ async function handleRotateAdminPortalCredentials(req, res) {
       role: "admin",
       linkedEntityId,
     });
+    const effectiveUid = authSync.uid;
 
     if (oldUsername && oldUsername !== newUsername) {
       await admin.auth().revokeRefreshTokens(effectiveUid).catch(() => {});
@@ -1415,6 +1483,7 @@ exports.issuePortalCustomToken = onRequest(
 
       // Enforce central revoked-device blocklist before issuing any Custom Token
       const revCheck = await assertDeviceNotRevoked(db, req);
+  if (rejectIfDeviceCheckUnavailable(revCheck, res)) return;
       if (revCheck.revoked) {
         return res.status(403).json({
           error: `Device access revoked by Institute Admin (${revCheck.reason}).`,
@@ -1583,7 +1652,8 @@ exports.issuePortalCustomToken = onRequest(
         linkedEntityId,
       });
     } catch (err) {
-      return res.status(500).json({ error: err.message || "Portal token exchange failed." });
+      console.error("[issuePortalCustomToken] server error:", err?.code || "unknown", String(err?.message || "").slice(0, 300));
+      return res.status(500).json({ error: "Portal token exchange failed.", code: "INTERNAL" });
     }
   }
 );
@@ -1700,6 +1770,7 @@ exports.streamInstituteAiTutor = onRequest(
 
     // 4B. Enforce Revoked Device Blocklist & Hardware-Bound DPoP Proof
     const revCheck = await assertDeviceNotRevoked(db, req);
+  if (rejectIfDeviceCheckUnavailable(revCheck, res)) return;
     if (revCheck.revoked) {
       res.status(403).json({
         error: `Device access revoked by Institute Admin (${revCheck.reason}).`,
@@ -2000,8 +2071,9 @@ exports.streamInstituteAiTutor = onRequest(
         ).catch(() => {});
       }
     } catch (err) {
+      console.error("[streamInstituteAiTutor] upstream failure:", err?.code || "unknown", String(err?.message || "").slice(0, 300));
       res.write(
-        `data: ${JSON.stringify({ error: err.message || "Streaming proxy failure" })}\n\n`
+        `data: ${JSON.stringify({ error: "AI tutor temporarily unavailable", code: "UPSTREAM_FAILURE" })}\n\n`
       );
       res.write("data: [DONE]\n\n");
       res.end();
@@ -2012,6 +2084,40 @@ exports.streamInstituteAiTutor = onRequest(
 /**
  * [B2] Server-Enforced Exam Start-Time & Single-Use Session Nonce (`startExamSession`, asia-east1).
  */
+/**
+ * Removes answer material from a question paper before it is delivered to a non-staff client.
+ * Students must never receive `correctOptionIndex` (or a root `answerKey`) in the paper JSON.
+ * Fails closed: a malformed paper returns "[]" and the caller refuses to start the exam.
+ */
+function stripCorrectOptionIndex(paperJson) {
+  try {
+    const trimmed = String(paperJson || "").trim();
+    if (!trimmed) return "[]";
+    const sanitizeQuestions = (arr) => {
+      const clean = [];
+      for (const item of arr) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const copy = { ...item };
+        delete copy.correctOptionIndex;
+        delete copy.correctAnswer;
+        delete copy.answerKey;
+        clean.push(copy);
+      }
+      return clean;
+    };
+    if (trimmed.startsWith("{")) {
+      const root = JSON.parse(trimmed);
+      root.questions = sanitizeQuestions(Array.isArray(root.questions) ? root.questions : []);
+      delete root.answerKey;
+      return JSON.stringify(root);
+    }
+    const arr = JSON.parse(trimmed);
+    return JSON.stringify(sanitizeQuestions(Array.isArray(arr) ? arr : []));
+  } catch (_) {
+    return "[]";
+  }
+}
+
 exports.startExamSession = onRequest(
   {
     region: "asia-east1",
@@ -2045,6 +2151,14 @@ exports.startExamSession = onRequest(
       return res.status(401).json({ error: "Invalid Firebase ID token." });
     }
 
+    // Role isolation: parent accounts may read their child's results but can never
+    // start or submit an exam, even for themselves.
+    const callerRole = resolveAuthoritativeRole(decoded);
+    if (callerRole === "parent") {
+      return res.status(403).json({ error: "Parent accounts cannot start or submit exams." });
+    }
+    const isStaffCaller = callerRole === "admin" || callerRole === "teacher";
+
     await verifyAppCheckBestEffort(req, "startExamSession");
 
     const clientIp = String(req.ip || (req.headers["x-forwarded-for"] || "ip_unknown").toString().split(",").pop() || "ip_unknown").trim();
@@ -2059,6 +2173,7 @@ exports.startExamSession = onRequest(
 
     const db = namedDb();
     const revCheck = await assertDeviceNotRevoked(db, req);
+  if (rejectIfDeviceCheckUnavailable(revCheck, res)) return;
     if (revCheck.revoked) {
       return res.status(403).json({ error: `Device access revoked (${revCheck.reason}).`, revoked: true });
     }
@@ -2076,20 +2191,60 @@ exports.startExamSession = onRequest(
     try {
       let authoritativeDurationSec = Number(body.durationSeconds || 0);
       const examSnap = await db.collection("exams").doc(examId).get();
-      if (examSnap.exists) {
-        const examData = examSnap.data() || {};
-        const docDurSec = Number(examData.durationSeconds || 0);
-        const docDurMin = Number(examData.durationMinutes || 0);
-        if (docDurSec >= 10) {
-          authoritativeDurationSec = docDurSec;
-        } else if (docDurMin >= 1) {
-          authoritativeDurationSec = docDurMin * 60;
-        }
+      if (!examSnap.exists) {
+        return res.status(404).json({ error: "Exam not found." });
+      }
+      const examData = examSnap.data() || {};
+      const docDurSec = Number(examData.durationSeconds || 0);
+      const docDurMin = Number(examData.durationMinutes || 0);
+      if (docDurSec >= 10) {
+        authoritativeDurationSec = docDurSec;
+      } else if (docDurMin >= 1) {
+        authoritativeDurationSec = docDurMin * 60;
       }
       if (!Number.isFinite(authoritativeDurationSec) || authoritativeDurationSec < 10) {
         authoritativeDurationSec = 1800;
       }
       authoritativeDurationSec = Math.min(21600, Math.max(10, Math.round(authoritativeDurationSec)));
+
+      // Time window, publication state and batch eligibility (staff keep preview access).
+      if (!isStaffCaller) {
+        if (String(examData.status || "").toUpperCase() === "DRAFT" || examData.published === false) {
+          return res.status(403).json({ error: "This exam is not published." });
+        }
+        const scheduledStartMs = Number(examData.scheduledStartEpochMs || 0);
+        const nowMs = Date.now();
+        if (scheduledStartMs > 0 && nowMs + 60_000 < scheduledStartMs) {
+          return res.status(403).json({ error: "This exam has not started yet.", opensAtMs: scheduledStartMs });
+        }
+        if (scheduledStartMs > 0 && nowMs > scheduledStartMs + authoritativeDurationSec * 1000 + 30 * 60 * 1000) {
+          return res.status(403).json({ error: "The exam window has closed." });
+        }
+        let studentBatchId = "";
+        const userSnap = await db.collection("users").doc(decoded.uid).get();
+        const linkedId = userSnap.exists ? String(userSnap.data()?.linkedEntityId || "") : "";
+        for (const candidateId of [linkedId, decoded.uid]) {
+          if (studentBatchId || !candidateId) continue;
+          const stuSnap = await db.collection("students").doc(candidateId).get();
+          if (stuSnap.exists) studentBatchId = String(stuSnap.data()?.batchId || "");
+        }
+        const examBatchId = String(examData.batchId || "");
+        if (examBatchId && studentBatchId && examBatchId !== studentBatchId) {
+          return res.status(403).json({ error: "This exam is not assigned to your batch." });
+        }
+      }
+
+      // Paper delivery: staff receive the full bank (master key included); students receive
+      // the same bank with `correctOptionIndex` stripped, so they never hold the answer key.
+      const paperSnap = await db.collection("examPapers").doc(examId).get();
+      let paperJson = paperSnap.exists ? String(paperSnap.data()?.questionsJson || "") : "";
+      if (!paperJson) paperJson = String(examData.questionsJson || "");
+      if (!paperJson || paperJson.trim() === "[]") {
+        return res.status(409).json({ error: "The exam paper is not available yet." });
+      }
+      if (!isStaffCaller) {
+        paperJson = stripCorrectOptionIndex(paperJson);
+      }
 
       const studentUid = decoded.uid;
       const sessionId = `${examId}_${sanitizeDocKey(studentUid, 80)}`;
@@ -2113,6 +2268,7 @@ exports.startExamSession = onRequest(
             hardDeadlineAtMs: Number(existing.hardDeadlineAtMs || (serverNowMs + authoritativeDurationSec * 1000)),
             durationSeconds: Number(existing.durationSeconds || authoritativeDurationSec),
             serverNowMs,
+            questionsJson: paperJson,
           };
         }
 
@@ -2141,6 +2297,7 @@ exports.startExamSession = onRequest(
           hardDeadlineAtMs,
           durationSeconds: authoritativeDurationSec,
           serverNowMs,
+          questionsJson: paperJson,
         };
       });
 
@@ -2153,7 +2310,186 @@ exports.startExamSession = onRequest(
 
       return res.status(200).json(result);
     } catch (err) {
-      return res.status(500).json({ error: err.message || "Failed to initialize exam session." });
+      console.error("[startExamSession] server error:", err?.code || "unknown", String(err?.message || "").slice(0, 300));
+      return res.status(500).json({ error: "Failed to initialize exam session.", code: "INTERNAL" });
+    }
+  }
+);
+
+/** Great-circle distance in metres between two WGS84 points. */
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const toRad = (d) => (Number(d) * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/**
+ * Pure verification of a rolling attendance QR token (15s window, HMAC-SHA256).
+ * Returns { ok:true, batchId, scannedWindow, nonce } or { ok:false, error, status? }.
+ */
+function verifyAttendanceQrPayload(qrPayload, key, nowMs = Date.now()) {
+  const parts = String(qrPayload || "").trim().split("|");
+  if (parts.length !== 5 || parts[0] !== "WCI-QR") {
+    return { ok: false, error: "Invalid attendance QR payload." };
+  }
+  const batchId = String(parts[1] || "").slice(0, 80);
+  const scannedWindow = Number(parts[2]);
+  const nonce = String(parts[3] || "");
+  const providedSig = String(parts[4] || "").toLowerCase();
+  if (!Number.isInteger(scannedWindow) || !/^[a-f0-9]{16}$/i.test(nonce) || !/^[a-f0-9]{64}$/i.test(providedSig)) {
+    return { ok: false, error: "Malformed attendance QR payload." };
+  }
+  if (!key || key.length < 32) {
+    return { ok: false, status: 503, error: "Attendance QR verification is not configured on the server." };
+  }
+  const currentWindow = Math.floor(nowMs / 15000);
+  const windowDelta = currentWindow - scannedWindow;
+  if (windowDelta < 0 || windowDelta > 1) {
+    return { ok: false, status: 403, error: "QR code expired. Ask the teacher for a fresh QR." };
+  }
+  const expectedSig = crypto.createHmac("sha256", key)
+    .update(`${batchId}|${scannedWindow}|${nonce}`, "utf8")
+    .digest("hex");
+  if (!constantTimeHexEquals(expectedSig, providedSig)) {
+    return { ok: false, status: 403, error: "QR signature mismatch. Attendance blocked." };
+  }
+  return { ok: true, batchId, scannedWindow, nonce };
+}
+
+/**
+ * Server-authoritative QR attendance redemption (`markQrAttendance`).
+ * Verifies the teacher-issued rolling HMAC QR (15s window), student identity, batch match,
+ * optional campus geofence, and anti-replay before writing /attendance via the Admin SDK.
+ * Students can no longer write attendance documents directly (firestore.rules).
+ */
+exports.markQrAttendance = onRequest(
+  {
+    region: "asia-east1",
+    cors: [
+      "https://gen-lang-client-0309263247.web.app",
+      "https://gen-lang-client-0309263247.firebaseapp.com",
+    ],
+    timeoutSeconds: 30, maxInstances: 20,
+    memory: "256MiB",
+  },
+  async (req, res) => {
+    applySecurityHeaders(res);
+    if (req.method === "OPTIONS") {
+      res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+      res.set(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization, X-Firebase-AppCheck"
+      );
+      res.status(204).send("");
+      return;
+    }
+    if (req.method !== "POST") {
+      return res.status(405).json({ error: "Method Not Allowed" });
+    }
+    const authHeader = String(req.header("Authorization") || "");
+    if (!authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({ error: "Missing Firebase ID token." });
+    }
+    let decoded;
+    try {
+      decoded = await admin.auth().verifyIdToken(authHeader.slice(7).trim());
+    } catch (_) {
+      return res.status(401).json({ error: "Invalid Firebase ID token." });
+    }
+    if (resolveAuthoritativeRole(decoded) !== "student") {
+      return res.status(403).json({ error: "Only student accounts can redeem attendance QR codes." });
+    }
+    const rate = await checkAndConsumeServerRateLimit(`qr_attendance:${decoded.uid}`, 20);
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.retryAfterSec));
+      return res.status(429).json({ error: `Too many attendance attempts. Retry in ${rate.retryAfterSec}s.` });
+    }
+
+    const body = req.body || {};
+    const qrPayload = String(body.qrPayload || "").trim().slice(0, 512);
+    const rawKey = String(process.env.ATTENDANCE_QR_HMAC_KEY || "").trim();
+    const key = /^[0-9a-f]{64,}$/i.test(rawKey) && rawKey.length % 2 === 0
+      ? Buffer.from(rawKey, "hex")
+      : (() => { try { const b = Buffer.from(rawKey, "base64"); return b.length >= 32 ? b : null; } catch (_) { return null; } })();
+    const qrCheck = verifyAttendanceQrPayload(qrPayload, key);
+    if (!qrCheck.ok) {
+      return res.status(qrCheck.status || 400).json({ error: qrCheck.error });
+    }
+    const batchId = qrCheck.batchId;
+
+    const db = namedDb();
+    const userSnap = await db.collection("users").doc(decoded.uid).get();
+    const linkedId = userSnap.exists ? String(userSnap.data()?.linkedEntityId || "") : "";
+    let studentDocId = "";
+    let studentData = {};
+    for (const candidateId of [linkedId, decoded.uid]) {
+      if (studentDocId || !candidateId) continue;
+      const stuSnap = await db.collection("students").doc(candidateId).get();
+      if (stuSnap.exists) {
+        studentDocId = candidateId;
+        studentData = stuSnap.data() || {};
+      }
+    }
+    if (!studentDocId) {
+      return res.status(403).json({ error: "No linked student profile for this account." });
+    }
+    const studentBatchId = String(studentData.batchId || "");
+    if (batchId && studentBatchId && batchId !== studentBatchId) {
+      return res.status(403).json({ error: "This QR belongs to a different batch." });
+    }
+
+    let geofenceOk = false;
+    const lat = Number(body.latitude);
+    const lng = Number(body.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      const campusLat = Number(process.env.INSTITUTE_LAT || 26.538162);
+      const campusLng = Number(process.env.INSTITUTE_LNG || 80.484187);
+      const radius = Number(process.env.INSTITUTE_GEOFENCE_METERS || 50);
+      const distance = haversineMeters(lat, lng, campusLat, campusLng);
+      if (distance > radius) {
+        return res.status(403).json({
+          error: `Campus geofence violation: ${Math.round(distance)}m away (allowed ${Math.round(radius)}m).`,
+        });
+      }
+      geofenceOk = true;
+    }
+
+    const istNow = new Date(Date.now() + 5.5 * 3600 * 1000);
+    const dateIso = istNow.toISOString().slice(0, 10);
+    const attendanceId = `students_${dateIso}_${sanitizeDocKey(studentDocId, 60)}`.slice(0, 80);
+    const attendanceRef = db.collection("attendance").doc(attendanceId);
+    try {
+      const outcome = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(attendanceRef);
+        if (snap.exists) {
+          return { alreadyMarked: true, status: String(snap.data()?.status || "PRESENT") };
+        }
+        tx.set(attendanceRef, {
+          id: attendanceId,
+          targetType: "STUDENT",
+          targetId: studentDocId,
+          targetName: String(studentData.fullName || decoded.name || "Student").slice(0, 100),
+          batchId: studentBatchId.slice(0, 80),
+          batchName: String(studentData.batchName || "").slice(0, 100),
+          dateIso,
+          status: "PRESENT",
+          method: "QR_SCAN",
+          remarks: geofenceOk
+            ? "Server-verified 15s rolling HMAC QR + campus geofence"
+            : "Server-verified 15s rolling HMAC QR (geofence client-side)",
+          markedByUid: decoded.uid,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        return { alreadyMarked: false, status: "PRESENT" };
+      });
+      return res.status(200).json({ attendanceId, dateIso, batchId, geofenceVerified: geofenceOk, ...outcome });
+    } catch (err) {
+      console.error("[markQrAttendance] write failed:", err?.code || "unknown", String(err?.message || "").slice(0, 300));
+      return res.status(500).json({ error: "Attendance write failed.", code: "INTERNAL" });
     }
   }
 );
@@ -2251,10 +2587,16 @@ exports.gradeExamSubmission = onRequest(
       return res.status(401).json({ error: "Invalid Firebase ID token." });
     }
 
+    // Role isolation: parents can never submit an exam on their own or their child's behalf.
+    if (resolveAuthoritativeRole(decoded) === "parent") {
+      return res.status(403).json({ error: "Parent accounts cannot start or submit exams." });
+    }
+
     await verifyAppCheckBestEffort(req, "gradeExamSubmission");
 
     const db = namedDb();
     const revCheck = await assertDeviceNotRevoked(db, req);
+  if (rejectIfDeviceCheckUnavailable(revCheck, res)) return;
     if (revCheck.revoked) {
       return res.status(403).json({ error: `Device access revoked (${revCheck.reason}).`, revoked: true });
     }
@@ -2409,7 +2751,8 @@ exports.gradeExamSubmission = onRequest(
         remarks,
       });
     } catch (err) {
-      return res.status(500).json({ error: err.message || "Server grading failed." });
+      console.error("[gradeExamSubmission] server error:", err?.code || "unknown", String(err?.message || "").slice(0, 300));
+      return res.status(500).json({ error: "Server grading failed.", code: "INTERNAL" });
     }
   }
 );
@@ -2472,6 +2815,7 @@ exports.sealAuditChainEvent = onRequest(
 
     const db = namedDb();
     const revCheck = await assertDeviceNotRevoked(db, req);
+  if (rejectIfDeviceCheckUnavailable(revCheck, res)) return;
     if (revCheck.revoked) {
       return res.status(403).json({ error: `Device access revoked (${revCheck.reason}).`, revoked: true });
     }
@@ -2540,7 +2884,8 @@ exports.sealAuditChainEvent = onRequest(
 
       return res.status(200).json(sealed);
     } catch (err) {
-      return res.status(500).json({ error: err.message || "Failed to seal audit chain event." });
+      console.error("[sealAuditChainEvent] server error:", err?.code || "unknown", String(err?.message || "").slice(0, 300));
+      return res.status(500).json({ error: "Failed to seal audit chain event.", code: "INTERNAL" });
     }
   }
 );
@@ -2603,6 +2948,7 @@ exports.verifyAuditHashChain = onRequest(
 
     const db = namedDb();
     const revCheck = await assertDeviceNotRevoked(db, req);
+  if (rejectIfDeviceCheckUnavailable(revCheck, res)) return;
     if (revCheck.revoked) {
       return res.status(403).json({ error: `Device access revoked (${revCheck.reason}).`, revoked: true });
     }
@@ -2678,7 +3024,8 @@ exports.verifyAuditHashChain = onRequest(
         checkedAtMs: Date.now(),
       });
     } catch (err) {
-      return res.status(500).json({ error: err.message || "Audit hash-chain verification failed." });
+      console.error("[verifyAuditHashChain] server error:", err?.code || "unknown", String(err?.message || "").slice(0, 300));
+      return res.status(500).json({ error: "Audit hash-chain verification failed.", code: "INTERNAL" });
     }
   }
 );
@@ -2760,4 +3107,8 @@ module.exports._pure = {
   isAdminAuthorized,
   derivePortalAuthSecret,
   toPortalAuthEmail,
+  stripCorrectOptionIndex,
+  verifyAttendanceQrPayload,
+  assertDeviceNotRevoked,
+  verifyDpopProof,
 };

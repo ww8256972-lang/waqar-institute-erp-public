@@ -1738,9 +1738,6 @@ class FirebaseAuthServiceProvider(
             if (AdminEncryptedCredentialStore.isAdminConfigured(adminCtx)) {
                 throw SecurityException("Invalid username or password.")
             }
-            if (non404ServerError != null) {
-                throw SecurityException(non404ServerError)
-            }
             val existingLocalNonAdmin = InstituteRepository.getCachedCredentialLocally(cleanUsername)
             if (existingLocalNonAdmin != null && !existingLocalNonAdmin.supportsRole(PortalRole.ADMIN)) {
                 throw SecurityException("Account '$cleanUsername' is not provisioned for the Admin portal.")
@@ -1749,6 +1746,9 @@ class FirebaseAuthServiceProvider(
                 !portalAuthRepository.hasAnyAdminCredential(adminCtx)
             ) {
                 throw FirstRunAdminSetupRequiredException(cleanUsername)
+            }
+            if (non404ServerError != null) {
+                throw SecurityException(non404ServerError)
             }
             val hadTrueNetworkUnavailable =
                 unavailableOutcome?.networkFailure == true ||

@@ -579,9 +579,21 @@ test('7. Zero-Fee UPI Intent & Auto-EMI rules block unauth access, student self-
     })
   );
 
-  // Student CAN submit a valid PENDING_APPROVAL UPI intent result for their own student_uid
+  // Student CAN submit a PENDING_APPROVAL UPI intent result only together with its
+  // atomically bound single-use UTR lock (one batch).
   await assertSucceeds(
-    studentDb.collection('upi_transactions').doc('upi_txn_1001').set(baseTxn)
+    (() => {
+      const batch = studentDb.batch();
+      batch.set(studentDb.collection('upi_transactions').doc('upi_txn_1001'), baseTxn);
+      batch.set(studentDb.collection('used_utr_locks').doc('432198765432'), {
+        utr_number: '432198765432',
+        txn_id: 'upi_txn_1001',
+        student_id: 'stu_1001',
+        amount_paise: 150000,
+        locked_at_ms: 1731888010000,
+      });
+      return batch.commit();
+    })()
   );
 
   // Student CANNOT self-transition to VERIFIED_PAID
@@ -599,16 +611,18 @@ test('7. Zero-Fee UPI Intent & Auto-EMI rules block unauth access, student self-
     })
   );
 
-  // Single-use UTR lock succeeds on first use and FAILS on duplicate UTR replay
-  await assertSucceeds(
-    studentDb.collection('used_utr_locks').doc('432198765432').set({
-      utr_number: '432198765432',
-      txn_id: 'upi_txn_1001',
+  // A lone UTR lock without the bound payment in the same batch is rejected
+  await assertFails(
+    studentDb.collection('used_utr_locks').doc('999988887777').set({
+      utr_number: '999988887777',
+      txn_id: 'upi_txn_9999',
       student_id: 'stu_1001',
       amount_paise: 150000,
       locked_at_ms: 1731888010000,
     })
   );
+
+  // Duplicate UTR replay fails (lock already exists)
   await assertFails(
     studentDb.collection('used_utr_locks').doc('432198765432').set({
       utr_number: '432198765432',
@@ -895,7 +909,7 @@ test('10. Elite Security Layers: device_pubkeys, dpop_nonces, examSessions, revo
   await assertFails(adminDb.collection('dpop_nonces').doc('jti_001').set({ jti: 'jti_001' }));
   await assertFails(adminDb.collection('dpop_nonces').doc('jti_001').get());
 
-  // 3. examSessions: student cannot write/forge session; staff/admin can write; owner student can read own
+  // 3. examSessions: student cannot write/forge session; admin can write; owner student can read own
   await assertFails(
     student1Db.collection('examSessions').doc('exm_01_stu_uid_1').set({
       examId: 'exm_01',
@@ -1021,7 +1035,8 @@ test('11. Spark-Plan Native Firebase Auth: waqar@portal.waqarinstitute.in Admin 
     })
   );
 
-  // 3. Student CAN create own /examResults/{examId}_{uid} ONCE
+  // 3. Client-side self-grading is CLOSED: a student can no longer create their own
+  // /examResults/{examId}_{uid}; only gradeExamSubmission (Admin SDK) or an Admin may write.
   const validSubmission = {
     id: 'exm_spark_01_stu_spark_uid',
     examId: 'exm_spark_01',
@@ -1035,7 +1050,7 @@ test('11. Spark-Plan Native Firebase Auth: waqar@portal.waqarinstitute.in Admin 
     ownerUid: 'stu_spark_uid',
     createdAt: now,
   };
-  await assertSucceeds(
+  await assertFails(
     studentSparkDb.collection('examResults').doc('exm_spark_01_stu_spark_uid').set(validSubmission)
   );
 
@@ -1160,4 +1175,107 @@ test('12. Zero-Trust Hardening: usernames lockdown, securityAlerts actorUid enfo
       createdAt: now,
     })
   );
+});
+
+test('13. Phase 2: MFA secrets, teacher biometric vault, QR attendance and registration numbers are isolated', async () => {
+  const studentDb = testEnv.authenticatedContext('stu_p2', { role: 'student', linkedEntityId: 'stu_p2_entity' }).firestore(DATABASE_ID);
+  const otherStudentDb = testEnv.authenticatedContext('stu_p2_other', { role: 'student', linkedEntityId: 'stu_p2_other_entity' }).firestore(DATABASE_ID);
+  const teacherDb = testEnv.authenticatedContext('tch_p2', { role: 'teacher', linkedEntityId: 'tch_p2_entity' }).firestore(DATABASE_ID);
+  const otherTeacherDb = testEnv.authenticatedContext('tch_p2_other', { role: 'teacher' }).firestore(DATABASE_ID);
+  const adminDb = testEnv.authenticatedContext('adm_p2', { role: 'admin' }).firestore(DATABASE_ID);
+  const now = new Date(Date.now() - 2000);
+
+  // 1. MFA seed: owner-only writes/reads, admin read, no other staff/student access
+  await assertSucceeds(
+    studentDb.collection('mfaSecrets').doc('stu_p2').set({
+      uid: 'stu_p2',
+      totpSecret: 'JBSWY3DPEHPK3PXP',
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(studentDb.collection('mfaSecrets').doc('stu_p2').get());
+  await assertFails(teacherDb.collection('mfaSecrets').doc('stu_p2').get());
+  await assertFails(otherStudentDb.collection('mfaSecrets').doc('stu_p2').get());
+  await assertSucceeds(adminDb.collection('mfaSecrets').doc('stu_p2').get());
+  await assertFails(
+    studentDb.collection('mfaSecrets').doc('stu_p2_other').set({
+      uid: 'stu_p2_other',
+      totpSecret: 'JBSWY3DPEHPK3PXP',
+      updatedAt: now,
+    })
+  );
+
+  // 2. /users can no longer store a TOTP seed (legacy field must be empty)
+  const profileBase = {
+    uid: 'stu_p2',
+    email: 's@waqar.in',
+    displayName: 'Student',
+    role: 'student',
+    username: 'stu_p2',
+    phone: '',
+    mfaEnabled: false,
+    linkedEntityId: '',
+    createdAt: now,
+  };
+  await assertFails(
+    studentDb.collection('users').doc('stu_p2').set({ ...profileBase, totpSecret: 'SECRETBASE32' })
+  );
+  await assertSucceeds(
+    studentDb.collection('users').doc('stu_p2').set({ ...profileBase, totpSecret: '' })
+  );
+
+  // 3. Teacher biometric vault: owner/admin only, never another teacher or a student
+  const teacherEmbedding = Array.from({ length: 128 }, (_, i) => i / 128);
+  await assertSucceeds(
+    teacherDb.collection('teacherBiometricVault').doc('tch_p2_entity').set({
+      teacherId: 'tch_p2_entity',
+      faceEmbedding: teacherEmbedding,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(teacherDb.collection('teacherBiometricVault').doc('tch_p2_entity').get());
+  await assertSucceeds(adminDb.collection('teacherBiometricVault').doc('tch_p2_entity').get());
+  await assertFails(otherTeacherDb.collection('teacherBiometricVault').doc('tch_p2_entity').get());
+  await assertFails(studentDb.collection('teacherBiometricVault').doc('tch_p2_entity').get());
+  await assertFails(
+    otherTeacherDb.collection('teacherBiometricVault').doc('tch_p2_other').set({
+      teacherId: 'tch_p2_other',
+      faceEmbedding: teacherEmbedding,
+      updatedAt: now,
+    })
+  );
+  // Directory doc may not carry the biometric template any more
+  await assertFails(
+    adminDb.collection('teachers').doc('tch_p2_entity').set({
+      id: 'tch_p2_entity',
+      name: 'Teacher',
+      faceEmbedding: teacherEmbedding,
+    })
+  );
+
+  // 4. QR attendance: students are read-only, staff still write
+  const attendance = {
+    id: 'students_2026-12-06_stu_p2_entity',
+    targetType: 'STUDENT',
+    targetId: 'stu_p2_entity',
+    targetName: 'Student',
+    batchId: 'bat_p2',
+    batchName: 'Batch P2',
+    dateIso: '2026-12-06',
+    status: 'PRESENT',
+    method: 'QR_SCAN',
+    remarks: 'Verified',
+    markedByUid: 'stu_p2',
+    createdAt: now,
+  };
+  await assertFails(studentDb.collection('attendance').doc(attendance.id).set(attendance));
+  await assertSucceeds(
+    teacherDb.collection('attendance').doc(attendance.id).set({ ...attendance, markedByUid: 'tch_p2' })
+  );
+  await assertSucceeds(studentDb.collection('attendance').doc(attendance.id).get());
+  await assertFails(otherStudentDb.collection('attendance').doc(attendance.id).get());
+
+  // 5. Registration numbers: admin-only reads now
+  await assertFails(studentDb.collection('registrationNumbers').doc('100000000001').get());
+  await assertSucceeds(adminDb.collection('registrationNumbers').doc('100000000001').get());
 });

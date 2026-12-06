@@ -533,8 +533,10 @@ fun ExamsMaterialsCertificatesModuleScreen(
                                     Text(
                                         text = if (customQCount > 0) {
                                             "Max Marks: ${exam.totalMarks} • Pool: $customQCount Qs (${parsedBank.perStudentCount}/Student • Anti-Cheat 1 Q/Screen)"
-                                        } else {
+                                        } else if (canManageAssessments) {
                                             "Max Marks: ${exam.totalMarks} • Passing: ${exam.passingMarks} • Pending Question Paper Upload (1 Q/Screen)"
+                                        } else {
+                                            "Max Marks: ${exam.totalMarks} • Passing: ${exam.passingMarks} • Secure paper delivered at exam start (1 Q/Screen)"
                                         },
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontFamily = JetBrainsMono,

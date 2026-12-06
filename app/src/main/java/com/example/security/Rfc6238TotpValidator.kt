@@ -42,6 +42,10 @@ object Rfc6238TotpValidator {
     private const val MAX_FAILED_ATTEMPTS = 5
     private const val LOCKOUT_DURATION_MS = 300_000L // 5 minutes
     private val KNOWN_PLACEHOLDER_SECRETS = setOf("JBSWY3DPEHPK3PXP", "WCI2026TOTP")
+
+    /** True for shipped/example secrets that are permanently revoked and must be re-enrolled. */
+    fun isKnownPlaceholderSecret(secret: String): Boolean =
+        secret.trim().uppercase() in KNOWN_PLACEHOLDER_SECRETS
     private data class LockoutState(val failures: Int, val lockedUntilMs: Long)
     private val lockoutStates = java.util.concurrent.ConcurrentHashMap<String, LockoutState>()
     private val replayLock = Any()

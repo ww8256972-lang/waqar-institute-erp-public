@@ -95,6 +95,16 @@ service cloud.firestore {
       );
     }
 
+    // True when the target user profile is linked to the same institute entity as the
+    // caller (e.g. a parent linked to their child). Used for read-only result access.
+    function isLinkedGuardianOf(userId) {
+      return isSignedIn() &&
+        userId is string && userId.size() > 0 &&
+        linkedEntityId() != '' &&
+        exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.get('linkedEntityId', '') == linkedEntityId();
+    }
+
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -122,7 +132,7 @@ service cloud.firestore {
     // =========================================================================
 
     function isValidUserProfile(data) {
-      let requiredKeys = ['uid', 'email', 'displayName', 'role', 'username', 'phone', 'mfaEnabled', 'totpSecret', 'linkedEntityId', 'createdAt'];
+      let requiredKeys = ['uid', 'email', 'displayName', 'role', 'username', 'phone', 'mfaEnabled', 'linkedEntityId', 'createdAt'];
       let allowedKeys = ['uid', 'email', 'displayName', 'role', 'username', 'phone', 'mfaEnabled', 'totpSecret', 'linkedEntityId', 'isStudent', 'isTeacher', 'isParent', 'isAdmin', 'portalRoles', 'activeSessionToken', 'activeDeviceId', 'lastActiveTimestamp', 'createdAt'];
       return data.keys().hasAll(requiredKeys) &&
         data.keys().hasOnly(allowedKeys) &&
@@ -133,7 +143,8 @@ service cloud.firestore {
         isValidString(data.username, 0, 80) &&
         isValidString(data.phone, 0, 30) &&
         data.mfaEnabled is bool &&
-        isValidString(data.totpSecret, 0, 128) &&
+        // MFA seeds live in /mfaSecrets/{uid}. Clients may only clear a legacy value here.
+        (!('totpSecret' in data) || data.totpSecret == '') &&
         isValidString(data.linkedEntityId, 0, 128) &&
         (!('isStudent' in data) || data.isStudent is bool) &&
         (!('isTeacher' in data) || data.isTeacher is bool) &&
@@ -178,6 +189,15 @@ service cloud.firestore {
         (!('isAdmin' in data) || data.isAdmin is bool) &&
         (!('portalRoles' in data) || (data.portalRoles is list && data.portalRoles.size() <= 8)) &&
         isValidTimestamp(data.createdAt);
+    }
+
+    function isValidMfaSecretDoc(data) {
+      return data.keys().hasAll(['uid', 'totpSecret', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'totpSecret', 'updatedAt', 'createdAt']) &&
+        isValidString(data.uid, 1, 128) &&
+        isValidString(data.totpSecret, 0, 128) &&
+        isValidTimestamp(data.updatedAt) &&
+        (!('createdAt' in data) || isValidTimestamp(data.createdAt));
     }
 
     function isValidCourseRecord(data) {
@@ -234,7 +254,7 @@ service cloud.firestore {
         isValidOptionalString(data, 'attachmentName', 500) &&
         isValidString(data.ownerUid, 1, 128) &&
         isValidTimestamp(data.createdAt) &&
-        (data.registrationNumber == null || (data.registrationNumber is string && data.registrationNumber.matches(/^[0-9]{12}$/)));
+        (!('registrationNumber' in data) || data.registrationNumber == null || (data.registrationNumber is string && data.registrationNumber.matches('^[0-9]{12}$')));
     }
 
     function isValidEnquiryRecord(data) {
@@ -302,7 +322,7 @@ service cloud.firestore {
 
     function isValidExamPaper(data) {
       let allowedKeys = ['id', 'title', 'courseId', 'courseName', 'batchId', 'batchName', 'examType', 'durationMinutes', 'durationSeconds', 'startTime24h', 'scheduledStartEpochMs', 'autoAssignLabPcSeats', 'createdByRole', 'totalMarks', 'passingMarks', 'scheduledDateIso', 'questionsJson', 'status', 'published', 'ownerUid', 'createdAt'];
-      return data.keys().hasAll(['id', 'title', 'courseName', 'batchName', 'durationMinutes', 'totalMarks', 'passingMarks', 'scheduledDateIso', 'questionsJson', 'createdAt']) &&
+      return data.keys().hasAll(['id', 'title', 'courseName', 'batchName', 'durationMinutes', 'totalMarks', 'passingMarks', 'scheduledDateIso', 'createdAt']) &&
         data.keys().hasOnly(allowedKeys) &&
         isValidString(data.id, 1, 80) &&
         isValidString(data.title, 2, 140) &&
@@ -313,8 +333,21 @@ service cloud.firestore {
         data.totalMarks is int && data.totalMarks >= 1 && data.totalMarks <= 1000 &&
         data.passingMarks is int && data.passingMarks >= 0 && data.passingMarks <= data.totalMarks &&
         isValidString(data.scheduledDateIso, 0, 30) &&
-        isValidString(data.questionsJson, 2, 250000) &&
+        // Question papers live in /examPapers (staff-only). Legacy docs may still carry questionsJson.
+        (!('questionsJson' in data) || isValidString(data.questionsJson, 2, 250000)) &&
         isValidTimestamp(data.createdAt);
+    }
+
+    function isValidExamPaperPayload(data) {
+      let allowedKeys = ['examId', 'questionsJson', 'questionsPerStudent', 'ownerUid', 'updatedAt', 'createdAt'];
+      return data.keys().hasAll(['examId', 'questionsJson', 'ownerUid', 'updatedAt']) &&
+        data.keys().hasOnly(allowedKeys) &&
+        isValidString(data.examId, 1, 80) &&
+        isValidString(data.questionsJson, 2, 250000) &&
+        (!('questionsPerStudent' in data) || (data.questionsPerStudent is int && data.questionsPerStudent >= 1 && data.questionsPerStudent <= 500)) &&
+        isValidString(data.ownerUid, 1, 128) &&
+        isValidTimestamp(data.updatedAt) &&
+        (!('createdAt' in data) || isValidTimestamp(data.createdAt));
     }
 
     function isValidExamSubmission(data) {
@@ -330,6 +363,26 @@ service cloud.firestore {
         data.totalMarks is int && data.totalMarks >= 1 && data.totalMarks <= 1000 &&
         isValidString(data.grade, 1, 10) &&
         data.rank is int && data.rank >= 0;
+    }
+
+    function isValidExamMarkEntry(data) {
+      let allowedKeys = ['id', 'examId', 'examTitle', 'studentId', 'studentName', 'subject', 'marksObtained', 'totalMarks', 'grade', 'rank', 'status', 'remarks', 'ownerUid', 'createdAt'];
+      return data.keys().hasAll(['id', 'examId', 'studentId', 'marksObtained', 'totalMarks', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(allowedKeys) &&
+        isValidString(data.id, 1, 80) &&
+        isValidString(data.examId, 1, 80) &&
+        isValidString(data.studentId, 1, 80) &&
+        (!('studentName' in data) || isValidString(data.studentName, 0, 100)) &&
+        (!('subject' in data) || isValidString(data.subject, 0, 80)) &&
+        data.marksObtained is int && data.marksObtained >= 0 && data.marksObtained <= 1000 &&
+        data.totalMarks is int && data.totalMarks >= 1 && data.totalMarks <= 1000 &&
+        data.marksObtained <= data.totalMarks &&
+        (!('grade' in data) || isValidString(data.grade, 0, 10)) &&
+        (!('rank' in data) || (data.rank is int && data.rank >= 0)) &&
+        (!('status' in data) || data.status in ['PASSED', 'FAILED', 'PENDING']) &&
+        (!('remarks' in data) || isValidString(data.remarks, 0, 480)) &&
+        isValidString(data.ownerUid, 1, 128) &&
+        isValidTimestamp(data.createdAt);
     }
 
     function isValidStudyMaterial(data) {
@@ -514,6 +567,16 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // MFA TOTP seeds: owner-only writes, owner/admin reads. Never exposed to other staff.
+    match /mfaSecrets/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isOwner(uid) &&
+        isValidMfaSecretDoc(request.resource.data) &&
+        request.resource.data.uid == uid;
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
     // Dedicated Admin-only biometric face vault (replaces bundled APK JPG & open teachers collection)
     match /adminFaces/{adminUid} {
       allow read, write: if isAdmin();
@@ -597,17 +660,9 @@ service cloud.firestore {
         matchesAuthenticatedIdentity(resource.data.get('targetId', '')) ||
         resource.data.get('markedByUid', '') == request.auth.uid
       ));
-      allow create: if isSignedIn() && isValidAttendanceRecord(request.resource.data) && (
-        isStaffOrAdmin() ||
-        (
-          request.resource.data.targetType == 'STUDENT' &&
-          request.resource.data.status in ['PRESENT', 'LATE'] &&
-          matchesAuthenticatedIdentity(request.resource.data.targetId) &&
-          request.resource.data.method in ['QR', 'QR_SCAN'] &&
-          request.resource.data.markedByUid == request.auth.uid
-        )
-      );
-      allow update: if isStaffOrAdmin() && isValidAttendanceRecord(request.resource.data);
+      // Students and linked parents are read-only. Student QR marks are written by the
+      // server-authoritative `markQrAttendance` Cloud Function (Admin SDK, bypasses rules).
+      allow create, update: if isStaffOrAdmin() && isValidAttendanceRecord(request.resource.data);
       allow delete: if isAdmin();
     }
 
@@ -645,39 +700,54 @@ service cloud.firestore {
     }
 
     match /exams/{examId} {
-      allow read: if isSignedIn();
+      // Full papers are staff-only. Non-staff may read published metadata documents only:
+      // /examPapers holds questionsJson behind a staff-only rule, and any legacy document
+      // that still carries questionsJson is hidden from students/parents entirely.
+      // When the exam defines a batch, a linked student must belong to that batch.
+      allow read: if isStaffOrAdmin() || (isSignedIn() &&
+        !('questionsJson' in resource.data) &&
+        resource.data.get('status', '') != 'DRAFT' &&
+        resource.data.get('published', true) != false &&
+        (
+          !('batchId' in resource.data) ||
+          resource.data.get('batchId', '') == '' ||
+          linkedEntityId() == '' ||
+          !exists(/databases/$(database)/documents/students/$(linkedEntityId())) ||
+          get(/databases/$(database)/documents/students/$(linkedEntityId())).data.get('batchId', '') == '' ||
+          get(/databases/$(database)/documents/students/$(linkedEntityId())).data.get('batchId', '') == resource.data.batchId
+        ));
       allow create, update: if isStaffOrAdmin() && isValidExamPaper(request.resource.data);
       allow delete: if isAdmin();
     }
 
+    // Question papers: staff-only. Students receive their paper exclusively from the
+    // authenticated startExamSession Cloud Function after session/time/batch validation.
+    match /examPapers/{examId} {
+      allow read: if isStaffOrAdmin();
+      allow create, update: if isStaffOrAdmin() &&
+        isValidExamPaperPayload(request.resource.data) &&
+        request.resource.data.examId == examId;
+      allow delete: if isAdmin();
+    }
+
     match /examResults/{submissionId} {
+      // Students and linked parents: strictly read-only on their own published results.
       allow read: if isStaffOrAdmin() || (isSignedIn() && (
         resource.data.get('studentId', '') == request.auth.uid ||
         resource.data.get('ownerUid', '') == request.auth.uid ||
-        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+        matchesAuthenticatedIdentity(resource.data.get('studentId', '')) ||
+        isLinkedGuardianOf(resource.data.get('studentId', ''))
       ));
-      // Authoritative grading via Cloud Function OR one-time authenticated student submission on Spark Plan
-      allow create: if isValidExamSubmission(request.resource.data) && (
-        isStaffOrAdmin() ||
-        (isSignedIn() &&
-          !exists(/databases/$(database)/documents/examResults/$(submissionId)) &&
-          submissionId == request.resource.data.examId + '_' + request.auth.uid &&
-          request.resource.data.id == submissionId &&
-          request.resource.data.ownerUid == request.auth.uid &&
-          request.resource.data.marksObtained >= 0 &&
-          request.resource.data.totalMarks > 0 &&
-          request.resource.data.totalMarks <= 1000 &&
-          request.resource.data.marksObtained <= request.resource.data.totalMarks &&
-          (request.resource.data.studentId == request.auth.uid ||
-            matchesAuthenticatedIdentity(request.resource.data.studentId)))
-      );
-      allow update: if isStaffOrAdmin() && isValidExamSubmission(request.resource.data);
+      // Writes: server-authoritative `gradeExamSubmission` (Admin SDK, bypasses rules) only.
+      // The single trusted client exception is Admin manual marksheet entry; students,
+      // parents and teachers can never create or alter a result.
+      allow create, update: if isAdmin() && isValidExamSubmission(request.resource.data);
       allow delete: if isAdmin();
     }
 
     match /examMarks/{markId} {
       allow read: if isStaffOrAdmin() || (isSignedIn() && matchesAuthenticatedIdentity(resource.data.get('studentId', '')));
-      allow create, update: if isStaffOrAdmin();
+      allow create, update: if isStaffOrAdmin() && isValidExamMarkEntry(request.resource.data);
       allow delete: if isAdmin();
     }
 
@@ -707,13 +777,36 @@ service cloud.firestore {
 
     match /teachers/{teacherId} {
       allow read: if isStaffOrAdmin();
-      allow create, update: if isAdmin() && (
-        !('faceEmbedding' in request.resource.data) ||
-        (request.resource.data.faceEmbedding is list &&
-         request.resource.data.faceEmbedding.size() >= 12 &&
-         request.resource.data.faceEmbedding.size() <= 256)
-      );
+      // Biometric templates live in /teacherBiometricVault, never in the directory doc.
+      allow create, update: if isAdmin() && !('faceEmbedding' in request.resource.data);
       allow delete: if isAdmin();
+    }
+
+    function isValidTeacherBiometricDoc(data) {
+      return data.keys().hasAll(['teacherId', 'faceEmbedding', 'updatedAt']) &&
+        data.keys().hasOnly(['teacherId', 'faceEmbedding', 'updatedAt', 'createdAt']) &&
+        isValidString(data.teacherId, 1, 80) &&
+        data.faceEmbedding is list && data.faceEmbedding.size() >= 12 && data.faceEmbedding.size() <= 256 &&
+        isValidTimestamp(data.updatedAt) &&
+        (!('createdAt' in data) || isValidTimestamp(data.createdAt));
+    }
+
+    function canAccessTeacherBiometric(teacherId) {
+      return isAdmin() || (isSignedIn() && (
+        request.auth.uid == teacherId ||
+        (linkedEntityId() != '' && linkedEntityId() == teacherId)
+      ));
+    }
+
+    // Dedicated biometric vault: admin, the owning teacher, or a linked verified teacher entity.
+    // No other staff member can read or list it.
+    match /teacherBiometricVault/{teacherId} {
+      allow get: if canAccessTeacherBiometric(teacherId);
+      allow list: if isAdmin();
+      allow create, update: if canAccessTeacherBiometric(teacherId) &&
+        isValidTeacherBiometricDoc(request.resource.data) &&
+        request.resource.data.teacherId == teacherId;
+      allow delete: if canAccessTeacherBiometric(teacherId);
     }
 
     match /guardians/{noteId} {
@@ -940,6 +1033,19 @@ service cloud.firestore {
             (
               request.resource.data.get('student_uid', '') == request.auth.uid ||
               matchesAuthenticatedIdentity(request.resource.data.student_id)
+            ) &&
+            (
+              // A UTR may only reach PENDING_APPROVAL together with its atomically
+              // bound used_utr_locks document (same batch, same txn/student/amount).
+              request.resource.data.status != 'PENDING_APPROVAL' ||
+              (
+                request.resource.data.utr_number.size() >= 6 &&
+                existsAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)) &&
+                getAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)).data.txn_id == txnId &&
+                getAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)).data.utr_number == request.resource.data.utr_number &&
+                getAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)).data.student_id == request.resource.data.student_id &&
+                getAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)).data.amount_paise == request.resource.data.amount_paise
+              )
             )
           )
         );
@@ -964,14 +1070,30 @@ service cloud.firestore {
             request.resource.data.signal_nonce == resource.data.signal_nonce &&
             request.resource.data.timestamp == resource.data.timestamp &&
             request.resource.data.expires_at_ms == resource.data.expires_at_ms &&
-            request.resource.data.payment_type == resource.data.payment_type
+            request.resource.data.payment_type == resource.data.payment_type &&
+            (
+              request.resource.data.status != 'PENDING_APPROVAL' ||
+              (
+                request.resource.data.utr_number.size() >= 6 &&
+                existsAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)) &&
+                getAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)).data.txn_id == txnId &&
+                getAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)).data.utr_number == request.resource.data.utr_number &&
+                getAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)).data.student_id == request.resource.data.student_id &&
+                getAfter(/databases/$(database)/documents/used_utr_locks/$(request.resource.data.utr_number)).data.amount_paise == request.resource.data.amount_paise
+              )
+            )
           )
         );
       allow delete: if isAdmin();
     }
 
     match /used_utr_locks/{utrNumber} {
-      allow get: if isSignedIn();
+      // The client may only read its own claim (or Admin any). Existence checks for a
+      // foreign UTR are denied; the atomic batch rule below is the real gate.
+      allow get: if isAdmin() || (isSignedIn() && (
+        resource.data.get('student_id', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('student_id', ''))
+      ));
       allow list: if isAdmin();
       allow create: if isSignedIn() &&
         !exists(/databases/$(database)/documents/used_utr_locks/$(utrNumber)) &&
@@ -982,7 +1104,19 @@ service cloud.firestore {
         request.resource.data.student_id is string && request.resource.data.student_id.size() >= 1 &&
         (isAdmin() || request.resource.data.student_id == request.auth.uid || matchesAuthenticatedIdentity(request.resource.data.student_id)) &&
         request.resource.data.amount_paise is int && request.resource.data.amount_paise > 0 &&
-        request.resource.data.locked_at_ms is int && request.resource.data.locked_at_ms > 0;
+        request.resource.data.locked_at_ms is int && request.resource.data.locked_at_ms > 0 &&
+        (
+          isAdmin() ||
+          // Atomic binding: the matching UPI record must be written in the same batch
+          // with PENDING_APPROVAL, the same UTR, student and amount.
+          (
+            existsAfter(/databases/$(database)/documents/upi_transactions/$(request.resource.data.txn_id)) &&
+            getAfter(/databases/$(database)/documents/upi_transactions/$(request.resource.data.txn_id)).data.status == 'PENDING_APPROVAL' &&
+            getAfter(/databases/$(database)/documents/upi_transactions/$(request.resource.data.txn_id)).data.utr_number == utrNumber &&
+            getAfter(/databases/$(database)/documents/upi_transactions/$(request.resource.data.txn_id)).data.student_id == request.resource.data.student_id &&
+            getAfter(/databases/$(database)/documents/upi_transactions/$(request.resource.data.txn_id)).data.amount_paise == request.resource.data.amount_paise
+          )
+        );
       allow update: if false;
       allow delete: if isAdmin();
     }
@@ -1085,10 +1219,15 @@ service cloud.firestore {
         resource.data.get('studentUid', '') == request.auth.uid ||
         matchesAuthenticatedIdentity(resource.data.get('studentUid', ''))
       ));
-      allow write: if isStaffOrAdmin();
+      // Sessions are created/closed by the startExamSession / gradeExamSubmission server
+      // functions (Admin SDK). Admin keeps an operational override; teachers have none.
+      allow write: if isAdmin();
     }
 
     match /revoked_devices/{deviceFp} {
+      // Must stay readable by any signed-in user: DeviceRevocationGuard checks its own
+      // device fingerprint, and rules cannot see that local fingerprint to scope the get.
+      // Writes remain Admin-only.
       allow get: if isSignedIn();
       allow list: if isAdmin();
       allow create, update, delete: if isAdmin();
@@ -1110,7 +1249,9 @@ service cloud.firestore {
     }
 
     match /registrationNumbers/{regNo} {
-      allow get: if isSignedIn();
+      // No client flow reads this collection (verified by source search); the doc has no
+      // owner field, so signed-in read access cannot be scoped safely. Admin-only.
+      allow get: if isAdmin();
       allow list: if isAdmin();
       allow create, update, delete: if false; // server-only
     }
