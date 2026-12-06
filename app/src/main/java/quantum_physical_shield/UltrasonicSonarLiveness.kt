@@ -136,13 +136,20 @@ object UltrasonicSonarLiveness {
             recorder = listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC)
                 .firstNotNullOfOrNull { source ->
                     runCatching {
-                        AudioRecord(
+                        val candidate = AudioRecord(
                             source,
                             SAMPLE_RATE_HZ,
                             AudioFormat.CHANNEL_IN_MONO,
                             AudioFormat.ENCODING_PCM_16BIT,
                             maxOf(minRecBuf, sampleCount * 2)
-                        ).takeIf { it.state == AudioRecord.STATE_INITIALIZED }
+                        )
+                        if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                            candidate
+                        } else {
+                            // Never leak a half-initialized recorder holding the microphone.
+                            runCatching { candidate.release() }
+                            null
+                        }
                     }.getOrNull()
                 }
             player = AudioTrack.Builder()

@@ -119,6 +119,19 @@ object MathShieldConnector {
     }
 
     fun verifySignedEnvelope(envelope: MathShieldSignedEnvelope): Boolean {
+        // Verify the Shamir-HMAC signature as well (requires the session shares in memory);
+        // without them the envelope cannot be honestly verified.
+        if (activeShamirShares.size < 3) return false
+        val expectedHmac = runCatching {
+            ShamirMemoryVault.reconstructAndSign(activeShamirShares.take(3), envelope.originalPayload)
+        }.getOrNull() ?: return false
+        if (!java.security.MessageDigest.isEqual(
+                expectedHmac.toByteArray(Charsets.UTF_8),
+                envelope.shamirHmacSignatureHex.toByteArray(Charsets.UTF_8)
+            )
+        ) {
+            return false
+        }
         val zkpValid = runCatching {
             ZkpSchnorrAuth.verifyProof(
                 publicKeyHex = envelope.zkpProof.publicKeyYHex,

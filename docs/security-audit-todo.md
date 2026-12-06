@@ -1416,6 +1416,77 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 - Slash commands: none.
 - Mutation testing tooling: not run; route-capability, clock-rollback, hash-chain, PoW and honeypot guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 18 OF 30 (2026-12-06): `math_brahmastra_native` & `quantum_physical_shield` (crypto, math & sensor engines)
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `ac1389b`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P18-1 | `quantum_physical_shield/QuantumAutoPlug.kt:52-63` | `armed = true` (and the armed flag) was hardcoded even when the thermal or Poincaré self-tests failed. | Armed derives from both real results. |
+| P18-2 | `quantum_physical_shield/UltrasonicSonarLiveness.kt:136-154` | A half-initialized `AudioRecord` from the first audio source was discarded without `release()` (microphone lock risk). | The failed candidate is released immediately. |
+| P18-3 | `math_brahmastra_native/MathShieldConnector.kt:121-134` | `verifySignedEnvelope` verified the ZKP and the AEAD round-trip but never the Shamir-HMAC signature. | The HMAC is now verified too; it fails closed when session shares are not in memory. |
+
+## Verified real (no change)
+
+- `ShamirMemoryVault`: real Shamir over GF(2^521−1) with `SecureRandom` coefficients, `2 <= threshold <= totalShares` bounds, duplicate-x rejection, Lagrange `modInverse` (denominator non-zero by construction), range/hex validation and buffer scrubbing.
+- `ZkpSchnorrAuth`: real Schnorr over the RFC 3526 1536-bit safe prime with `SecureRandom` nonces, Fiat–Shamir SHA-256 challenge, subgroup/range/degenerate-element checks, bounded replay cache and fail-closed verification.
+- `LorenzChaosCipher`: real Tink AES-256-GCM AEAD with the Lorenz seed bound as AAD; RK4 has finite/bounds guards and the keystream is capped and documented as non-cryptographic.
+- `SiliconPufEngine`: real Keystore attestation key with `KeyInfo` hardware-backing inspection; the fingerprint is deterministic from the public-key digest plus hardware descriptors (jitter is telemetry only); emulator markers are rejected.
+- `TremorFftSentinel`: real radix-2 Cooley–Tukey FFT with power-of-2 bounds, finite guards, DC removal, a real hardware ring buffer and no fabricated wave when samples are missing.
+- `MathShieldConnector`: state booleans come from actual PUF/tremor results; envelopes now verify HMAC + ZKP + AEAD round-trip.
+- `KolmogorovTouchTopology`: real B-spline basis math with obscured-flag and NaN guards; normal taps pass, zero-area taps fail.
+- `PoincareHyperbolicVault`: Tink AEAD is the real primitive; Möbius projection is used only for AAD/display with a floored complex divisor (no NaN/Infinity), and the disk anchor is constrained to |w0| < 0.99.
+- `PrnuSensorFingerprint`: real high-pass residual extraction on capped dimensions (8..64), flat-frame variance guard, NCC denominator guard, bitmap recycling.
+- `ThermalClockDriftEngine`: real `PowerManager.currentThermalStatus`, SELinux-safe `/sys/class/thermal` reads that honestly return `null`, and monotonic clock-consistency checks.
+- `UltrasonicSonarLiveness`: `RECORD_AUDIO` checked, main-thread deferral, `AudioTrack`/`AudioRecord` released in `finally`, explicit `DEFERRED_TO_CAMERA_LIVENESS` when hardware/permission is unavailable (never fakes liveness), and real cross-correlation multi-path analysis.
+
+## Needs follow-up (not fixed in Phase 18)
+
+- **N1 (Medium):** `PoincareHyperbolicVault` has no hyperbolic-distance function; the disk projection is not a cryptographic primitive (Tink AEAD is).
+- **N2 (Medium):** `PrnuSensorFingerprint` returns `ncc = 1.0` when no reference residual is supplied, so any textured frame is labelled `isAuthenticPhysicalCmos` (callers mostly use the digest).
+- **N3 (Low):** `ThermalClockDriftEngine.newtonCoolingFitResidual` is a timing-drift ratio, not a Newton cooling fit; the thermodynamic "proof" is monotonic consistency plus plausible temperature readings.
+- **N4 (Low):** `SiliconPufEngine`'s timing-loop accumulator is never read (the JIT may elide it); it is telemetry only and never part of the fingerprint.
+- **N5 (Info):** intermediate Shamir `BigInteger` coefficients cannot be truly wiped (immutable), only set to ZERO.
+- **N6 (Low):** the ZKP replay cache evicts arbitrary entries at its cap (bounded-memory tradeoff).
+- **N7 (Low):** `verifySignedEnvelope` now requires the session shares in memory (not persisted across a process restart).
+- **N8 (Info):** `PoincareHyperbolicVault` in-memory entries are never evicted (ciphertext only).
+- **N9 (Medium):** ultrasonic sonar is best-effort; many budget-phone speakers/mics cannot emit or receive 19.5 kHz, so the honest outcome is `DEFERRED` (never a fake pass).
+- **N10 (Info):** `TremorFftSentinel` pads short windows by repeating samples.
+- **N11 (Info):** `QuantumAutoPlug.prnuBaselineDigestHex` is a hardware-descriptor digest, not a camera PRNU.
+- **N12 (Info):** Phase 18 tests are deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 12 in-scope files read in full | PASS | 1,941 lines |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `ac1389b` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests | NOT TESTED | deferred to CI; contracts inspected (`armed` still true under Robolectric, Poincaré round-trip, sonar 3D frame, flat PRNU rejected) |
+| SecureRandom for Shamir/ZKP | PASS (static) | `SecureRandom` used, never `kotlin.random.Random` |
+| Prime field / subgroup validity | PASS (static) | 2^521−1 Mersenne prime; RFC 3526 safe prime |
+| Duplicate share x-coordinate rejected | PASS (static) | explicit set-size check |
+| NaN/Infinity/division-by-zero guards | PASS (static) | finite checks and coerced denominators throughout |
+| Poincaré norm clamp | PASS (static) | |w0| < 0.99 and divisor floor |
+| PRNU dimension cap | PASS (static) | `sampleDim.coerceIn(8, 64)` |
+| Thermal sysfs SELinux-safe | PASS (static) | `runCatching` → honest `null` |
+| Audio hardware released | PASS after P18-2 | `finally` block |
+| No fake liveness on missing hardware | PASS (static) | explicit DEFERRED outcome |
+| `armed` reflects self-tests | PASS after P18-1 | derived boolean |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; field/prime/subgroup, Poincaré norm, FFT variance and liveness thresholds reviewed manually.
+
+
 
 
 

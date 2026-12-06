@@ -49,11 +49,16 @@ object QuantumAutoPlug {
             .digest(hardwareDescriptor.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-        isArmed.set(true)
+        val thermalVerified = thermal.isPhysicalSiliconThermodynamics
+        val sessionSealed = poincareEntry.tinkAeadCiphertext.isNotEmpty() &&
+            poincareEntry.transformedPoints.isNotEmpty()
+        // Armed only when the real self-tests passed (never hardcoded all-green).
+        val allChecksPassed = thermalVerified && sessionSealed
+        isArmed.set(allChecksPassed)
         val status = QuantumShieldStatus(
-            armed = true,
-            thermalDriftVerified = thermal.isPhysicalSiliconThermodynamics,
-            poincareSessionSealed = poincareEntry.tinkAeadCiphertext.isNotEmpty() && poincareEntry.transformedPoints.isNotEmpty(),
+            armed = allChecksPassed,
+            thermalDriftVerified = thermalVerified,
+            poincareSessionSealed = sessionSealed,
             prnuBaselineDigestHex = hardwareDigestHex
         )
         lastStatus = status
