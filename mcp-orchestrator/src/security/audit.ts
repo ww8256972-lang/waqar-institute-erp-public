@@ -5,7 +5,7 @@
  * Order matters: sanitize + redact BEFORE computing the chain hash, so
  * verifyChain() can recompute it from the persisted line.
  */
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { redactSecrets, stripSecretKeys } from "./secrets.js";
@@ -119,17 +119,37 @@ export class AuditLog {
       return [];
     }
   }
+  head(): { hash: string; count: number } {
+    return { hash: this.lastHash, count: this.seq };
+  }
 }
 
-export function verifyChain(events: AuditEvent[]): { ok: boolean; brokenAt: number | null } {
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  if (ab.length !== bb.length) return false;
+  return timingSafeEqual(ab, bb);
+}
+
+export function verifyChain(
+  events: AuditEvent[],
+  expected?: { headHash?: string; count?: number },
+): { ok: boolean; brokenAt: number | null } {
   let prev = GENESIS;
   for (const e of events) {
-    if (e.prevHash !== prev) return { ok: false, brokenAt: e.seq };
+    if (!safeEqual(e.prevHash, prev)) return { ok: false, brokenAt: e.seq };
     const body = { ...e } as Record<string, unknown>;
     delete body.hash;
     const recomputed = hashEntry(prev, body as Omit<AuditEvent, "hash">);
-    if (recomputed !== e.hash) return { ok: false, brokenAt: e.seq };
+    if (!safeEqual(recomputed, e.hash)) return { ok: false, brokenAt: e.seq };
     prev = e.hash;
+  }
+  // Optional external anchor: detects truncation/rollback of the persisted log.
+  if (expected?.count !== undefined && events.length !== expected.count) {
+    return { ok: false, brokenAt: events.length };
+  }
+  if (expected?.headHash !== undefined && !safeEqual(prev, expected.headHash)) {
+    return { ok: false, brokenAt: events.length };
   }
   return { ok: true, brokenAt: null };
 }

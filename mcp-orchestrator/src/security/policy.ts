@@ -52,7 +52,8 @@ function isReadOnly(tool: string): boolean {
  * `*contains*`, `server.tool`. Shared by allow + deny (single source of truth).
  */
 function canon(s: string): string {
-  return s.replace(/[^A-Za-z0-9_.*]/g, "_");
+  // Case-insensitive by design: `SERVER__EXECUTE` / `Delete_File` must match `*execute*` / `*delete*`.
+  return s.toLowerCase().replace(/[^a-z0-9_.*]/g, "_");
 }
 
 export function matchPattern(patternIn: string, keyIn: string): boolean {

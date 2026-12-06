@@ -17,6 +17,7 @@ export interface ServerDeps {
   catalog: () => CatalogEntry[];
   name?: string;
   version?: string;
+  policyStatus?: () => { policyFile: string | null; policyOk: boolean };
 }
 
 const READONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
@@ -57,6 +58,7 @@ export function createServer(deps: ServerDeps): McpServer {
         },
         transport: "stdio",
         security: "deny-by-default policy; scoped env; hash-chained audit; no secret logging",
+        policy: deps.policyStatus ? deps.policyStatus() : undefined,
       });
     },
   );
@@ -239,7 +241,9 @@ export function createServer(deps: ServerDeps): McpServer {
     { title: "Verify audit", description: "Verify the hash-chained audit log is intact.", inputSchema: {}, annotations: READONLY },
     async () => {
       const events = await audit.read();
-      return text({ events: events.length, ...verifyChain(events) });
+      // Anchor against the in-memory head so a truncated/rolled-back file is detected.
+      const head = audit.head();
+      return text({ events: events.length, ...verifyChain(events, { headHash: head.hash, count: head.count }) });
     },
   );
 

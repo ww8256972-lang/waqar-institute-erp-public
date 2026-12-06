@@ -180,16 +180,29 @@ export function collectSecretValues(env: NodeJS.ProcessEnv | Record<string, stri
   return vals;
 }
 
-/** Recursively drop secret-ish keys from a JSON-able value (defense in depth). */
+/** Recursively drop secret-ish keys from a JSON-able value (defense in depth). Cycle-safe. */
 export function stripSecretKeys<T>(value: T): T {
-  if (Array.isArray(value)) return value.map((v) => stripSecretKeys(v)) as unknown as T;
+  return stripSecretKeysInner(value, new WeakSet<object>()) as T;
+}
+
+function stripSecretKeysInner(value: unknown, seen: WeakSet<object>): unknown {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return "[Circular]";
+    seen.add(value);
+    const arr = value.map((v) => stripSecretKeysInner(v, seen));
+    seen.delete(value);
+    return arr;
+  }
   if (value && typeof value === "object") {
+    if (seen.has(value)) return "[Circular]";
+    seen.add(value);
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (k === "env" || k === "secrets" || k === "credentials" || SECRET_NAME_RE.test(k)) continue;
-      out[k] = stripSecretKeys(v);
+      out[k] = stripSecretKeysInner(v, seen);
     }
-    return out as unknown as T;
+    seen.delete(value);
+    return out;
   }
   return value;
 }

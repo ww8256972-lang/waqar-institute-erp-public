@@ -135,7 +135,7 @@ async function main(): Promise<void> {
     const events = await rt.audit.read();
     console.log(JSON.stringify({ events: events.length, ...verifyChain(events) }, null, 2));
   } else {
-    const server = createServer({ orchestrator: rt.orchestrator, registry: rt.registry, audit: rt.audit, catalog: loadCatalog });
+    const server = createServer({ orchestrator: rt.orchestrator, registry: rt.registry, audit: rt.audit, catalog: loadCatalog, policyStatus });
     const transport = new StdioServerTransport();
     await server.connect(transport);
     // stdio server runs until client disconnects

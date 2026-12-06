@@ -1883,6 +1883,73 @@ Static-only pass: no Gradle/kotlinc/OpenFGA/adb/Frida locally. `bash -n` and a P
 - Slash commands: none.
 - Mutation testing tooling: not run; OpenFGA relations, PII redaction, Admin role guards and WorkManager bounds reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 24 OF 30 (2026-12-06): `mcp-orchestrator` (policy, audit chain, secret redaction, server registry) & repo tooling hygiene
+
+Static-only pass: no `pnpm install`, `vitest`, `tsc` or Gradle locally. Python JSON validation was the only executable check. The vitest/typecheck runs are deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `c9717c6`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P24-1 | `mcp-orchestrator/src/security/policy.ts:54-57` | `canon()` preserved case, so deny globs were case-sensitive: `SERVER__EXECUTE` or `Delete_File` bypassed `*execute*` / `*delete*`. | Lowercases both pattern and key (allow + deny share the canonicalizer). |
+| P24-2 | `mcp-orchestrator/src/security/audit.ts:124-161` | `verifyChain` compared hashes with `!==` (not constant-time) and could not detect a truncated log. | Uses `crypto.timingSafeEqual`; accepts an optional expected head/count anchor; `AuditLog.head()` exposes it and `orchestrator_verify_audit` passes it. |
+| P24-3 | `mcp-orchestrator/src/security/secrets.ts:183-212` | `stripSecretKeys` recursed forever on circular structures (stack overflow before redaction). | Cycle-safe via path-tracked `WeakSet` with a `[Circular]` placeholder. |
+| P24-4 | `mcp-orchestrator/src/server.ts:17-20,58-61` + `src/index.ts:138` | The policy-file status (loaded vs malformed → deny-all) was never surfaced to the MCP client. | Included in `orchestrator_status` through `ServerDeps.policyStatus`. |
+
+## Verified real (no change)
+
+- `policy.ts` + `config/policy.json`: deny-by-default (empty allowlist = nothing), explicit deny precedence (global, per-agent, `server.*`), per-agent narrowing, dangerous-tool deny, `require_approval` fails closed, malformed policy denies, regex escaping. Production policy is a curated read-only CyberChef allowlist with a deny list.
+- `audit.ts`: canonical key-sorted JSON, SHA-256 chain linking, secret stripping/redaction **before** hashing, serialized append queue, `args` reduced to key names.
+- `secrets.ts`: fail-closed `${VAR}` interpolation, minimal safe base env, per-server mapped env only (whole env never inherited), `SecretError` carries variable names only.
+- `ServerRegistry.ts`: agent allowlist enforced, policy checked on every call, audit on allow/deny/error paths, duplicate server ids refused, `enabled` gate, pinned local entrypoints, banned shells/package-fetchers, banned auto-confirm args, `${...}` rejected in argv.
+- `Orchestrator.ts` / `server.ts`: bounded `maxSteps` (1..8), single dispatch, allowance double-checked; `orchestrator_request_tool` never connects or executes and never auto-enables.
+- `index.ts`: policy merge fails closed to deny-all on malformed files, a single server error is audited without taking the orchestrator down, `.env` loaded before secret collection, clean SIGINT/SIGTERM shutdown.
+- `firstparty/projectAgents.ts`: least-privilege tool globs and server sets.
+- `catalog/*`: pure regex-escaped parsers, depth-capped directory walk, fixed output path.
+- Repo tooling: `opencode.json`, `.antigem/run.json`, `android-pt/schemas/finding.schema.json`, all `mcp-orchestrator/config/*.json`, `package.json` and `tsconfig.json` are valid JSON with zero real secret patterns.
+
+## Needs follow-up (not fixed in Phase 24)
+
+- **N1 (Medium):** `assertSafeCommand` is a banlist (shells, package-fetchers), not an interpreter allowlist; the command comes from a reviewed config file and no shell is spawned, so arguments are inert.
+- **N2 (Medium):** `opencode.json` commits a localhost development API-key placeholder for the `127.0.0.1` Paperclip server (not a production credential); it should come from the environment.
+- **N3 (Low):** `config/servers.json` references another project's `node_modules` path (operational fragility).
+- **N4 (Low):** a malformed `servers.json` is silently ignored (fail-safe: no downstream servers, no audit entry for the file itself).
+- **N5 (Low):** `AuditLog.init` trusts the last line's hash without verifying the chain (verification is a separate step).
+- **N6 (Info):** `opencode.json` stays as-is and the untracked `.opencode/skills/` and `opencode.json.bak` are documented, not deleted (never-delete rule).
+- **N7 (Info):** `vitest`/`tsc` runs are deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 11 in-scope groups read in full | PASS | sources + configs + docs |
+| Tests read (cross-check) | PARTIAL | policy/audit/secrets tests read; registry/orchestrator/catalog tests not read |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `c9717c6` |
+| No pnpm/vitest/tsc/gradle | PASS | reads, greps, `git`, Python JSON only |
+| JSON syntax (10 files) | PASS | Python `json.load` all OK |
+| Secret patterns in repo configs | PASS | redacted scan: 0 hits (no values printed) |
+| TypeScript compile / typecheck | NOT TESTED | deferred to Phases 28–30 |
+| `vitest` suite | NOT TESTED | deferred to CI |
+| Deny-by-default | PASS (static) | empty allowlist denies |
+| Case-insensitive deny | PASS after P24-1 | lowercase canonicalization |
+| Constant-time chain verify | PASS after P24-2 | `timingSafeEqual` |
+| Truncation/rollback detection | PASS after P24-2 | optional head/count anchor |
+| Circular-safe redaction | PASS after P24-3 | WeakSet guard |
+| Scoped child env | PASS (static) | safe base + mapped keys only |
+| Command safety | PASS (static) | no shell/package-fetch spawns (N1) |
+| Agent allowlist | PASS (static) | `allowedAgentIds` |
+| Policy status surfaced | PASS after P24-4 | `orchestrator_status.policy` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; deny-wins policy, redactor, audit-chain verifier and command guards reviewed manually.
+
+
 
 
 
