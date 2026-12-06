@@ -1607,6 +1607,75 @@ Static-only pass: no CMake/NDK/clang++/adb/Frida locally. Native builds and adve
 - Slash commands: none.
 - Mutation testing tooling: not run; VM step/stack bounds, cosine guards, mmap failure, and constant-time compare reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 21 OF 30 (2026-12-06): `:security` library module & `shared-crypto` (`HybridKem`)
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `991c8fc`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P21-1 | `security/src/main/kotlin/com/institute/security/authz/AuthzClient.kt:50-55` | The authorization cache was unbounded: expired entries were never removed and every new `relation|object` key accumulated forever. | TTL-evicts at 512 entries and resets if still full. |
+| P21-2 | `security/src/main/kotlin/com/institute/security/device/DpopSigner.kt:66-82` | `derToRaw` indexed the DER buffer without bounds checks (malformed DER → `ArrayIndexOutOfBoundsException`). | Every length field is validated against the buffer length before access; `fix32` leading-zero/sign-byte handling verified. |
+| P21-3 | `security/src/main/kotlin/com/institute/security/net/SecureHttp.kt:73-85` | A gateway 401 left the rejected token cached. | `SessionManager.clear()` on 401. |
+| P21-4 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt:1655-1660` | `SessionManager.clear()` and `AuthzClient.clear()` were never called on sign-out (stale token/authorization across accounts). | Both are cleared in `signOut` (guarded). |
+
+## Verified real (no change)
+
+- `HybridKem.kt`: real BouncyCastle ML-KEM-768 + X25519; HKDF-SHA256 binds **both** shared secrets (`ikm = ssKem || ssX`) and the ciphertext transcript (`salt = SHA-256(kemCt || ephPub)`, `info` includes `kid`); fresh 12-byte CSPRNG nonce; AES-256-GCM with 128-bit tag and AAD; `open` validates kid/nonce/eph lengths and fails closed on tamper/wrong key; all secret arrays zeroized in `finally`.
+- `SecureEnvelope.kt`: standard padded Base64 matches the gateway's `Base64.getDecoder()`; AAD `action|objectId|ts|nonce` matches `PqcEnvelopeService.openVerified` (4-part parse, context match, ±600 s window, nonce replay store); missing PQC keys raise an explicit error.
+- `DeviceKeyManager.kt`: real AndroidKeyStore EC P-256 with attestation challenge, StrongBox preferred with TEE fallback, certificate-chain retrieval, DER signing, key deletion.
+- `DpopSigner.kt`: RFC 9449 header (`typ/alg/jwk`) and claims (`htm/htu/iat/jti/ath`), RFC 7638 thumbprint, DER→64-byte IEEE P1363 conversion (what Nimbus `ECDSAVerifier` expects), `htu` query/fragment stripped like the gateway.
+- `IntegrityProvider.kt`: real Standard Play Integrity token request bound to request hash + cloud project; no fake verdicts.
+- `SecureHttp.kt`: HTTPS required for non-local gateways, at least one SPKI pin required, no `TrustAll`/permissive `HostnameVerifier`, bounded call timeout, DPoP proof attached.
+- `SessionManager.kt`: tokens only in memory (no plaintext prefs), mutex-serialized, 30 s refresh margin, explicit `clear()`.
+- `SecurityConfig.kt`/`SecurityInitializer.kt`/`SecurityKit.kt`/`security/build.gradle.kts`: `shared-crypto` sourceSet wired, Base64 decoding safe, public config only, no hardcoded secrets.
+- Cross-check `security-gateway/Gate.kt` `DpopVerifier` and `EnclaveClient.kt` `PqcEnvelopeService`: wire format, thumbprint, `ath`, AAD structure, timestamp window and nonce replay are 100% compatible with the client.
+
+## Needs follow-up (not fixed in Phase 21)
+
+- **N1 (Medium):** `SessionManager` persists no token or device ID, so every process restart re-runs device enrollment (potential duplicate device records) - functional, not a secret exposure.
+- **N2 (Low):** `DpopInterceptor` blocks an OkHttp thread with `runBlocking` while the token mutex is held (no deadlock observed, but it is a blocking call inside an interceptor).
+- **N3 (Low):** `DeviceKeyManager.publicKey()`/`sign()` throw when the key is missing; callers must call `ensureKey` first.
+- **N4 (Low):** `HybridKem` recipient key holders expose mutable `ByteArray`s (no defensive copies).
+- **N5 (Low):** the gateway `htu` check is an exact string match against `publicUrl(call)`; a proxy host/scheme mismatch would reject valid proofs (deployment configuration).
+- **N6 (Info):** App Check / Play Integrity tokens are requested here; server-side verdict verification lives outside this module.
+- **N7 (Info):** cleartext is allowed only for localhost/emulator hosts in `SecureHttp`.
+- **N8 (Info):** the `:security` module lint is non-blocking (`abortOnError = false`).
+- **N9 (Info):** `HybridKemTest`/`SecurityModuleTest` execution is deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 12 in-scope files read in full | PASS | 922 lines + 4 cross-check files (950 lines) |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `991c8fc` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests (`HybridKemTest`, `SecurityModuleTest`) | NOT TESTED | deferred to CI |
+| ML-KEM + X25519 both bound in HKDF | PASS (static) | `ikm = ssKem + ssX`, transcript salt |
+| Fresh CSPRNG nonce / GCM tag + AAD | PASS (static) | 12-byte `rng` nonce, `GCMParameterSpec(128, …)` |
+| `open` fails closed on tamper/wrong AAD/key | PASS (static) | GCM authentication + length requires |
+| Secret zeroization | PASS (static) | `finally` blocks in seal/open/derive |
+| Wire parity client↔gateway | PASS (static) | Base64, AAD, kid, fields |
+| ES256 raw 64-byte signature | PASS (static) | `derToRaw` + `fix32`; test asserts 64 bytes |
+| JWK thumbprint parity | PASS (static) | RFC 7638 canonical order on both sides |
+| SecureHttp no TrustAll / pins enforced | PASS (static) | scheme + pin `require` |
+| Token storage | PASS (static) | memory-only, no plaintext prefs |
+| Authz fail-closed + bounded cache | PASS after P21-1 | `false` on error, 512-entry cap |
+| Authz/session cleared on sign-out | PASS after P21-3/P21-4 | 401 wipe + signOut wiring |
+| Integrity verdict honesty | PASS (static) | real token request, no mocked verdict |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; KEM open/seal, HKDF binding, DPoP signature format and authz fail-closed guards reviewed manually.
+
+
 
 
 

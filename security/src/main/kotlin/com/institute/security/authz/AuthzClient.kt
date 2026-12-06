@@ -47,6 +47,11 @@ class AuthzClient(
             false // Fail-closed for UI gate on network/gateway failure
         }
 
+        if (cache.size >= MAX_CACHE_ENTRIES) {
+            // Bounded memory: drop expired entries, then reset if still full.
+            cache.entries.removeIf { now - it.value.at >= CACHE_TTL_MS }
+            if (cache.size >= MAX_CACHE_ENTRIES) cache.clear()
+        }
         cache[key] = Entry(allowed, clockMs())
         allowed
     }
@@ -55,6 +60,7 @@ class AuthzClient(
 
     private companion object {
         const val CACHE_TTL_MS = 60_000L
+        const val MAX_CACHE_ENTRIES = 512
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

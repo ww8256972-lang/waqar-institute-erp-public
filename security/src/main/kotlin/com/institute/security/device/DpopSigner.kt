@@ -69,12 +69,14 @@ object DpopSigner {
         if (der[1].toInt() and 0x80 != 0) {
             o += der[1].toInt() and 0x7f
         }
-        require(der[o] == 0x02.toByte()) { "Expected INTEGER for R" }
+        require(o + 2 <= der.size && der[o] == 0x02.toByte()) { "Expected INTEGER for R" }
         val rLen = der[o + 1].toInt() and 0xff
+        require(o + 2 + rLen <= der.size) { "Truncated ECDSA DER R" }
         val r = der.copyOfRange(o + 2, o + 2 + rLen)
         o += 2 + rLen
-        require(der[o] == 0x02.toByte()) { "Expected INTEGER for S" }
+        require(o + 2 <= der.size && der[o] == 0x02.toByte()) { "Expected INTEGER for S" }
         val sLen = der[o + 1].toInt() and 0xff
+        require(o + 2 + sLen <= der.size) { "Truncated ECDSA DER S" }
         val s = der.copyOfRange(o + 2, o + 2 + sLen)
         return fix32(r) + fix32(s)
     }

@@ -1651,6 +1651,13 @@ class InstituteViewModel(
         com.waqar.institute.cache.PortalStateCacheManager.clearCache()
         com.waqar.institute.ui.state.ReactiveUdfStateFlowManager.resetState()
         com.example.ai.AiLocalCacheRepository.clearMemoryCache()
+        // Cross-module credential/authorization caches must not survive a sign-out.
+        runCatching { com.institute.security.net.SessionManager.clear() }
+        runCatching {
+            if (com.institute.security.SecurityKit.isInitialized()) {
+                com.institute.security.SecurityKit.authz.clear()
+            }
+        }
         authServiceProvider.signOut(appContext)
         cancelRealtimeStreams()
         rawStudents = emptyList()

@@ -71,11 +71,16 @@ class DpopInterceptor(
         }
 
         val token = runBlocking { tokenProvider() }
-        return chain.proceed(
+        val response = chain.proceed(
             orig.newBuilder()
                 .header("Authorization", "DPoP $token")
                 .header("DPoP", proofProvider(orig.method, htu, token))
                 .build(),
         )
+        // A rejected token must never stay cached: force a fresh device exchange next time.
+        if (response.code == 401) {
+            SessionManager.clear()
+        }
+        return response
     }
 }
