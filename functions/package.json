@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Zero-Trust Firebase Cloud Functions SSE Proxy for Waqar Computer Institute ERP OpenAI/ChatGPT Tutor with Firebase App Check enforcement",
   "main": "index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
   "engines": {
     "node": "20"
   },

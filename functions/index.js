@@ -483,7 +483,7 @@ function decodeBase64UrlToBuffer(b64url) {
   return Buffer.from(normalized + pad, "base64");
 }
 
-function validateDpopClaims(payload, method, targetPath, nowSec = Math.floor(Date.now() / 1000), bodyDigest = "") {
+function validateDpopClaims(payload, method, targetPath, nowSec = Math.floor(Date.now() / 1000), bodyDigest = "", requestHost = "") {
   if (!payload || typeof payload !== "object") {
     return { ok: false, status: 401, error: "Unparseable X-WCI-DPoP payload." };
   }
@@ -512,6 +512,12 @@ function validateDpopClaims(payload, method, targetPath, nowSec = Math.floor(Dat
     const htuPath = String(parsedHtu.pathname || "").replace(/\/+$/, "");
     if (reqPath && htuPath && !htuPath.endsWith(reqPath)) {
       return { ok: false, status: 401, error: "X-WCI-DPoP target URL path mismatch." };
+    }
+    if (requestHost) {
+      const expectedHost = String(requestHost).trim().toLowerCase();
+      if (!expectedHost || String(parsedHtu.hostname || "").toLowerCase() !== expectedHost) {
+        return { ok: false, status: 401, error: "X-WCI-DPoP target URL host mismatch." };
+      }
     }
   } catch (_) {
     return { ok: false, status: 401, error: "Malformed X-WCI-DPoP target URL (htu)." };
@@ -580,7 +586,8 @@ async function verifyDpopProof(req, db, uid) {
     req.method,
     req.path || req.originalUrl,
     Math.floor(Date.now() / 1000),
-    actualBodyHash
+    actualBodyHash,
+    req.hostname || String(req.headers?.host || "").split(":")[0]
   );
   if (!claimValidation.ok) {
     return claimValidation;
@@ -1802,8 +1809,11 @@ exports.streamInstituteAiTutor = onRequest(
             return;
           }
         }
-      } catch (_) {
-        // Proceed to guard checks
+      } catch (lockErr) {
+        // FAIL CLOSED: without the lock record we cannot prove the student is not locked.
+        console.error("[streamInstituteAiTutor] AI lock lookup failed:", lockErr?.code || "unknown");
+        res.status(503).json({ error: "AI security lock verifier temporarily unavailable." });
+        return;
       }
     }
 
@@ -2101,6 +2111,7 @@ function stripCorrectOptionIndex(paperJson) {
         delete copy.correctOptionIndex;
         delete copy.correctAnswer;
         delete copy.answerKey;
+        delete copy.explanation;
         clean.push(copy);
       }
       return clean;
@@ -2189,7 +2200,9 @@ exports.startExamSession = onRequest(
     }
 
     try {
-      let authoritativeDurationSec = Number(body.durationSeconds || 0);
+      // Duration is authoritative from the exam document only; a client-supplied value is a hint,
+      // never a source of truth (a student could otherwise request the maximum window).
+      let authoritativeDurationSec = 0;
       const examSnap = await db.collection("exams").doc(examId).get();
       if (!examSnap.exists) {
         return res.status(404).json({ error: "Exam not found." });
@@ -2229,7 +2242,8 @@ exports.startExamSession = onRequest(
           if (stuSnap.exists) studentBatchId = String(stuSnap.data()?.batchId || "");
         }
         const examBatchId = String(examData.batchId || "");
-        if (examBatchId && studentBatchId && examBatchId !== studentBatchId) {
+        // FAIL CLOSED: an exam bound to a batch requires a known, matching student batch.
+        if (examBatchId && examBatchId !== studentBatchId) {
           return res.status(403).json({ error: "This exam is not assigned to your batch." });
         }
       }
@@ -2366,50 +2380,25 @@ function verifyAttendanceQrPayload(qrPayload, key, nowMs = Date.now()) {
  * optional campus geofence, and anti-replay before writing /attendance via the Admin SDK.
  * Students can no longer write attendance documents directly (firestore.rules).
  */
-exports.markQrAttendance = onRequest(
-  {
-    region: "asia-east1",
-    cors: [
-      "https://gen-lang-client-0309263247.web.app",
-      "https://gen-lang-client-0309263247.firebaseapp.com",
-    ],
-    timeoutSeconds: 30, maxInstances: 20,
-    memory: "256MiB",
-  },
-  async (req, res) => {
-    applySecurityHeaders(res);
-    if (req.method === "OPTIONS") {
-      res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
-      res.set(
-        "Access-Control-Allow-Headers",
-        "Content-Type, Authorization, X-Firebase-AppCheck"
-      );
-      res.status(204).send("");
-      return;
+exports.markQrAttendance = onCall(
+  { region: "asia-east1", timeoutSeconds: 30, maxInstances: 20, memory: "256MiB" },
+  async (request) => {
+    // Callable contract matching com.example.security.QrAttendanceClient. The Functions runtime
+    // verifies the Firebase ID token, so identity is never read from the client payload.
+    const uid = String(request.auth?.uid || "").trim();
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Authentication required.");
     }
-    if (req.method !== "POST") {
-      return res.status(405).json({ error: "Method Not Allowed" });
-    }
-    const authHeader = String(req.header("Authorization") || "");
-    if (!authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({ error: "Missing Firebase ID token." });
-    }
-    let decoded;
-    try {
-      decoded = await admin.auth().verifyIdToken(authHeader.slice(7).trim());
-    } catch (_) {
-      return res.status(401).json({ error: "Invalid Firebase ID token." });
-    }
+    const decoded = request.auth.token || {};
     if (resolveAuthoritativeRole(decoded) !== "student") {
-      return res.status(403).json({ error: "Only student accounts can redeem attendance QR codes." });
+      throw new HttpsError("permission-denied", "Only student accounts can redeem attendance QR codes.");
     }
-    const rate = await checkAndConsumeServerRateLimit(`qr_attendance:${decoded.uid}`, 20);
+    const rate = await checkAndConsumeServerRateLimit(`qr_attendance:${uid}`, 20);
     if (!rate.allowed) {
-      res.setHeader("Retry-After", String(rate.retryAfterSec));
-      return res.status(429).json({ error: `Too many attendance attempts. Retry in ${rate.retryAfterSec}s.` });
+      throw new HttpsError("resource-exhausted", `Too many attendance attempts. Retry in ${rate.retryAfterSec}s.`);
     }
 
-    const body = req.body || {};
+    const body = request.data || {};
     const qrPayload = String(body.qrPayload || "").trim().slice(0, 512);
     const rawKey = String(process.env.ATTENDANCE_QR_HMAC_KEY || "").trim();
     const key = /^[0-9a-f]{64,}$/i.test(rawKey) && rawKey.length % 2 === 0
@@ -2417,16 +2406,19 @@ exports.markQrAttendance = onRequest(
       : (() => { try { const b = Buffer.from(rawKey, "base64"); return b.length >= 32 ? b : null; } catch (_) { return null; } })();
     const qrCheck = verifyAttendanceQrPayload(qrPayload, key);
     if (!qrCheck.ok) {
-      return res.status(qrCheck.status || 400).json({ error: qrCheck.error });
+      const code = qrCheck.status === 403
+        ? "permission-denied"
+        : (qrCheck.status === 503 ? "unavailable" : "invalid-argument");
+      throw new HttpsError(code, qrCheck.error);
     }
     const batchId = qrCheck.batchId;
 
     const db = namedDb();
-    const userSnap = await db.collection("users").doc(decoded.uid).get();
+    const userSnap = await db.collection("users").doc(uid).get();
     const linkedId = userSnap.exists ? String(userSnap.data()?.linkedEntityId || "") : "";
     let studentDocId = "";
     let studentData = {};
-    for (const candidateId of [linkedId, decoded.uid]) {
+    for (const candidateId of [linkedId, uid]) {
       if (studentDocId || !candidateId) continue;
       const stuSnap = await db.collection("students").doc(candidateId).get();
       if (stuSnap.exists) {
@@ -2435,11 +2427,12 @@ exports.markQrAttendance = onRequest(
       }
     }
     if (!studentDocId) {
-      return res.status(403).json({ error: "No linked student profile for this account." });
+      throw new HttpsError("permission-denied", "No linked student profile for this account.");
     }
     const studentBatchId = String(studentData.batchId || "");
-    if (batchId && studentBatchId && batchId !== studentBatchId) {
-      return res.status(403).json({ error: "This QR belongs to a different batch." });
+    // FAIL CLOSED: a batch-scoped QR requires a known, matching student batch.
+    if (batchId && batchId !== studentBatchId) {
+      throw new HttpsError("permission-denied", "This QR belongs to a different batch.");
     }
 
     let geofenceOk = false;
@@ -2451,9 +2444,7 @@ exports.markQrAttendance = onRequest(
       const radius = Number(process.env.INSTITUTE_GEOFENCE_METERS || 50);
       const distance = haversineMeters(lat, lng, campusLat, campusLng);
       if (distance > radius) {
-        return res.status(403).json({
-          error: `Campus geofence violation: ${Math.round(distance)}m away (allowed ${Math.round(radius)}m).`,
-        });
+        throw new HttpsError("permission-denied", `Campus geofence violation: ${Math.round(distance)}m away (allowed ${Math.round(radius)}m).`);
       }
       geofenceOk = true;
     }
@@ -2481,15 +2472,15 @@ exports.markQrAttendance = onRequest(
           remarks: geofenceOk
             ? "Server-verified 15s rolling HMAC QR + campus geofence"
             : "Server-verified 15s rolling HMAC QR (geofence client-side)",
-          markedByUid: decoded.uid,
+          markedByUid: uid,
           createdAt: FieldValue.serverTimestamp(),
         });
         return { alreadyMarked: false, status: "PRESENT" };
       });
-      return res.status(200).json({ attendanceId, dateIso, batchId, geofenceVerified: geofenceOk, ...outcome });
+      return { attendanceId, dateIso, batchId, geofenceVerified: geofenceOk, ...outcome };
     } catch (err) {
       console.error("[markQrAttendance] write failed:", err?.code || "unknown", String(err?.message || "").slice(0, 300));
-      return res.status(500).json({ error: "Attendance write failed.", code: "INTERNAL" });
+      throw new HttpsError("internal", "Attendance write failed.");
     }
   }
 );

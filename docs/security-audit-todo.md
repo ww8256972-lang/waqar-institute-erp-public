@@ -639,6 +639,85 @@ Re-checked the material claims myself before recording them:
 - Slash commands: none.
 - Mutation testing tooling: not run; rule predicates reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 6 OF 30 (2026-12-06): Cloud Functions backend (`functions/index.js`, `functions/package.json`)
+
+Static-only pass: no `npm install`, emulator, deploy or Gradle locally. `node --check` and JSON validation were run (explicitly permitted). Full `node --test` is deferred to Phases 28–30. Starting checkpoint: `bbcca01`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P6-1 | `functions/index.js:2383-2505` | `markQrAttendance` was an `onRequest` handler, but its only client (`QrAttendanceClient`) uses the callable SDK, which sends `{data: …}` and expects `{result: …}`. QR attendance could never succeed. | Converted to `onCall`; identity comes from the runtime-verified `request.auth` (never the payload). All HMAC window, batch, geofence and transactional logic preserved. |
+| P6-2 | `functions/index.js:2433-2436` | Attendance batch check was skipped when the student's batch was unknown (`batchId && studentBatchId && …`), so a batch-scoped QR was accepted. | Fail closed: `if (batchId && batchId !== studentBatchId) reject`. |
+| P6-3 | `functions/index.js:2245-2248` | Same fail-open batch check in `startExamSession`: a student without a resolvable batch could start any batch exam. | Fail closed on batch mismatch or unknown batch. |
+| P6-4 | `functions/index.js:2203-2205` | `startExamSession` initialized the authoritative duration from the **client body**, so a legacy exam with no duration gave the student up to 6 hours. | Duration comes only from the exam document (default 1800 s, clamped 10 s–6 h). |
+| P6-5 | `functions/index.js:486-522,584-592` | DPoP `htu` was checked for path only, never host/origin, so a proof minted for another origin with the same path suffix would pass. | Added optional `requestHost` binding; `verifyDpopProof` passes `req.hostname`. Existing `_pure` test calls (4 args) are unaffected. |
+| P6-6 | `functions/index.js:2114` | `stripCorrectOptionIndex` removed `correctOptionIndex`, `correctAnswer` and `answerKey` but not `explanation`, which can reveal the answer before the exam. | `explanation` is also stripped from student-delivered papers. |
+| P6-7 | `functions/index.js:1812-1817` | A Firestore failure while reading `ai_tutor_locks` was swallowed and the AI call proceeded. | Returns HTTP 503 (fail closed) instead of proceeding. |
+| P6-8 | `functions/package.json:6-8` | No test script for CI. | Added `"test": "node --test test/*.test.js"`. |
+
+## Endpoint audit table
+
+After the fix there are **8 `onRequest` + 2 `onCall`** exports (previously 9 + 1).
+
+| Export | Status | Notes |
+|---|---|---|
+| `setupFirstRunAdmin` | **VERIFIED REAL** | Credential provisioning is inside a Firestore transaction (concurrent first-run requests serialize; second gets `ADMIN_ALREADY_EXISTS`). Existing Firebase Auth account for the email requires its Bearer ID token (hijack guard). Rate limited, device-revocation checked, generic errors. Follow-up: the `existingAuthUser` lookup is outside the transaction. |
+| `issuePortalCustomToken` | **VERIFIED REAL** | Rate limits by IP and by AppCheck-id+username+IP; active check; `credentialSupportsRole`; constant-time PBKDF2 (120k/12k/65k); generic 401/403 messages; server-signed custom claims. Follow-ups: the env-gated bootstrap write is not transactional; DPoP is not verified on this pre-auth endpoint. |
+| `rotateAdminPortalCredentials` | **VERIFIED REAL** | Requires verified Admin token + Admin user doc, current-password proof (constant-time), rate limit, revocation, DPoP, strong new password; Firestore update is transactional. Follow-up: `syncFirebaseAuthPortalUser` result is ignored. |
+| `streamInstituteAiTutor` | **FIXED** | Mandatory Firebase ID token; authoritative role from token; rate limit; revocation; DPoP; server prompt guard + 2-strike 24h lock; study allowlist; transactional 5/day + 10s cooldown quota; model cascade; SSE error sanitized (no keys/upstream bodies). Lock lookup now fails closed. |
+| `startExamSession` | **FIXED** | ID token, parent block, rate limit, revocation, DPoP; publish/window checks; answers stripped for students; single-use session nonce in a transaction. Batch and duration holes fixed. |
+| `markQrAttendance` | **FIXED** | Now callable; ID token, student-only role, rate limit, 15s rolling HMAC (±1 window, constant-time), server-derived student identity, batch and optional geofence checks, transactional anti-duplicate write. |
+| `gradeExamSubmission` | **VERIFIED REAL** | ID token, parent block, revocation, DPoP, rate limit; answer key read only from `examAnswerKeys`; marks config from `exams`; ignores client marks; `sessionNonce` constant-time; hard deadline + 30s grace; transaction sets `submitted` and result atomically (double-submit rejected). Notes: client-supplied `studentName`/`paperWatermark`/`hashChainHead` are stored as metadata; `rank` is 0. |
+| `sealAuditChainEvent` | **VERIFIED REAL** | Admin-only, rate limited, revocation, DPoP; transactional chain append on `server_audit_chain_meta/head` + `server_audit_hash_chain/{seq}` (concurrent requests serialize, no fork). Follow-up: `biometricActionSignatureHex` is stored without verification. |
+| `verifyAuditHashChain` | **VERIFIED REAL** | Admin-only, rate limited, revocation, DPoP; recomputes every hash and compares head/seq with constant-time string comparison. |
+| `issueStudentRegistrationNumber` | **VERIFIED REAL** | `onCall` with strict `request.app` App Check, Admin role from the user doc, rate limit, transactional monotonic counter + reservation with collision retry. |
+| `functions/package.json` | **FIXED** | Dependencies are only `firebase-admin`/`firebase-functions`; lockfile is tracked; test script added; Node 20 engine matches runtime globals used (`fetch`). |
+| `functions/.gitignore` | **VERIFIED REAL** | Ignores `node_modules`, debug logs and all `.env` variants. |
+
+## Needs follow-up (not fixed in Phase 6)
+
+- **N1 (Medium):** `assertDeviceNotRevoked` returns "not revoked" when the device fingerprint is absent. Kept for backward compatibility with older installed clients; a future client-version gate can make it mandatory.
+- **N2 (Low):** `dpop_nonces` documents are never pruned (they have `expiresAtMs` but no TTL policy/cleanup).
+- **N3 (Info):** App Check is strict only for `issueStudentRegistrationNumber` (`request.app`); all `onRequest` endpoints are best-effort by documented sideload policy, and `X-WCI-App-Cert-Sha256` is advisory (client-supplied) even when `EXPECTED_CERT_SHA256` is configured.
+- **N4 (Medium):** `markQrAttendance` enforces the geofence only when coordinates are supplied; omitting them marks attendance with a "geofence client-side" remark.
+- **N5 (Low):** Rate-limit bucket IPs come from `req.ip`/`X-Forwarded-For`; verify the platform's trust-proxy behavior so the IP component cannot be rotated.
+- **N6 (Medium):** `setupFirstRunAdmin`/`rotateAdminPortalCredentials` ignore `syncFirebaseAuthPortalUser().synced === false`, so a success response may be returned while the Firebase Auth user is missing/out of sync.
+- **N7 (Low):** The env-gated bootstrap admin path in `issuePortalCustomToken` is not transactional (requires the server-side bootstrap password).
+- **N8 (Medium):** `sealAuditChainEvent` stores `biometricActionSignatureHex` without verifying it.
+- **N9 (Low):** `gradeExamSubmission` stores client-supplied `studentName`, `paperWatermark` and `hashChainHead` as if authoritative; `rank` is always 0.
+- **N10 (Medium):** Spark-plan legacy password is `SHA-256(password|domain)` (fast hash) for Firebase Auth accounts (also recorded as Phase 3 N10).
+- **N11 (Info):** The AI shared cache stores up to 1,000 chars of the first user's prompt (`promptText`), readable by Admin only per rules.
+- **N12 (Phase 27 test gaps):** the adversarial suite covers only `_pure` helpers; no tests exercise `startExamSession`, `gradeExamSubmission` deadline/double-submit, the callable `markQrAttendance`, quota transactions, AI strike lockout, registration allocation, or the `setupFirstRunAdmin`/rotation handlers.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| `functions/index.js` read in full | PASS | 3,114 lines in 4 passes |
+| `functions/package.json`, `.gitignore`, adversarial test read | PASS | 13 + 7 + 452 lines |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `bbcca01` |
+| No npm install / emulator / deploy / Gradle / adb / frida | PASS | reads, greps, `git`, `node --check`, Python JSON only |
+| JS syntax after edits | PASS | `node --check functions/index.js` → OK |
+| `functions/package.json` JSON | PASS | Python `json.load` → OK |
+| `node --test` unit suite | NOT TESTED | Deferred to Phases 28–30 |
+| Firebase emulator integration | NOT TESTED | Deferred |
+| `_pure` export contract preserved | PASS | all 20 exports still present (`:3092-3114`) |
+| Constant-time secret comparisons | PASS (static) | `crypto.timingSafeEqual` in `constantTimeHexEquals`/`constantTimeStringEquals`, used for passwords, HMAC, nonce, DPoP `ath` |
+| No raw `err.message` in HTTP responses | PASS (static) | all catch blocks return fixed messages; the test's source regex also enforces it |
+| No API keys/secrets in source | PASS | all credentials read from `process.env`; no literal keys |
+| Client/server contract parity | PASS (static) | `QrAttendanceClient` callable ↔ `onCall` fixed; other HTTP clients ↔ `onRequest` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: none returned in this phase (earlier reviewer reports were integrated in Phases 4/5 after independent verification).
+- Slash commands: none.
+- Mutation testing tooling: not run; auth/DPoP/rate-limit/grading guards reviewed manually.
+
+
 
 
 
