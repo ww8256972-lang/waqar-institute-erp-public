@@ -2250,6 +2250,58 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally. Builds/tests are deferred
 - Slash commands: none.
 - Mutation testing tooling: not run; Admin guards, batch caps, username collisions and cursor ordering reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM (33 PHASES) — PHASE 30 OF 33 (2026-12-06): 1-lakh-scale Firestore query-limit hardening, Phases 28-30 regression tests & final pre-CI index refresh
+
+Static-only pass: no Gradle/emulator/adb/Frida locally. `node --check`, Python rules/brace checks and the FUNCTION-INDEX generator were the only executable steps. Builds and tests run on GitHub Actions (Phases 31–33). Starting checkpoint: `f806623`.
+
+## File-by-File Upgrade & Verification
+
+| # | File | Status | Rule/test change | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `firestore.rules` | **FIXED** | `isBoundedListQuery(maxLimit)` helper; `allow read` split into `allow get` + capped `allow list` for `students` (500), `fees` (500), `feeInvoices` (500), `attendance` (500), `examResults` (500), `auditLogs` (500), `upi_transactions` (200), `aiLogs` (500); `usernames` list capped (500) and create is atomic create-only (`!exists(...)`). | `get` semantics unchanged; caps match every existing app query |
+| 2 | `InstituteRepository.kt` | **VERIFIED** | No edit needed: every high-volume list query already passes a bounded limit (`observeCollection` 500, `fetchStudentsPage` ≤500, `findMatching*ForLogin` 250, UPI observer 200, FTS paging 30) - all ≤ the new caps. | No signature or query changed |
+| 3 | `firestore.test.js` | **UPGRADED** | New test 14: unbounded and `limit(1000)` `/students` lists DENIED, `limit(50)` ALLOWED; `usernames` alias cannot be overwritten and is not readable by another student. | Existing tests 1–13 unchanged |
+| 4 | `app/src/test/java/com/waqar/institute/ScaleAndFtsRegressionTest.kt` | **ADDED** | 6 JUnit4 tests: FTS sanitizer operator stripping/8-term/64-char caps/blank safety, RFC 4180 quoted commas+newlines+`""`, input cap enforcement, in-batch + Firestore username collision resolution, non-admin/blank-actor fail-closed authorization, persistent immutable list snapshot. | New test file only |
+| 5 | `app/src/main/java/com/waqar/institute/admin/BulkStudentCsvProvisioner.kt` | **UPGRADED** | Extracted testable `validateProvisioningAuthorization`, `suspend allocateUniqueUsername` and `internal CsvRowReader`; behavior unchanged. | Same public `provision(...)` and `BulkProvisionResult` |
+| 6 | `docs/FUNCTION-INDEX.md` | **UPGRADED** | Regenerated: 2,720 declarations across 203 files; `BulkStudentCsvProvisioner`, `syncStudentsDeltaSince`, `sanitizeFtsQuery`, `CachedStudentFtsEntity`, `toStableImmutableList` all indexed. | Generated artifact only |
+
+## Mandatory Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All target files read before editing | PASS | Phase 5 rules read; Phase 29 provisioner authored |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `f806623` |
+| No Gradle/emulator/adb/frida | PASS | reads, greps, `git`, `node --check`, Python only |
+| `firestore.rules` brace/paren balance | PASS | 178/178 braces, 1,167/1,167 parens |
+| `node --check firestore.test.js` | PASS | syntax OK |
+| Kotlin compile | NOT TESTED | deferred to Phases 31–33 |
+| Emulator rules tests | NOT TESTED | deferred to CI |
+| Query limits cannot be bypassed by omitting `limit` | PASS (static) | `request.query.limit != null` required on every capped list |
+| Existing app observers compatible | PASS (static) | all list queries pass limits ≤ caps |
+| `get` operations unaffected | PASS (static) | separate `allow get` clauses |
+| usernames atomic create-only | PASS (static) | `!exists(...)` + Firestore create semantics |
+| Regression test non-tautological | PASS (static) | assertions would fail if guards were removed |
+| Existing tests not loosened | PASS | rules are stricter, tests assert the stricter behavior |
+
+## Needs follow-up (not fixed in Phase 30)
+
+- **N1 (Medium):** the caps bound page size, not total scraping - a staff client can still paginate repeatedly.
+- **N2 (Low):** `usernames` `!exists(...)` is semantically redundant with Firestore `create` (it documents intent only).
+- **N3 (Info):** `feeInvoices` has no current app list query, so its 500 cap is untested by the app.
+- **N4 (Info):** `ScaleAndFtsRegressionTest` needs only JVM/Robolectric-capable classes (no Firestore instance is constructed in the tests).
+- **N5 (Info):** the FUNCTION-INDEX generator is a one-shot script (not committed), so the index is a static snapshot.
+- **N6 (Info):** rules/query execution is not tested locally.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; every new assertion was checked to fail if its guard were removed.
+
+
 
 
 

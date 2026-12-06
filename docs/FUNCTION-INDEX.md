@@ -1,6 +1,6 @@
 # Function Index — Waqar Institute ERP Secure
 
-Generated from the tracked source tree on 2026-12-06T10:51Z. Every entry is a declaration found by static grep, with its source line. Signatures are declaration heads, not full bodies.
+Generated from the tracked source tree on 2026-12-06T11:39Z. Every entry is a declaration found by static grep, with its source line. Signatures are declaration heads, not full bodies.
 
 ## Android app, security SDK, gateway (Kotlin)
 
@@ -297,116 +297,127 @@ Generated from the tracked source tree on 2026-12-06T10:51Z. Every entry is a de
 189:fun getCachedCredentialLocally(username: String): PortalCredential? {
 238:private fun loadLocalVaultFromPrefs(context: Context) {
 268:fun isOfflineOrNetworkError(throwable: Throwable): Boolean {
-303:suspend fun saveUserProfile(profile: UserProfile) {
-315:suspend fun getMfaSecret(uid: String): String? {
-328:suspend fun saveMfaSecret(uid: String, secret: String) {
-346:suspend fun getUserProfile(uid: String): UserProfile? {
-370:suspend fun reserveUsername(alias: UsernameAlias) {
-381:suspend fun saveDeviceSession(session: DeviceSession) {
-390:suspend fun saveBoundPortalSession(
-425:suspend fun revokeDeviceSession(session: DeviceSession) {
-437:fun observeSessions(uid: String): Flow<List<DeviceSession>> = callbackFlow {
-452:suspend fun getPortalCredential(username: String): PortalCredential? {
-491:suspend fun savePortalCredential(credential: PortalCredential) {
-495:suspend fun savePortalCredentialWithConfirmation(
-530:suspend fun deletePortalCredential(username: String) {
-548:fun observePortalCredentials(): Flow<List<PortalCredential>> =
-555:fun observeStudents(): Flow<List<StudentRecord>> = observeCollection("students", StudentRecord::class.java)
-557:suspend fun saveStudent(student: StudentRecord) {
-566:suspend fun saveStudentWithConfirmation(
-587:suspend fun deleteStudent(studentId: String) {
-597:suspend fun findMatchingStudentForLogin(rawUsername: String): StudentRecord? {
-600:fun matches(s: StudentRecord): Boolean {
-643:suspend fun fetchStudentsPage(
-659:suspend fun findMatchingStaffForLogin(rawUsername: String): StaffMember? {
-662:fun matches(st: StaffMember): Boolean {
-699:suspend fun findMatchingGuardianForLogin(rawUsername: String): GuardianLink? {
-702:fun matches(g: GuardianLink): Boolean {
-737:fun observeEnquiries(): Flow<List<AdmissionEnquiry>> = observeCollection("enquiries", AdmissionEnquiry::class.java)
-739:suspend fun saveEnquiry(enquiry: AdmissionEnquiry) {
-748:suspend fun deleteEnquiry(enquiryId: String) {
-761:fun observeCourses(): Flow<List<CourseRecord>> = observeCollection("courses", CourseRecord::class.java)
-763:suspend fun saveCourse(course: CourseRecord) {
-772:suspend fun deleteCourse(courseId: String) {
-785:fun observeBatches(): Flow<List<BatchRecord>> = observeCollection("batches", BatchRecord::class.java)
-787:suspend fun saveBatch(batch: BatchRecord) {
-796:suspend fun deleteBatch(batchId: String) {
-809:fun observeAttendance(): Flow<List<AttendanceRecord>> = observeCollection("attendance", AttendanceRecord::class.java)
-811:suspend fun saveAttendance(record: AttendanceRecord) {
-824:fun observeFees(): Flow<List<FeeInvoice>> = observeCollection("fees", FeeInvoice::class.java)
-826:suspend fun saveFeeInvoice(invoice: FeeInvoice) {
-835:suspend fun deleteFeeInvoice(feeId: String) {
-848:fun observeLedger(): Flow<List<LedgerEntry>> = observeCollection("ledger", LedgerEntry::class.java)
-850:suspend fun saveLedgerEntry(entry: LedgerEntry) {
-859:suspend fun deleteLedgerEntry(entryId: String) {
-872:fun observeExams(): Flow<List<ExamRecord>> = kotlinx.coroutines.flow.combine(
-889:fun observeExamResults(): Flow<List<ExamResult>> = observeCollection("examResults", ExamResult::class.java)
-891:suspend fun saveExam(exam: ExamRecord) {
-918:suspend fun getExamPaper(examId: String): String? {
-928:suspend fun saveExamResult(result: ExamResult) {
-940:suspend fun saveExamAnswerKey(
-971:fun observeMaterials(): Flow<List<StudyMaterial>> = observeCollection("materials", StudyMaterial::class.java)
-973:suspend fun saveMaterial(material: StudyMaterial) {
-982:suspend fun deleteMaterial(materialId: String) {
-995:fun observeCertificates(): Flow<List<CertificateRecord>> = observeCollection("certificates", CertificateRecord::class.java)
-997:suspend fun saveCertificate(cert: CertificateRecord) {
-1010:fun observeStaff(): Flow<List<StaffMember>> = observeCollection("staff", StaffMember::class.java)
-1011:fun observePayroll(): Flow<List<PayrollEntry>> = observeCollection("payroll", PayrollEntry::class.java)
-1013:suspend fun saveStaff(member: StaffMember) {
-1022:suspend fun saveStaffWithConfirmation(
-1043:suspend fun savePayroll(entry: PayrollEntry) {
-1058:fun observeGuardians(): Flow<List<GuardianLink>> = observeCollection("guardians", GuardianLink::class.java)
-1060:suspend fun saveGuardian(guardian: GuardianLink) {
-1069:suspend fun saveGuardianWithConfirmation(
-1094:fun observeAnnouncements(): Flow<List<AnnouncementItem>> = observeCollection("announcements", AnnouncementItem::class.java)
-1096:suspend fun saveAnnouncement(item: AnnouncementItem) {
-1109:fun observeLiveClasses(): Flow<List<LiveClassSession>> = observeCollection("liveClasses", LiveClassSession::class.java)
-1111:suspend fun saveLiveClass(session: LiveClassSession) {
-1124:fun observeAiLogs(): Flow<List<AiInteractionLog>> = observeCollection("aiLogs", AiInteractionLog::class.java)
-1126:suspend fun saveAiLog(log: AiInteractionLog) {
-1139:fun observeAssets(): Flow<List<InventoryAsset>> = observeCollection("assets", InventoryAsset::class.java)
-1141:suspend fun saveAsset(asset: InventoryAsset) {
-1154:fun observeTickets(): Flow<List<SupportTicket>> = observeCollection("tickets", SupportTicket::class.java)
-1156:suspend fun saveTicket(ticket: SupportTicket) {
-1169:fun observeAuditLogs(): Flow<List<SecurityAuditLog>> = observeCollection("auditLogs", SecurityAuditLog::class.java)
-1171:suspend fun logAuditEvent(log: SecurityAuditLog) {
-1180:fun observeBackupsAndConfigs(): Flow<List<InstituteBackupOrConfig>> =
-1183:suspend fun saveBackupOrConfig(record: InstituteBackupOrConfig) {
-1196:fun observeFeesLedger(): Flow<List<FeesLedgerRecord>> =
-1199:suspend fun saveFeesLedgerRecord(record: FeesLedgerRecord) {
-1208:fun observeTeacherAttendance(): Flow<List<TeacherAttendanceRecord>> =
-1211:suspend fun recordTeacherFaceBiometricAttendance(record: TeacherAttendanceRecord) {
-1220:fun observeStaffPayroll(): Flow<List<StaffPayrollRecord>> =
-1223:suspend fun saveStaffPayroll(record: StaffPayrollRecord) {
-1232:fun observeImmutableLedger(): Flow<List<ImmutableLedgerRecord>> =
-1235:suspend fun appendImmutableLedgerRecord(record: ImmutableLedgerRecord) {
-1244:private fun <T> observeCollection(
+300:private fun deltaCursorPrefs(context: Context): android.content.SharedPreferences =
+304:fun readStudentDeltaCursor(context: Context, actorUid: String): Long =
+309:fun persistStudentDeltaCursor(context: Context, actorUid: String, cursorMs: Long) {
+317:fun clearDeltaSyncCursors(context: Context) {
+334:suspend fun syncStudentsDeltaSince(
+400:suspend fun saveUserProfile(profile: UserProfile) {
+412:suspend fun getMfaSecret(uid: String): String? {
+425:suspend fun saveMfaSecret(uid: String, secret: String) {
+443:suspend fun getUserProfile(uid: String): UserProfile? {
+467:suspend fun reserveUsername(alias: UsernameAlias) {
+478:suspend fun saveDeviceSession(session: DeviceSession) {
+487:suspend fun saveBoundPortalSession(
+522:suspend fun revokeDeviceSession(session: DeviceSession) {
+534:fun observeSessions(uid: String): Flow<List<DeviceSession>> = callbackFlow {
+549:suspend fun getPortalCredential(username: String): PortalCredential? {
+588:suspend fun savePortalCredential(credential: PortalCredential) {
+592:suspend fun savePortalCredentialWithConfirmation(
+627:suspend fun deletePortalCredential(username: String) {
+645:fun observePortalCredentials(): Flow<List<PortalCredential>> =
+652:fun observeStudents(): Flow<List<StudentRecord>> = observeCollection("students", StudentRecord::class.java)
+654:suspend fun saveStudent(student: StudentRecord) {
+663:suspend fun saveStudentWithConfirmation(
+684:suspend fun deleteStudent(studentId: String) {
+694:suspend fun findMatchingStudentForLogin(rawUsername: String): StudentRecord? {
+697:fun matches(s: StudentRecord): Boolean {
+740:suspend fun fetchStudentsPage(
+756:suspend fun findMatchingStaffForLogin(rawUsername: String): StaffMember? {
+759:fun matches(st: StaffMember): Boolean {
+796:suspend fun findMatchingGuardianForLogin(rawUsername: String): GuardianLink? {
+799:fun matches(g: GuardianLink): Boolean {
+834:fun observeEnquiries(): Flow<List<AdmissionEnquiry>> = observeCollection("enquiries", AdmissionEnquiry::class.java)
+836:suspend fun saveEnquiry(enquiry: AdmissionEnquiry) {
+845:suspend fun deleteEnquiry(enquiryId: String) {
+858:fun observeCourses(): Flow<List<CourseRecord>> = observeCollection("courses", CourseRecord::class.java)
+860:suspend fun saveCourse(course: CourseRecord) {
+869:suspend fun deleteCourse(courseId: String) {
+882:fun observeBatches(): Flow<List<BatchRecord>> = observeCollection("batches", BatchRecord::class.java)
+884:suspend fun saveBatch(batch: BatchRecord) {
+893:suspend fun deleteBatch(batchId: String) {
+906:fun observeAttendance(): Flow<List<AttendanceRecord>> = observeCollection("attendance", AttendanceRecord::class.java)
+908:suspend fun saveAttendance(record: AttendanceRecord) {
+921:fun observeFees(): Flow<List<FeeInvoice>> = observeCollection("fees", FeeInvoice::class.java)
+923:suspend fun saveFeeInvoice(invoice: FeeInvoice) {
+932:suspend fun deleteFeeInvoice(feeId: String) {
+945:fun observeLedger(): Flow<List<LedgerEntry>> = observeCollection("ledger", LedgerEntry::class.java)
+947:suspend fun saveLedgerEntry(entry: LedgerEntry) {
+956:suspend fun deleteLedgerEntry(entryId: String) {
+969:fun observeExams(): Flow<List<ExamRecord>> = kotlinx.coroutines.flow.combine(
+986:fun observeExamResults(): Flow<List<ExamResult>> = observeCollection("examResults", ExamResult::class.java)
+988:suspend fun saveExam(exam: ExamRecord) {
+1015:suspend fun getExamPaper(examId: String): String? {
+1025:suspend fun saveExamResult(result: ExamResult) {
+1037:suspend fun saveExamAnswerKey(
+1068:fun observeMaterials(): Flow<List<StudyMaterial>> = observeCollection("materials", StudyMaterial::class.java)
+1070:suspend fun saveMaterial(material: StudyMaterial) {
+1079:suspend fun deleteMaterial(materialId: String) {
+1092:fun observeCertificates(): Flow<List<CertificateRecord>> = observeCollection("certificates", CertificateRecord::class.java)
+1094:suspend fun saveCertificate(cert: CertificateRecord) {
+1107:fun observeStaff(): Flow<List<StaffMember>> = observeCollection("staff", StaffMember::class.java)
+1108:fun observePayroll(): Flow<List<PayrollEntry>> = observeCollection("payroll", PayrollEntry::class.java)
+1110:suspend fun saveStaff(member: StaffMember) {
+1119:suspend fun saveStaffWithConfirmation(
+1140:suspend fun savePayroll(entry: PayrollEntry) {
+1155:fun observeGuardians(): Flow<List<GuardianLink>> = observeCollection("guardians", GuardianLink::class.java)
+1157:suspend fun saveGuardian(guardian: GuardianLink) {
+1166:suspend fun saveGuardianWithConfirmation(
+1191:fun observeAnnouncements(): Flow<List<AnnouncementItem>> = observeCollection("announcements", AnnouncementItem::class.java)
+1193:suspend fun saveAnnouncement(item: AnnouncementItem) {
+1206:fun observeLiveClasses(): Flow<List<LiveClassSession>> = observeCollection("liveClasses", LiveClassSession::class.java)
+1208:suspend fun saveLiveClass(session: LiveClassSession) {
+1221:fun observeAiLogs(): Flow<List<AiInteractionLog>> = observeCollection("aiLogs", AiInteractionLog::class.java)
+1223:suspend fun saveAiLog(log: AiInteractionLog) {
+1236:fun observeAssets(): Flow<List<InventoryAsset>> = observeCollection("assets", InventoryAsset::class.java)
+1238:suspend fun saveAsset(asset: InventoryAsset) {
+1251:fun observeTickets(): Flow<List<SupportTicket>> = observeCollection("tickets", SupportTicket::class.java)
+1253:suspend fun saveTicket(ticket: SupportTicket) {
+1266:fun observeAuditLogs(): Flow<List<SecurityAuditLog>> = observeCollection("auditLogs", SecurityAuditLog::class.java)
+1268:suspend fun logAuditEvent(log: SecurityAuditLog) {
+1277:fun observeBackupsAndConfigs(): Flow<List<InstituteBackupOrConfig>> =
+1280:suspend fun saveBackupOrConfig(record: InstituteBackupOrConfig) {
+1293:fun observeFeesLedger(): Flow<List<FeesLedgerRecord>> =
+1296:suspend fun saveFeesLedgerRecord(record: FeesLedgerRecord) {
+1305:fun observeTeacherAttendance(): Flow<List<TeacherAttendanceRecord>> =
+1308:suspend fun recordTeacherFaceBiometricAttendance(record: TeacherAttendanceRecord) {
+1317:fun observeStaffPayroll(): Flow<List<StaffPayrollRecord>> =
+1320:suspend fun saveStaffPayroll(record: StaffPayrollRecord) {
+1329:fun observeImmutableLedger(): Flow<List<ImmutableLedgerRecord>> =
+1332:suspend fun appendImmutableLedgerRecord(record: ImmutableLedgerRecord) {
+1341:private fun <T> observeCollection(
 ```
 
 ### app/src/main/java/com/example/data/local/InstituteLocalDatabase.kt
 ```
-31:data class QueuedAttendanceEntity(
-54:data class CachedTimetableSlotEntity(
-78:data class CachedStudentEntity(
-98:interface OfflineInstituteDao {
-100:fun observeQueuedAttendance(): Flow<List<QueuedAttendanceEntity>>
-103:suspend fun getUnsyncedAttendance(): List<QueuedAttendanceEntity>
-106:suspend fun upsertQueuedAttendance(item: QueuedAttendanceEntity)
-109:suspend fun markAttendanceSynced(id: String)
-112:suspend fun clearSyncedAttendance()
-115:fun observeCachedTimetable(): Flow<List<CachedTimetableSlotEntity>>
-118:suspend fun upsertTimetableSlots(slots: List<CachedTimetableSlotEntity>)
-121:suspend fun upsertCachedStudents(students: List<CachedStudentEntity>)
-124:suspend fun countCachedStudents(): Int
-134:suspend fun queryCachedStudentsPage(search: String, limit: Int, offset: Int): List<CachedStudentEntity>
-143:fun pagingStudents(search: String): PagingSource<Int, CachedStudentEntity>
-155:abstract class InstituteLocalDatabase : RoomDatabase() {
-156:abstract fun offlineDao(): OfflineInstituteDao
-158:companion object {
-174:override fun migrate(db: SupportSQLiteDatabase) {
-206:override fun migrate(db: SupportSQLiteDatabase) {
-220:fun warmUpAsync(context: Context) {
-227:fun getDatabase(context: Context): InstituteLocalDatabase {
+32:data class QueuedAttendanceEntity(
+55:data class CachedTimetableSlotEntity(
+79:data class CachedStudentEntity(
+106:data class CachedStudentFtsEntity(
+115:interface OfflineInstituteDao {
+117:fun observeQueuedAttendance(): Flow<List<QueuedAttendanceEntity>>
+120:suspend fun getUnsyncedAttendance(): List<QueuedAttendanceEntity>
+123:suspend fun upsertQueuedAttendance(item: QueuedAttendanceEntity)
+126:suspend fun markAttendanceSynced(id: String)
+129:suspend fun clearSyncedAttendance()
+132:fun observeCachedTimetable(): Flow<List<CachedTimetableSlotEntity>>
+135:suspend fun upsertTimetableSlots(slots: List<CachedTimetableSlotEntity>)
+138:suspend fun upsertCachedStudents(students: List<CachedStudentEntity>)
+141:suspend fun countCachedStudents(): Int
+151:suspend fun queryCachedStudentsPage(search: String, limit: Int, offset: Int): List<CachedStudentEntity>
+160:fun pagingStudents(search: String): PagingSource<Int, CachedStudentEntity>
+174:fun searchStudentsFtsPaging(ftsQuery: String): PagingSource<Int, CachedStudentEntity>
+185:suspend fun searchStudentsFtsLimited(ftsQuery: String, limit: Int = 50): List<CachedStudentEntity>
+198:abstract class InstituteLocalDatabase : RoomDatabase() {
+199:abstract fun offlineDao(): OfflineInstituteDao
+201:companion object {
+217:override fun migrate(db: SupportSQLiteDatabase) {
+249:override fun migrate(db: SupportSQLiteDatabase) {
+282:override fun onOpen(db: SupportSQLiteDatabase) {
+299:override fun migrate(db: SupportSQLiteDatabase) {
+318:fun sanitizeFtsQuery(raw: String): String {
+333:fun warmUpAsync(context: Context) {
+340:fun getDatabase(context: Context): InstituteLocalDatabase {
 ```
 
 ### app/src/main/java/com/example/data/local/PreferencesManager.kt
@@ -416,14 +427,14 @@ Generated from the tracked source tree on 2026-12-06T10:51Z. Every entry is a de
 39:class PreferencesManager(private val context: Context) {
 40:companion object {
 73:fun resolveEffectiveUiTier(prefs: AppPreferences): UiTier {
-103:suspend fun setDarkTheme(enabled: Boolean) {
-107:suspend fun setLanguageCode(lang: String) {
-111:suspend fun setUiTierOverride(tier: String) {
-115:suspend fun setReduceMotion(reduce: Boolean) {
-119:suspend fun setBiometricLock(enabled: Boolean) {
-123:suspend fun setFlagSecure(enabled: Boolean) {
-127:suspend fun setSelectedPortalRole(roleKey: String) {
-131:suspend fun updateInstituteBranding(
+116:suspend fun setDarkTheme(enabled: Boolean) {
+120:suspend fun setLanguageCode(lang: String) {
+124:suspend fun setUiTierOverride(tier: String) {
+128:suspend fun setReduceMotion(reduce: Boolean) {
+132:suspend fun setBiometricLock(enabled: Boolean) {
+136:suspend fun setFlagSecure(enabled: Boolean) {
+140:suspend fun setSelectedPortalRole(roleKey: String) {
+144:suspend fun updateInstituteBranding(
 ```
 
 ### app/src/main/java/com/example/data/model/InstituteModels.kt
@@ -1040,6 +1051,7 @@ Generated from the tracked source tree on 2026-12-06T10:51Z. Every entry is a de
 322:fun <T> snappySpring() = spring<T>(
 327:fun <T> gentleSpring() = spring<T>(
 332:fun <T> fastTween(durationMs: Int = 220) = tween<T>(
+349:fun <T> List<T>.toStableImmutableList(): kotlinx.collections.immutable.ImmutableList<T> =
 ```
 
 ### app/src/main/java/com/example/ui/designsystem/Materials.kt
@@ -1155,95 +1167,96 @@ Generated from the tracked source tree on 2026-12-06T10:51Z. Every entry is a de
 106:class InstituteViewModel(
 115:private fun isStrongProvisioningPassword(value: String): Boolean {
 125:private fun safeInrToPaise(inr: Long): Long = inr.coerceIn(0L, MAX_INR_INPUT) * 100L
-169:private fun computeAuthLockoutDurationMs(failures: Int): Long {
-261:private fun currentActorUid(): String? =
-264:private fun ensureActiveSessionOrSignOut(): Boolean {
-295:private fun verifySealedSessionEnvelope(context: Context): Boolean {
-347:private fun requireAdminRole(actionLabel: String): Boolean {
-355:fun updateStudentPagingSearch(query: String) {
-359:fun refreshRaspSecurityAudit(context: Context) {
-368:private fun normKey(raw: String): String = TeacherScopeMatcher.normKey(raw)
-370:private fun slugKey(raw: String): String = TeacherScopeMatcher.slugKey(raw)
-381:private fun recomputeRoleScopedData() {
-448:fun matchesStudent(student: StudentRecord): Boolean {
-707:fun authenticateWithPortalCredentials(
-872:fun refreshAdminConfiguredState() {
-882:fun dismissFirstRunAdminSetup() {
-886:fun completeFirstRunAdminSetup(
-963:fun updateAdminCredentials(
-1006:fun rotateAdminPortalCredentials(
-1064:fun provisionRoleCredential(
-1134:fun deleteRoleCredential(username: String) {
-1146:fun onAuthenticatedUser(
-1275:private fun cancelRealtimeStreams() {
-1281:private fun startRealtimeStreamsIfNeeded(uid: String) {
-1505:fun postMessage(msg: String?) {
-1509:fun switchPortalRole(role: PortalRole) {
-1534:private suspend fun hydrateMfaGateForProfile(profile: UserProfile): Boolean {
-1565:fun verifyTotpMfa(code: String): Boolean {
-1605:fun toggleMfaEnrollment(enabled: Boolean) {
-1626:fun unlockBiometricGate() {
-1630:fun lockBiometricGate() {
-1634:fun revokeSession(session: DeviceSession) {
-1644:fun signOut(reasonMessage: String? = null) {
-1739:fun addOrUpdateStudent(
-1955:fun deleteStudent(student: StudentRecord) {
-1973:fun linkStudentAadhaar(studentId: String, rawAadhaar: String): Boolean {
-2021:fun saveEnquiry(
-2062:fun convertEnquiryToStudent(enquiry: AdmissionEnquiry, totalFeeInr: Long, batchName: String) {
-2091:fun saveCourse(
-2126:fun saveBatch(
-2177:fun assignBatchAdminTeacher(batch: BatchRecord, teacherName: String) {
-2212:fun assignBatchAdminTeacher(batchId: String, teacher: StaffMember) {
-2243:fun getStudentCountForBatch(
-2254:fun markBatchAttendanceInBulk(
-2301:fun markAttendance(
-2367:fun markQrAttendanceViaServer(
-2390:fun syncOfflineAttendanceQueue() {
-2425:fun createFeeInvoiceAndReceipt(
-2484:fun updateFeeInvoice(
-2523:fun recordVerifiedPendingUpiTransaction(record: UpiTransactionRecord) {
-2538:fun adminApproveUpiTransaction(
-2704:fun adminRejectUpiTransaction(txn: UpiTransactionRecord, reason: String = "UTR not found in bank statement") {
-2743:fun adminReconcileMerchantAlertText(rawAlertText: String) {
-2768:fun configureStudentAutoEmiAndMonthlyFee(
-2863:fun triggerMonthlyEmiDeductionNotice(ledger: StudentFeesLedgerRecord) {
-2902:fun addLedgerEntry(
-2944:fun createExam(
-3026:fun recordExamResult(
-3089:fun saveStudyMaterial(
-3127:fun issueCertificate(
-3209:fun saveStaffMember(
-3343:fun runStaffPayroll(
-3380:fun saveGuardianLink(
-3475:fun publishAnnouncement(
-3505:fun scheduleLiveClass(
-3542:fun askAiAssistant(featureType: String, promptText: String) {
-3589:fun analyzeImageWithAi(bitmap: Bitmap, question: String) {
-3627:fun saveInventoryAsset(
-3659:fun submitSupportTicket(
-3691:fun resolveTicket(ticket: SupportTicket, resolutionNotes: String) {
-3706:fun createCloudBackupSnapshot(title: String): String {
-3744:fun exportEncryptedWciBackup(context: Context, passphrase: String) {
-3825:fun restoreEncryptedWciBackup(encryptedBytes: ByteArray, passphrase: String) {
-3923:fun setDarkTheme(dark: Boolean) = viewModelScope.launch { prefsManager.setDarkTheme(dark) }
-3924:fun setLanguage(lang: String) = viewModelScope.launch {
-3928:fun setUiTierOverride(tier: String) = viewModelScope.launch { prefsManager.setUiTierOverride(tier) }
-3929:fun setReduceMotion(reduce: Boolean) = viewModelScope.launch { prefsManager.setReduceMotion(reduce) }
-3930:fun setBiometricLockEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setBiometricLock(enabled) }
-3931:fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setFlagSecure(enabled) }
-3933:fun saveInstituteBranding(
-3963:fun recordAudit(
-4004:fun reportSecurityIncidentAndNotifyAdmin(
-4030:fun suspendStudentAccountForSecurityViolation(targetId: String) {
-4063:private fun todayIso(): String =
-4066:class Factory(private val context: Context) : ViewModelProvider.Factory {
-4068:override fun <T : ViewModel> create(modelClass: Class<T>): T {
-4081:internal object TeacherScopeMatcher {
-4082:fun normKey(raw: String): String =
-4085:fun slugKey(raw: String): String =
-4088:fun filterBatchesForTeacher(
-4108:fun filterStudentsForTeacher(
+188:private fun computeAuthLockoutDurationMs(failures: Int): Long {
+280:private fun currentActorUid(): String? =
+283:private fun ensureActiveSessionOrSignOut(): Boolean {
+314:private fun verifySealedSessionEnvelope(context: Context): Boolean {
+366:private fun requireAdminRole(actionLabel: String): Boolean {
+374:fun updateStudentPagingSearch(query: String) {
+378:fun refreshRaspSecurityAudit(context: Context) {
+387:private fun normKey(raw: String): String = TeacherScopeMatcher.normKey(raw)
+389:private fun slugKey(raw: String): String = TeacherScopeMatcher.slugKey(raw)
+400:private fun recomputeRoleScopedData() {
+467:fun matchesStudent(student: StudentRecord): Boolean {
+726:fun authenticateWithPortalCredentials(
+891:fun refreshAdminConfiguredState() {
+901:fun dismissFirstRunAdminSetup() {
+905:fun completeFirstRunAdminSetup(
+982:fun updateAdminCredentials(
+1025:fun rotateAdminPortalCredentials(
+1083:fun provisionRoleCredential(
+1157:fun provisionStudentsFromCsv(
+1188:fun deleteRoleCredential(username: String) {
+1200:fun onAuthenticatedUser(
+1329:private fun cancelRealtimeStreams() {
+1335:private fun startRealtimeStreamsIfNeeded(uid: String) {
+1559:fun postMessage(msg: String?) {
+1563:fun switchPortalRole(role: PortalRole) {
+1588:private suspend fun hydrateMfaGateForProfile(profile: UserProfile): Boolean {
+1619:fun verifyTotpMfa(code: String): Boolean {
+1659:fun toggleMfaEnrollment(enabled: Boolean) {
+1680:fun unlockBiometricGate() {
+1684:fun lockBiometricGate() {
+1688:fun revokeSession(session: DeviceSession) {
+1698:fun signOut(reasonMessage: String? = null) {
+1796:fun addOrUpdateStudent(
+2012:fun deleteStudent(student: StudentRecord) {
+2030:fun linkStudentAadhaar(studentId: String, rawAadhaar: String): Boolean {
+2078:fun saveEnquiry(
+2119:fun convertEnquiryToStudent(enquiry: AdmissionEnquiry, totalFeeInr: Long, batchName: String) {
+2148:fun saveCourse(
+2183:fun saveBatch(
+2234:fun assignBatchAdminTeacher(batch: BatchRecord, teacherName: String) {
+2269:fun assignBatchAdminTeacher(batchId: String, teacher: StaffMember) {
+2300:fun getStudentCountForBatch(
+2311:fun markBatchAttendanceInBulk(
+2358:fun markAttendance(
+2424:fun markQrAttendanceViaServer(
+2447:fun syncOfflineAttendanceQueue() {
+2482:fun createFeeInvoiceAndReceipt(
+2541:fun updateFeeInvoice(
+2580:fun recordVerifiedPendingUpiTransaction(record: UpiTransactionRecord) {
+2595:fun adminApproveUpiTransaction(
+2761:fun adminRejectUpiTransaction(txn: UpiTransactionRecord, reason: String = "UTR not found in bank statement") {
+2800:fun adminReconcileMerchantAlertText(rawAlertText: String) {
+2825:fun configureStudentAutoEmiAndMonthlyFee(
+2920:fun triggerMonthlyEmiDeductionNotice(ledger: StudentFeesLedgerRecord) {
+2959:fun addLedgerEntry(
+3001:fun createExam(
+3083:fun recordExamResult(
+3146:fun saveStudyMaterial(
+3184:fun issueCertificate(
+3266:fun saveStaffMember(
+3400:fun runStaffPayroll(
+3437:fun saveGuardianLink(
+3532:fun publishAnnouncement(
+3562:fun scheduleLiveClass(
+3599:fun askAiAssistant(featureType: String, promptText: String) {
+3646:fun analyzeImageWithAi(bitmap: Bitmap, question: String) {
+3684:fun saveInventoryAsset(
+3716:fun submitSupportTicket(
+3748:fun resolveTicket(ticket: SupportTicket, resolutionNotes: String) {
+3763:fun createCloudBackupSnapshot(title: String): String {
+3801:fun exportEncryptedWciBackup(context: Context, passphrase: String) {
+3882:fun restoreEncryptedWciBackup(encryptedBytes: ByteArray, passphrase: String) {
+3980:fun setDarkTheme(dark: Boolean) = viewModelScope.launch { prefsManager.setDarkTheme(dark) }
+3981:fun setLanguage(lang: String) = viewModelScope.launch {
+3985:fun setUiTierOverride(tier: String) = viewModelScope.launch { prefsManager.setUiTierOverride(tier) }
+3986:fun setReduceMotion(reduce: Boolean) = viewModelScope.launch { prefsManager.setReduceMotion(reduce) }
+3987:fun setBiometricLockEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setBiometricLock(enabled) }
+3988:fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setFlagSecure(enabled) }
+3990:fun saveInstituteBranding(
+4020:fun recordAudit(
+4061:fun reportSecurityIncidentAndNotifyAdmin(
+4087:fun suspendStudentAccountForSecurityViolation(targetId: String) {
+4120:private fun todayIso(): String =
+4123:class Factory(private val context: Context) : ViewModelProvider.Factory {
+4125:override fun <T : ViewModel> create(modelClass: Class<T>): T {
+4138:internal object TeacherScopeMatcher {
+4139:fun normKey(raw: String): String =
+4142:fun slugKey(raw: String): String =
+4145:fun filterBatchesForTeacher(
+4165:fun filterStudentsForTeacher(
 ```
 
 ### app/src/main/java/com/waqar/institute/academic/AcademicProSuiteEngine.kt
@@ -1304,6 +1317,25 @@ Generated from the tracked source tree on 2026-12-06T10:51Z. Every entry is a de
 210:fun transformQuestionsToFirestoreSchema(
 305:suspend fun parseAndPublishPdfQuestionBankToFirestore(
 339:private fun currentDateIso(): String {
+```
+
+### app/src/main/java/com/waqar/institute/admin/BulkStudentCsvProvisioner.kt
+```
+20:data class BulkProvisionResult(
+27:fun summaryMessage(): String =
+44:object BulkStudentCsvProvisioner {
+55:suspend fun provision(
+80:fun cell(row: List<String>, column: String): String {
+97:suspend fun commitBatch() {
+206:private fun sanitize(raw: String, maxLength: Int): String =
+210:internal fun validateProvisioningAuthorization(adminAuthorized: Boolean, actorUid: String) {
+219:internal suspend fun allocateUniqueUsername(
+241:internal class CsvRowReader(
+249:private fun readRaw(): Int {
+263:private fun read(): Int {
+272:private fun peek(): Int {
+277:fun nextRow(): List<String>? {
+325:private companion object {
 ```
 
 ### app/src/main/java/com/waqar/institute/ai/AiRateLimiterManager.kt
@@ -2546,9 +2578,9 @@ Generated from the tracked source tree on 2026-12-06T10:51Z. Every entry is a de
 ```
 28:class InstituteBackgroundSyncWorker(
 33:override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-57:companion object {
-65:fun schedulePeriodicEnterpriseSync(context: Context) {
-85:fun triggerImmediateSyncNow(context: Context) {
+69:companion object {
+77:fun schedulePeriodicEnterpriseSync(context: Context) {
+97:fun triggerImmediateSyncNow(context: Context) {
 ```
 
 ### app/src/main/java/internal_compose_brahmastra/CodingSandboxCage.kt

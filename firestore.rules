@@ -127,6 +127,13 @@ service cloud.firestore {
       return data.keys().hasAll(keys) && data.keys().hasOnly(keys);
     }
 
+    // Anti-scraping: list queries must declare a positive, bounded limit.
+    // `request.query.limit` is null for unbounded collection dumps. Only valid in list rules,
+    // so list checks are always written as a separate `allow list` clause.
+    function isBoundedListQuery(maxLimit) {
+      return request.query.limit != null && request.query.limit > 0 && request.query.limit <= maxLimit;
+    }
+
     // =========================================================================
     // COLLECTION SCHEMA VALIDATORS
     // =========================================================================
@@ -548,9 +555,11 @@ service cloud.firestore {
 
     match /usernames/{username} {
       allow get: if isAdmin() || (isSignedIn() && resource != null && isOwner(resource.data.uid));
-      allow list: if isAdmin();
+      allow list: if isAdmin() && isBoundedListQuery(500);
       allow create: if isSignedIn() && isValidUsernameAlias(request.resource.data) &&
         request.resource.data.username == username &&
+        // Atomic create-only: an existing alias can never be overwritten by a create.
+        !exists(/databases/$(database)/documents/usernames/$(username)) &&
         (isAdmin() || (isOwner(request.resource.data.uid) && request.resource.data.role in ['student', 'parent']));
       allow update: if isSignedIn() && isValidUsernameAlias(request.resource.data) &&
         request.resource.data.username == username &&
@@ -636,11 +645,16 @@ service cloud.firestore {
     }
 
     match /students/{studentId} {
-      allow read: if isStaffOrAdmin() || (isSignedIn() && (
+      allow get: if isStaffOrAdmin() || (isSignedIn() && (
         request.auth.uid == studentId ||
         matchesAuthenticatedIdentity(studentId) ||
         resource.data.get('ownerUid', '') == request.auth.uid
       ));
+      allow list: if (isStaffOrAdmin() || (isSignedIn() && (
+        request.auth.uid == studentId ||
+        matchesAuthenticatedIdentity(studentId) ||
+        resource.data.get('ownerUid', '') == request.auth.uid
+      ))) && isBoundedListQuery(500);
       allow create: if isStaffOrAdmin() && isValidStudentRecord(request.resource.data);
       allow update: if isStaffOrAdmin() && isValidStudentRecord(request.resource.data) && (
         isAdmin() ||
@@ -656,10 +670,14 @@ service cloud.firestore {
     }
 
     match /attendance/{attendanceId} {
-      allow read: if isStaffOrAdmin() || (isSignedIn() && (
+      allow get: if isStaffOrAdmin() || (isSignedIn() && (
         matchesAuthenticatedIdentity(resource.data.get('targetId', '')) ||
         resource.data.get('markedByUid', '') == request.auth.uid
       ));
+      allow list: if (isStaffOrAdmin() || (isSignedIn() && (
+        matchesAuthenticatedIdentity(resource.data.get('targetId', '')) ||
+        resource.data.get('markedByUid', '') == request.auth.uid
+      ))) && isBoundedListQuery(500);
       // Students and linked parents are read-only. Student QR marks are written by the
       // server-authoritative `markQrAttendance` Cloud Function (Admin SDK, bypasses rules).
       allow create, update: if isStaffOrAdmin() && isValidAttendanceRecord(request.resource.data);
@@ -667,20 +685,29 @@ service cloud.firestore {
     }
 
     match /fees/{invoiceId} {
-      allow read: if isStaffOrAdmin() || (isSignedIn() && (
+      allow get: if isStaffOrAdmin() || (isSignedIn() && (
         matchesAuthenticatedIdentity(resource.data.get('studentId', '')) ||
         resource.data.get('studentUid', '') == request.auth.uid ||
         resource.data.get('ownerUid', '') == request.auth.uid
       ));
+      allow list: if (isStaffOrAdmin() || (isSignedIn() && (
+        matchesAuthenticatedIdentity(resource.data.get('studentId', '')) ||
+        resource.data.get('studentUid', '') == request.auth.uid ||
+        resource.data.get('ownerUid', '') == request.auth.uid
+      ))) && isBoundedListQuery(500);
       allow create, update: if isAdmin() && isValidFeeInvoice(request.resource.data);
       allow delete: if isAdmin();
     }
 
     match /feeInvoices/{invoiceId} {
-      allow read: if isStaffOrAdmin() || (isSignedIn() && (
+      allow get: if isStaffOrAdmin() || (isSignedIn() && (
         resource.data.get('studentUid', '') == request.auth.uid ||
         matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
       ));
+      allow list: if (isStaffOrAdmin() || (isSignedIn() && (
+        resource.data.get('studentUid', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', ''))
+      ))) && isBoundedListQuery(500);
       allow create, update, delete: if isAdmin();
     }
 
@@ -732,12 +759,18 @@ service cloud.firestore {
 
     match /examResults/{submissionId} {
       // Students and linked parents: strictly read-only on their own published results.
-      allow read: if isStaffOrAdmin() || (isSignedIn() && (
+      allow get: if isStaffOrAdmin() || (isSignedIn() && (
         resource.data.get('studentId', '') == request.auth.uid ||
         resource.data.get('ownerUid', '') == request.auth.uid ||
         matchesAuthenticatedIdentity(resource.data.get('studentId', '')) ||
         isLinkedGuardianOf(resource.data.get('studentId', ''))
       ));
+      allow list: if (isStaffOrAdmin() || (isSignedIn() && (
+        resource.data.get('studentId', '') == request.auth.uid ||
+        resource.data.get('ownerUid', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('studentId', '')) ||
+        isLinkedGuardianOf(resource.data.get('studentId', ''))
+      ))) && isBoundedListQuery(500);
       // Writes: server-authoritative `gradeExamSubmission` (Admin SDK, bypasses rules) only.
       // The single trusted client exception is Admin manual marksheet entry; students,
       // parents and teachers can never create or alter a result.
@@ -872,7 +905,9 @@ service cloud.firestore {
     }
 
     match /aiLogs/{logId} {
-      allow read: if isStaffOrAdmin() || (isSignedIn() && resource.data.get('userId', '') == request.auth.uid);
+      allow get: if isStaffOrAdmin() || (isSignedIn() && resource.data.get('userId', '') == request.auth.uid);
+      allow list: if (isStaffOrAdmin() || (isSignedIn() && resource.data.get('userId', '') == request.auth.uid)) &&
+        isBoundedListQuery(500);
       allow create: if isSignedIn() && (isStaffOrAdmin() || request.resource.data.get('userId', '') == request.auth.uid);
       allow update: if isSignedIn() && (
         isStaffOrAdmin() ||
@@ -886,7 +921,8 @@ service cloud.firestore {
     }
 
     match /auditLogs/{logId} {
-      allow read: if isAdmin();
+      allow get: if isAdmin();
+      allow list: if isAdmin() && isBoundedListQuery(500);
       allow create: if isSignedIn() && isValidSecurityAuditLog(request.resource.data) &&
         (isAdmin() || request.resource.data.actorUid == request.auth.uid);
       allow update, delete: if false;
@@ -1019,10 +1055,14 @@ service cloud.firestore {
     }
 
     match /upi_transactions/{txnId} {
-      allow read: if isAdmin() || (isSignedIn() && (
+      allow get: if isAdmin() || (isSignedIn() && (
         resource.data.get('student_uid', '') == request.auth.uid ||
         matchesAuthenticatedIdentity(resource.data.get('student_id', ''))
       ));
+      allow list: if (isAdmin() || (isSignedIn() && (
+        resource.data.get('student_uid', '') == request.auth.uid ||
+        matchesAuthenticatedIdentity(resource.data.get('student_id', ''))
+      ))) && isBoundedListQuery(200);
       allow create: if isSignedIn() &&
         isValidUpiTransaction(request.resource.data) &&
         request.resource.data.id == txnId &&

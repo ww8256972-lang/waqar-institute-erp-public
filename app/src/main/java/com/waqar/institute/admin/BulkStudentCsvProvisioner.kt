@@ -58,8 +58,7 @@ object BulkStudentCsvProvisioner {
         adminAuthorized: Boolean,
         actorUid: String
     ): BulkProvisionResult = withContext(Dispatchers.IO) {
-        require(adminAuthorized) { "Admin authorization is required for bulk student provisioning." }
-        require(actorUid.isNotBlank()) { "Authenticated Admin UID is required." }
+        validateProvisioningAuthorization(adminAuthorized, actorUid)
 
         val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
         val csv = CsvRowReader(reader, MAX_CSV_CHARS)
@@ -133,17 +132,13 @@ object BulkStudentCsvProvisioner {
                         .normalizeUsername(fullName)
                         .ifBlank { "student" }
                         .take(40)
-                    var candidate = baseUsername
-                    var attempt = 1
-                    while (candidate in allocatedUsernames ||
-                        db.collection("usernames").document(candidate).get().await().exists()
-                    ) {
-                        attempt++
-                        if (attempt > MAX_USERNAME_ATTEMPTS) {
-                            throw IllegalStateException("Unable to allocate a unique username for '$fullName'.")
+                    val candidate = allocateUniqueUsername(
+                        base = baseUsername,
+                        allocatedInBatch = allocatedUsernames,
+                        existsInFirestore = { name ->
+                            db.collection("usernames").document(name).get().await().exists()
                         }
-                        candidate = "${baseUsername.take(34)}_$attempt"
-                    }
+                    )
                     allocatedUsernames.add(candidate)
 
                     val now = Timestamp.now()
@@ -211,11 +206,39 @@ object BulkStudentCsvProvisioner {
     private fun sanitize(raw: String, maxLength: Int): String =
         EnterpriseInputUploadValidator.sanitizeGeneralText(raw, maxLength)
 
+    /** Fail-closed authorization guard shared by the ViewModel entrypoint and this utility. */
+    internal fun validateProvisioningAuthorization(adminAuthorized: Boolean, actorUid: String) {
+        require(adminAuthorized) { "Admin authorization is required for bulk student provisioning." }
+        require(actorUid.isNotBlank()) { "Authenticated Admin UID is required." }
+    }
+
+    /**
+     * Allocates a unique username: the sanitized base, then `base_2`, `base_3`, ... while the
+     * candidate is already used in this CSV batch or already exists in Firestore.
+     */
+    internal suspend fun allocateUniqueUsername(
+        base: String,
+        allocatedInBatch: Set<String>,
+        existsInFirestore: suspend (String) -> Boolean
+    ): String {
+        val cleanBase = base.take(40).ifBlank { "student" }
+        var candidate = cleanBase
+        var attempt = 1
+        while (candidate in allocatedInBatch || existsInFirestore(candidate)) {
+            attempt++
+            if (attempt > MAX_USERNAME_ATTEMPTS) {
+                throw IllegalStateException("Unable to allocate a unique username for '$cleanBase'.")
+            }
+            candidate = "${cleanBase.take(34)}_$attempt"
+        }
+        return candidate
+    }
+
     /**
      * Streaming RFC 4180 row reader: quoted fields may contain commas, newlines and `""` escapes.
      * Enforces the total input cap while reading.
      */
-    private class CsvRowReader(
+    internal class CsvRowReader(
         private val reader: BufferedReader,
         private val maxChars: Long
     ) {

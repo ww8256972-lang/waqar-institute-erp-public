@@ -1303,3 +1303,58 @@ test('13. Phase 2: MFA secrets, teacher biometric vault, QR attendance and regis
   await assertFails(studentDb.collection('registrationNumbers').doc('100000000001').get());
   await assertSucceeds(adminDb.collection('registrationNumbers').doc('100000000001').get());
 });
+
+test('14. Query limits: unbounded or oversized /students list is DENIED, bounded limit(50) is ALLOWED', async () => {
+  const adminDb = testEnv.authenticatedContext('admin_uid_14', {
+    email: 'samdkhan8256972@gmail.com',
+    email_verified: true,
+    role: 'admin',
+  }).firestore(DATABASE_ID);
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    adminDb.collection('students').doc('stu_bounded_14').set({
+      id: 'stu_bounded_14',
+      enrollmentNo: 'WCI-2026-014',
+      fullName: 'Bounded Query Student',
+      email: 'bounded@example.com',
+      phone: '+919811100014',
+      guardianName: 'Guardian',
+      guardianPhone: '+919811100015',
+      courseId: 'crs_dca',
+      courseName: 'DCA',
+      batchId: 'bat_14',
+      batchName: 'Batch 14',
+      status: 'ACTIVE',
+      totalFeePaise: 100000,
+      paidFeePaise: 50000,
+      attendancePercent: 90,
+      photoUri: '',
+      attachmentName: '',
+      ownerUid: 'admin_uid_14',
+      createdAt: now,
+    })
+  );
+
+  // Bounded page allowed.
+  await assertSucceeds(adminDb.collection('students').limit(50).get());
+  // Oversized page and a fully unbounded dump are denied (anti-scraping).
+  await assertFails(adminDb.collection('students').limit(1000).get());
+  await assertFails(adminDb.collection('students').get());
+
+  // usernames: an existing alias can never be overwritten by another student's create.
+  const ownerDb = testEnv.authenticatedContext('stu_alias_owner', { role: 'student' }).firestore(DATABASE_ID);
+  const otherDb = testEnv.authenticatedContext('stu_alias_other', { role: 'student' }).firestore(DATABASE_ID);
+  const alias = {
+    username: 'alias_14',
+    uid: 'stu_alias_owner',
+    role: 'student',
+    email: 'alias14@example.com',
+    createdAt: now,
+  };
+  await assertSucceeds(ownerDb.collection('usernames').doc('alias_14').set(alias));
+  await assertFails(
+    otherDb.collection('usernames').doc('alias_14').set({ ...alias, uid: 'stu_alias_other' })
+  );
+  await assertFails(otherDb.collection('usernames').doc('alias_14').get());
+});
