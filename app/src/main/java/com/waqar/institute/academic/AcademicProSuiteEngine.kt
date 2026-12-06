@@ -237,17 +237,16 @@ object AcademicProSuiteEngine {
                 Triple("Python", 1, "Variables, Control Flow, Functions & OOP Principles"),
                 Triple("Python", 2, "File Handling, SQLite Database & REST API Integration")
             )
-            defaultTopics.forEachIndexed { idx, (course, modNo, title) ->
+            defaultTopics.forEach { (course, modNo, title) ->
                 val id = "syl_${course.lowercase(Locale.US).replace(" ", "_")}_$modNo"
+                // Template only: no topic is pre-completed (real completion comes from faculty action).
                 syllabusRegistry[id] = SyllabusTopicMilestone(
                     id = id,
                     courseName = course,
                     batchName = "All Batches",
                     moduleNumber = modNo,
                     topicTitle = title,
-                    completed = idx < 2,
-                    completedByTeacher = if (idx < 2) "Institute Faculty" else "",
-                    completedDateIso = if (idx < 2) SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) else ""
+                    completed = false
                 )
             }
         }
@@ -669,8 +668,9 @@ object AcademicProSuiteEngine {
         qrPayload: String
     ) {
         if (!outFile.exists() || outFile.length() < 64L) {
-            val safeTitle = title.replace("(", "[").replace(")", "]")
-            val safeQr = qrPayload.replace("(", "[").replace(")", "]")
+            // Escape PDF string delimiters: a stray backslash could otherwise escape the closing ')'.
+            val safeTitle = title.replace("\\", "/").replace("(", "[").replace(")", "]")
+            val safeQr = qrPayload.replace("\\", "/").replace("(", "[").replace(")", "]")
             val streamContent = "BT /F1 12 Tf 36 750 Td ($safeTitle) Tj 0 -24 Td ($safeQr) Tj ET"
             val minimalPdf = """
                 %PDF-1.4

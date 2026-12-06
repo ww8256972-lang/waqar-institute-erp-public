@@ -498,6 +498,20 @@ private fun OfflineSandboxedHtmlWebView(
     htmlContent: String,
     modifier: Modifier = Modifier
 ) {
+    val webViewHolder = remember { arrayOfNulls<WebView>(1) }
+    DisposableEffect(Unit) {
+        onDispose {
+            // Destroy the WebView so JS timers from student code cannot keep running after leaving.
+            webViewHolder[0]?.let { webView ->
+                runCatching {
+                    webView.stopLoading()
+                    webView.loadUrl("about:blank")
+                    webView.destroy()
+                }
+            }
+            webViewHolder[0] = null
+        }
+    }
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -545,7 +559,7 @@ private fun OfflineSandboxedHtmlWebView(
                         return super.shouldInterceptRequest(view, request)
                     }
                 }
-            }
+            }.also { createdWebView -> webViewHolder[0] = createdWebView }
         },
         update = { webView ->
             if (webView.tag != htmlContent) {

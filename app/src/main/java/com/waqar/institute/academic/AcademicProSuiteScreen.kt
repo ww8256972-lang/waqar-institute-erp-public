@@ -1096,8 +1096,8 @@ private fun BrahmastraProPlusAndBiometricTab(
                     )
                     SecurityRuleBadge(
                         title = "Pro+ #8: Per-Request Cryptographic Nonce + Monotonic Counter",
-                        detail = "CSPRNG 128-bit single-use nonce + AtomicLong counter + Keystore HMAC",
-                        passed = true
+                        detail = "Configured: CSPRNG 128-bit single-use nonce + AtomicLong counter + Keystore HMAC (no live status exposed on this screen)",
+                        passed = null
                     )
                     SecurityRuleBadge(
                         title = "Pro+ #9: Canary Honeypot Trap Vault",
@@ -1106,8 +1106,8 @@ private fun BrahmastraProPlusAndBiometricTab(
                     )
                     SecurityRuleBadge(
                         title = "Pro+ #10: Hardware Keystore Row-Level MAC Verifier",
-                        detail = "HmacSHA256 row seal active for Attendance, Fees & Exam records",
-                        passed = true
+                        detail = "Configured: HmacSHA256 row seal for Attendance, Fees & Exam records (no live status exposed on this screen)",
+                        passed = null
                     )
                 }
             }
@@ -1116,7 +1116,7 @@ private fun BrahmastraProPlusAndBiometricTab(
 }
 
 @Composable
-private fun SecurityRuleBadge(title: String, detail: String, passed: Boolean) {
+private fun SecurityRuleBadge(title: String, detail: String, passed: Boolean?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1129,7 +1129,11 @@ private fun SecurityRuleBadge(title: String, detail: String, passed: Boolean) {
         Icon(
             imageVector = Icons.Default.CheckCircle,
             contentDescription = null,
-            tint = if (passed) Color(0xFF34D399) else Color(0xFFF87171),
+            tint = when (passed) {
+                true -> Color(0xFF34D399)
+                false -> Color(0xFFF87171)
+                null -> Color(0xFFFBBF24) // configured but not verifiable on this screen
+            },
             modifier = Modifier.size(20.dp)
         )
         Spacer(modifier = Modifier.width(10.dp))

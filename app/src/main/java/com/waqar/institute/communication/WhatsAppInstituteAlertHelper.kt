@@ -3,7 +3,6 @@ package com.waqar.institute.communication
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import java.net.URLEncoder
 
 /**
  * [C2] 1-Tap WhatsApp Fee Reminder, 4-Month Auto-EMI, Absent Alert & Exam Result Dispatcher.
@@ -14,10 +13,11 @@ object WhatsAppInstituteAlertHelper {
 
     @Suppress("UNUSED_PARAMETER")
     fun sendWhatsAppMessage(context: Context, rawPhone: String, message: String): Boolean {
-        val digits = rawPhone.filter { it.isDigit() }
+        val digits = rawPhone.filter { it.isDigit() }.take(15)
         if (digits.length < 10) return false
         val phoneWithCc = if (digits.length == 10) "91$digits" else digits
-        val encoded = URLEncoder.encode(SECURE_NOTIFICATION, "UTF-8")
+        // Uri.encode is the correct form encoding for wa.me (URLEncoder turns spaces into '+').
+        val encoded = Uri.encode(SECURE_NOTIFICATION)
         val uri = Uri.parse("https://wa.me/$phoneWithCc?text=$encoded")
         return runCatching {
             context.startActivity(

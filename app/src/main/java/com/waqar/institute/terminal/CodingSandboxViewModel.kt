@@ -350,6 +350,13 @@ class CodingSandboxViewModel(
         val sourceCode = current.activeCode
         val language = current.selectedLanguage
 
+        if (sourceCode.length > MAX_SOURCE_CODE_CHARS) {
+            _uiState.value = current.copy(
+                terminalOutput = "Source code exceeds the $MAX_SOURCE_CODE_CHARS-character sandbox limit."
+            )
+            return
+        }
+
         // Step 1: Pre-Execution AST & Regex Blacklist Guard
         val securityScan = inspectCodeForExploits(sourceCode, language)
         if (!securityScan.isSafe) {
@@ -553,6 +560,7 @@ class CodingSandboxViewModel(
 
         const val WATCHDOG_TIMEOUT_MS: Long = 3_000L
         const val HARD_COROUTINE_TIMEOUT_MS: Long = 5_000L
+        const val MAX_SOURCE_CODE_CHARS: Int = 65_536
         const val MAX_LOOP_ITERATIONS: Int = 25_000
         const val MAX_OUTPUT_CHARS: Int = 16_000
         const val MAX_RANGE_ELEMENTS: Int = 25_000
@@ -1345,7 +1353,11 @@ class CodingSandboxViewModel(
                         val cleanLine = line.removeSuffix(";")
                         val inner = cleanLine.substring(12, cleanLine.length - 1)
                         val args = splitTopLevelArgs(inner)
-                        output.append(args.joinToString(" ") { formatJsVal(evalJsExpr(it)) }).append('\n')
+                        val rendered = args.joinToString(" ") { formatJsVal(evalJsExpr(it)) }
+                        if (output.length + rendered.length > MAX_OUTPUT_CHARS) {
+                            throw IllegalStateException("Output Limit Exceeded: Console output capped at $MAX_OUTPUT_CHARS characters.")
+                        }
+                        output.append(rendered).append('\n')
                         i++
                         continue
                     }

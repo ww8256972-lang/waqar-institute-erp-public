@@ -60,6 +60,7 @@ object ExoPlayerLectureManager {
         val encryptedVaultFile = File(dir, "$safeFileName.tink")
 
         val pdf = PdfDocument()
+        val rawPdfBytes = try {
         val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
         val page = pdf.startPage(pageInfo)
         val canvas = page.canvas
@@ -107,20 +108,27 @@ object ExoPlayerLectureManager {
         }
 
         pdf.finishPage(page)
-        val rawPdfBytes = ByteArrayOutputStream().use { bos ->
-            pdf.writeTo(bos)
-            bos.toByteArray()
+            ByteArrayOutputStream().use { bos ->
+                pdf.writeTo(bos)
+                bos.toByteArray()
+            }
+        } finally {
+            runCatching { pdf.close() }
         }
-        pdf.close()
 
-        // 1. Encrypt PDF stream directly to disk via Google Tink 256-bit StreamingAead vault
+        // 1. Encrypt PDF stream atomically to disk via Google Tink 256-bit StreamingAead vault
+        val tempVaultFile = File(dir, "$safeFileName.tink.tmp")
         ByteArrayInputStream(rawPdfBytes).use { plainIn ->
             TinkMaterialVault.encryptMaterialToDisk(
                 context = context,
                 plainInput = plainIn,
-                targetFile = encryptedVaultFile,
+                targetFile = tempVaultFile,
                 materialId = safeFileName
             )
+        }
+        if (!tempVaultFile.renameTo(encryptedVaultFile)) {
+            tempVaultFile.copyTo(encryptedVaultFile, overwrite = true)
+            tempVaultFile.delete()
         }
 
         // 2. Zero-trace: ensure no unencrypted plaintext PDF remains in persistent storage
@@ -163,11 +171,9 @@ fun ExoPlayerHdLecturePlayer(
 ) {
     val context = LocalContext.current
     val resolvedUrl = remember(streamUrl) {
-        if (streamUrl.startsWith("http://") || streamUrl.startsWith("https://")) {
-            streamUrl
-        } else {
-            ExoPlayerLectureManager.DEFAULT_SAMPLE_LECTURE_STREAM
-        }
+        // HTTPS only: never load cleartext http://, file:// or content:// into the player.
+        streamUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?: ExoPlayerLectureManager.DEFAULT_SAMPLE_LECTURE_STREAM
     }
 
     // Ensure screenshots are ALLOWED on video lecture screens

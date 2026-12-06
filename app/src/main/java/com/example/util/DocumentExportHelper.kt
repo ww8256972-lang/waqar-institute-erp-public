@@ -73,17 +73,29 @@ object DocumentExportHelper {
         }
 
         val receiptCanonical = "RECEIPT|${invoice.receiptNo}|${invoice.studentId}|${invoice.paidAmountPaise}|${invoice.paymentMode}|${invoice.paidAtIso}"
-        val receiptSig = com.waqar.institute.security.Ed25519DocumentSigner
-            .signDocumentWithInstituteKey(context, receiptCanonical)
-        drawFooter(canvas, "ED25519 SEAL: ${receiptSig.take(28)}... • ${invoice.receiptNo}")
+        val receiptSig = runCatching {
+            com.waqar.institute.security.Ed25519DocumentSigner
+                .signDocumentWithInstituteKey(context, receiptCanonical)
+        }.getOrDefault("")
+        drawFooter(
+            canvas,
+            if (receiptSig.isNotBlank()) {
+                "ED25519 SEAL: ${receiptSig.take(28)}... • ${invoice.receiptNo}"
+            } else {
+                "UNSIGNED DRAFT • ${invoice.receiptNo}"
+            }
+        )
         pdf.finishPage(page)
 
-        saveAndShareFile(
-            context = context,
-            fileName = "FeeReceipt_${invoice.receiptNo}.pdf",
-            mimeType = "application/pdf"
-        ) { out -> pdf.writeTo(out) }
-        pdf.close()
+        try {
+            saveAndShareFile(
+                context = context,
+                fileName = "FeeReceipt_${invoice.receiptNo}.pdf",
+                mimeType = "application/pdf"
+            ) { out -> pdf.writeTo(out) }
+        } finally {
+            pdf.close()
+        }
     }
 
     fun exportAndShareCertificatePdf(
@@ -232,12 +244,15 @@ object DocumentExportHelper {
         }
 
         pdf.finishPage(page)
-        saveAndShareFile(
-            context = context,
-            fileName = "WCI_Certificate_${serialNo.replace(" ", "_")}.pdf",
-            mimeType = "application/pdf"
-        ) { out -> pdf.writeTo(out) }
-        pdf.close()
+        try {
+            saveAndShareFile(
+                context = context,
+                fileName = "WCI_Certificate_${serialNo.replace(" ", "_")}.pdf",
+                mimeType = "application/pdf"
+            ) { out -> pdf.writeTo(out) }
+        } finally {
+            pdf.close()
+        }
     }
 
     fun exportAndShareMarkSheetPdf(
@@ -277,19 +292,31 @@ object DocumentExportHelper {
             canvas.drawText(v, 250f, y, paint)
             y += 34f
         }
-        val marksheetSig = com.waqar.institute.security.Ed25519DocumentSigner.signDocumentWithInstituteKey(
-            context = context,
-            canonicalPayload = "MARKSHEET|${result.examId}|${result.studentId}|${result.marksObtained}|${result.totalMarks}|${result.grade}"
+        val marksheetSig = runCatching {
+            com.waqar.institute.security.Ed25519DocumentSigner.signDocumentWithInstituteKey(
+                context = context,
+                canonicalPayload = "MARKSHEET|${result.examId}|${result.studentId}|${result.marksObtained}|${result.totalMarks}|${result.grade}"
+            )
+        }.getOrDefault("")
+        drawFooter(
+            canvas,
+            if (marksheetSig.isNotBlank()) {
+                "ED25519 SEAL: ${marksheetSig.take(28)}... • EXAM CONTROLLER WAQAR INSTITUTE"
+            } else {
+                "UNSIGNED DRAFT • EXAM CONTROLLER WAQAR INSTITUTE"
+            }
         )
-        drawFooter(canvas, "ED25519 SEAL: ${marksheetSig.take(28)}... • EXAM CONTROLLER WAQAR INSTITUTE")
         pdf.finishPage(page)
 
-        saveAndShareFile(
-            context = context,
-            fileName = "MarkSheet_${result.studentName.replace(" ", "_")}.pdf",
-            mimeType = "application/pdf"
-        ) { out -> pdf.writeTo(out) }
-        pdf.close()
+        try {
+            saveAndShareFile(
+                context = context,
+                fileName = "MarkSheet_${result.studentName.replace(" ", "_")}.pdf",
+                mimeType = "application/pdf"
+            ) { out -> pdf.writeTo(out) }
+        } finally {
+            pdf.close()
+        }
     }
 
     fun exportAndSharePayslipPdf(
@@ -326,17 +353,24 @@ object DocumentExportHelper {
         drawFooter(canvas, "HR & PAYROLL DIVISION • WAQAR COMPUTER INSTITUTE")
         pdf.finishPage(page)
 
-        saveAndShareFile(
-            context = context,
-            fileName = "Payslip_${entry.staffName.replace(" ", "_")}_${entry.monthYear}.pdf",
-            mimeType = "application/pdf"
-        ) { out -> pdf.writeTo(out) }
-        pdf.close()
+        try {
+            saveAndShareFile(
+                context = context,
+                fileName = "Payslip_${entry.staffName.replace(" ", "_")}_${entry.monthYear}.pdf",
+                mimeType = "application/pdf"
+            ) { out -> pdf.writeTo(out) }
+        } finally {
+            pdf.close()
+        }
     }
 
     private fun sanitizeCsvField(raw: String, quoteAlways: Boolean = false): String {
         val trimmed = raw.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
-        val neutralized = if (trimmed.isNotEmpty() && trimmed[0] in charArrayOf('=', '+', '-', '@', '\t')) {
+        // Excel also evaluates formulas after leading whitespace, so inspect the first non-space char.
+        val firstSignificant = trimmed.trimStart().firstOrNull()
+        val neutralized = if (firstSignificant != null &&
+            firstSignificant in charArrayOf('=', '+', '-', '@', '\t')
+        ) {
             "'$trimmed"
         } else {
             trimmed
@@ -423,14 +457,22 @@ object DocumentExportHelper {
         writer: (FileOutputStream) -> Unit
     ) {
         try {
+            // Record fields (names, serials) become file names: neutralize traversal before writing.
+            val validated = com.example.security.EnterpriseInputUploadValidator
+                .validateAndSanitizeFileName(fileName)
+            val safeFileName = if (validated.valid && validated.sanitizedName.isNotBlank()) {
+                validated.sanitizedName
+            } else {
+                "export_${System.currentTimeMillis()}.bin"
+            }
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val nowMs = System.currentTimeMillis()
             exportDir.listFiles()?.forEach { existing ->
-                if (existing.isFile && (nowMs - existing.lastModified() > 15 * 60 * 1000L || existing.name == fileName)) {
+                if (existing.isFile && (nowMs - existing.lastModified() > 15 * 60 * 1000L || existing.name == safeFileName)) {
                     runCatching { existing.delete() }
                 }
             }
-            val file = File(exportDir, fileName)
+            val file = File(exportDir, safeFileName)
             FileOutputStream(file).use { writer(it) }
 
             val uri = FileProvider.getUriForFile(
@@ -443,7 +485,7 @@ object DocumentExportHelper {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(shareIntent, "Export $fileName").apply {
+            val chooser = Intent.createChooser(shareIntent, "Export $safeFileName").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)

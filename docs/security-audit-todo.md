@@ -1195,6 +1195,88 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 
 ---
 
+# 30-PHASE PROGRAM — PHASE 15 OF 30 (2026-12-06): Academic Pro Suite, certificates, document exports, media (Agora/ExoPlayer), WhatsApp alerts & coding sandbox
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `571073e`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P15-1 | `app/src/main/java/com/example/util/DocumentExportHelper.kt:419-470` | Export file names were built from record data (`studentName`, `receiptNo`) with only spaces replaced → `/` or `..` in a field could traverse outside `cacheDir/exports` (and made FileProvider fail). | Filenames are validated/sanitized before writing; unsafe names fall back to a timestamped name. |
+| P15-2 | `DocumentExportHelper.kt:367-383` | CSV neutralization only checked `trimmed[0]`, so `" =cmd"` (whitespace-prefixed) slipped through Excel formula injection. | Inspects the first non-space character. |
+| P15-3 | `DocumentExportHelper.kt` (4 PDF exports) | `PdfDocument.close()` was unreachable if signing/write threw. | Every PDF write path is in `try/finally`; Ed25519 signing is `runCatching` with an honest "UNSIGNED DRAFT" footer. |
+| P15-4 | `app/src/main/java/com/example/media/ExoPlayerLectureManager.kt:165-171` | `http://` (and thus cleartext) URLs were accepted by the lecture player. | HTTPS-only; anything else falls back to the bundled HTTPS sample. |
+| P15-5 | `ExoPlayerLectureManager.kt:62-132` | `PdfDocument` leaked on failure; the Tink vault file was written non-atomically. | `try/finally` close and temp-file + rename. |
+| P15-6 | `app/src/main/java/com/waqar/institute/communication/WhatsAppInstituteAlertHelper.kt:15-21` | `URLEncoder` encodes spaces as `+`, corrupting the WhatsApp text. | `Uri.encode` (and a 15-digit phone cap). |
+| P15-7 | `app/src/main/java/com/waqar/institute/academic/AcademicProSuiteEngine.kt:240-250` | The syllabus template was seeded with two topics already "completed by Institute Faculty" (dummy state) | Seeds every topic as incomplete; real completion comes from faculty action. |
+| P15-8 | `AcademicProSuiteEngine.kt:666-690` | The minimal-PDF fallback did not escape backslashes, so a stray `\` could break the PDF string. | Backslashes normalized before parentheses. |
+| P15-9 | `app/src/main/java/com/waqar/institute/academic/AcademicProSuiteScreen.kt:1097-1111,1119-1145` | Two Brahmastra Pro+ badges were hardcoded `passed = true` (fake status). | `SecurityRuleBadge` accepts `Boolean?`; unverifiable items render a neutral amber "configured" state. |
+| P15-10 | `app/src/main/java/com/waqar/institute/terminal/CodingSandboxViewModel.kt:353-360,554-556` | Source code had no length cap before scanning/execution. | 65,536-character cap. |
+| P15-11 | `CodingSandboxViewModel.kt:1344-1356` | The JavaScript evaluator's `console.log` output was uncapped (the Python path was capped). | Same 16,000-character output cap. |
+| P15-12 | `app/src/main/java/com/waqar/institute/ui/termux/CodingSandboxScreen.kt:495-514` | The preview `WebView` was never destroyed; student JS timers kept running after leaving the screen. | WebView is stopped and destroyed in `DisposableEffect.onDispose`. |
+
+## Verified real (no change)
+
+- `CodingSandboxCage` + `CodingSandboxViewModel`: the real containment is the custom mini-interpreters (no reflection, no process/network APIs, the only file access is `sandbox_write` into `cacheDir/sandbox` via a canonical-path jail that wipes in `finally`); regex blacklists, 25,000 loop-iteration guard, 3 s watchdog / 5 s coroutine ceiling, 25,000 range elements, and a 48 MB heap-delta check all run.
+- `CodingSandboxScreen` WebView: `allowFileAccess`, `allowContentAccess`, `allowFileAccessFromFileURLs`, `allowUniversalAccessFromFileURLs`, `javaScriptCanOpenWindowsAutomatically` and DOM storage are false, network loads are blocked, external navigation is overridden, an offline CSP is injected, and there is **no** `@JavascriptInterface`.
+- `CertificateQrGenerator`: a real ISO/IEC 18004 encoder (byte mode, GF(256) Reed–Solomon, finder/alignment/timing patterns, format bits) with Ed25519-signed verification URLs.
+- `CertificateGeneratorViewModel`: real 15-month completion lock derived from course duration, exam results and issued certificates; no hardcoded certificate data.
+- `AgoraLiveClassManager`: no hardcoded production token (BuildConfig placeholders are rejected), `leaveChannel` + `RtcEngine.destroy()` on dispose and on `ON_DESTROY`, permission-gated, and external display/video surfaces are intentionally not FLAG_SECURE (documented).
+- `WhatsAppInstituteAlertHelper`: digits-only phone with a country-code default, safe when WhatsApp is missing, and **no** credential/Aadhaar/TOTP ever placed in the intent (only the generic secure notification).
+
+## Needs follow-up (not fixed in Phase 15)
+
+- **N1 (Medium):** `configureServerProvisionedQrSigningKey` is still never called (Phase 9 N1), so the rolling QR cannot be signed end-to-end.
+- **N2 (Medium):** the sandbox "AST" scanner is a regex blacklist; non-cooperative code can outlive the coroutine timeout as a daemon thread (the interpreter's `guardTick` bounds supported loops).
+- **N3 (Medium):** `openLockoutPrefs` falls back to plaintext prefs for the local lock flag (the server-side `codingSandboxLocks` doc is authoritative).
+- **N4 (Low):** the sandbox lock listeners for `portalCredentials`/`students`/`auditLogs` are Admin-only or use IDs that do not match student docs, so students effectively rely on `codingSandboxLocks`.
+- **N5 (Low):** `WhatsAppInstituteAlertHelper` ignores its message-detail parameters (generic notification by design); decide whether to send sanitized details.
+- **N6 (Medium):** `CertificateQrGenerator.encodeIso18004QrMatrix` silently truncates payloads that exceed the chosen QR version (the compact URL fits, a long full URL may not).
+- **N7 (Low):** `AcademicProSuiteEngine` lab/syllabus registries are in-memory only and reset on process death.
+- **N8 (Low):** `QrAndFaceDualScannerTab` still passes `blinkVerified = false` (honestly labeled "Liveness unverified … Attendance remains blocked"), so the dual-factor flow cannot succeed until multi-frame blink capture is wired.
+- **N9 (Low):** `markedByUid` falls back to the literal `"admin_waqar"` when no profile exists.
+- **N10 (Low):** the typing-arena score is saved through `recordExamResult`, which students cannot write under `examResults` rules.
+- **N11 (Low):** the typing timer uses wall-clock time.
+- **N12 (Info):** Agora joins with a placeholder/empty token unless a real Agora token server is configured.
+- **N13 (Info):** `OfflineMaterialCacheWorker` performs no download (it only checks the file), and there is no byte cap because no network transfer exists.
+- **N14 (Info):** the HTML preview WebView intentionally enables JavaScript for the preview, constrained by the offline CSP and blocked network access.
+- **N15 (Info):** Phase 15 tests are deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 11 in-scope files read in full | PASS | 6,488 lines |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `571073e` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests | NOT TESTED | deferred to CI |
+| WebView hardening (no file/content/universal access, no JS interface, network blocked) | PASS (static) | `CodingSandboxScreen.kt:495-563` |
+| WebView destroyed on dispose | PASS after P15-12 | `DisposableEffect` |
+| Sandbox escape static review | PASS (static) | no reflection/process/network in the interpreters; jailed write only |
+| Loop/instruction caps | PASS (static) | `guardTick`, `MAX_LOOP_ITERATIONS`, watchdog |
+| Source/output caps | PASS after P15-10/P15-11 | 65,536 source; 16,000 output |
+| CSV formula neutralization | PASS after P15-2 | whitespace-prefixed prefixes handled |
+| FileProvider path compliance | PASS | all exports go to `cacheDir/exports` or `cacheDir/documents` |
+| Filename traversal | PASS after P15-1 | validated/sanitized names |
+| `PdfDocument` closure | PASS after P15-3/P15-5 | `try/finally` |
+| QR Reed–Solomon encoding real | PASS (static) | GF(256) implementation |
+| WhatsApp intent contains no sensitive data | PASS (static) | generic notification only |
+| Agora cleanup | PASS (static) | leave + destroy on dispose |
+| ExoPlayer HTTPS-only | PASS after P15-4 | scheme check |
+| Hardcoded dummy certificate/syllabus state | PASS after P15-7/P15-9 | removed |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; sandbox, timeout, CSV, FileProvider, PDF and WebView guards reviewed manually.
+
+
+---
+
 # 30-PHASE PROGRAM — PHASE 14 OF 30 (2026-12-06): AI tutor, SSE streaming client, rate limiters, prompt guard & input upload validator
 
 Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `571073e`.
