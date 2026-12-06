@@ -271,7 +271,79 @@ class InstituteViewModel(
             signOut(reasonMessage = "Session expired or active on another device. Please sign in again.")
             return false
         }
+        if (ctx != null && !verifySealedSessionEnvelope(ctx)) {
+            signOut(reasonMessage = "Session binding verification failed. Please sign in again.")
+            return false
+        }
         return uid.isNotBlank()
+    }
+
+    @Volatile
+    private var sealedSessionEnvelopeChecked = false
+
+    /**
+     * Verifies the device-bound envelope sealed at login (HMAC, device fingerprint, expiry and
+     * persisted revocation). Runs once per process; returns false to force a fail-closed sign-out.
+     * Legacy seals written before this phase cannot be verified and are documented as skipped.
+     */
+    private fun verifySealedSessionEnvelope(context: Context): Boolean {
+        if (sealedSessionEnvelopeChecked) return true
+        val sealed = runCatching {
+            com.example.security.HardwareKeystoreVault.readHardwareSessionToken(context)
+        }.getOrNull()
+        if (sealed.isNullOrBlank()) {
+            sealedSessionEnvelopeChecked = true
+            return true
+        }
+        val parsed = runCatching { org.json.JSONObject(sealed) }.getOrNull()
+        if (parsed == null) {
+            return false // A present but unparseable seal is treated as tampering.
+        }
+        if (!parsed.has("issuedAt") || !parsed.has("nonce") || !parsed.has("hmac") || !parsed.has("fp")) {
+            sealedSessionEnvelopeChecked = true
+            return true // Legacy seal: no verifiable fields, do not sign out on upgrade.
+        }
+        val envelope = runCatching {
+            com.example.security.BoundSessionEnvelope(
+                uid = parsed.optString("uid"),
+                username = parsed.optString("username"),
+                roleKey = parsed.optString("role"),
+                linkedEntityId = parsed.optString("linkedEntityId"),
+                deviceFingerprintHash = parsed.optString("fp"),
+                issuedAtEpochMs = parsed.getLong("issuedAt"),
+                expiryEpochMs = parsed.getLong("expiry"),
+                nonce = parsed.optString("nonce"),
+                hmacSeal = parsed.optString("hmac")
+            )
+        }.getOrNull()
+        if (envelope == null) {
+            return false
+        }
+        // Role parity is enforced by the capability gate; this proves device binding,
+        // integrity, expiry and revocation. Replay rejection stays with the one-shot flows.
+        val verified = runCatching {
+            com.example.security.SessionFingerprintManager.verifySessionEnvelope(
+                context = context,
+                envelope = envelope,
+                expectedRoleKey = envelope.roleKey,
+                rejectReplay = false
+            )
+        }.getOrDefault(false)
+        if (!verified) return false
+        sealedSessionEnvelopeChecked = true
+        return true
+    }
+
+    /**
+     * Defense-in-depth role guard for privileged mutations whose Firestore rules are Admin-only.
+     * Prevents optimistic local state from reporting success when the server would deny the write.
+     */
+    private fun requireAdminRole(actionLabel: String): Boolean {
+        if (_uiState.value.activePortalRole != PortalRole.ADMIN) {
+            postMessage("Only Admin can $actionLabel.")
+            return false
+        }
+        return true
     }
 
     fun updateStudentPagingSearch(query: String) {
@@ -706,14 +778,20 @@ class InstituteViewModel(
                                 it.copy(
                                     userProfile = result.profile,
                                     activePortalRole = effectiveRole,
+                                    // The login result does not carry authoritative MFA state;
+                                    // it is hydrated from the owner-only vault before any stream.
                                     mfaChallengePending = result.profile.mfaEnabled,
                                     isAuthenticating = false,
                                     pendingAdminSetupUsername = null,
                                     statusMessage = null
                                 )
                             }
+                            sealedSessionEnvelopeChecked = false
                             viewModelScope.launch(Dispatchers.IO) {
-                                runCatching { startRealtimeStreamsIfNeeded(streamUid) }
+                                val mfaRequired = hydrateMfaGateForProfile(result.profile)
+                                if (!mfaRequired) {
+                                    runCatching { startRealtimeStreamsIfNeeded(streamUid) }
+                                }
                                 recomputeRoleScopedData()
                                 runCatching {
                                     val attToken = com.waqar.institute.security.ZeroTrustAttestationEngine.generateHardwareBoundToken(
@@ -1048,7 +1126,8 @@ class InstituteViewModel(
     }
 
     fun deleteRoleCredential(username: String) {
-        if (_uiState.value.activePortalRole != PortalRole.ADMIN) return
+        if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("delete portal credentials")) return
         viewModelScope.launch {
             runCatching {
                 repository.deletePortalCredential(username)
@@ -1440,6 +1519,43 @@ class InstituteViewModel(
     @Volatile
     private var mfaSecretCache: String = ""
 
+    /**
+     * Hydrates authoritative MFA state for an authenticated profile from the owner-only
+     * `/mfaSecrets/{uid}` vault and `/users/{uid}` and enforces the TOTP gate.
+     * The credential-login result never carries authoritative MFA state.
+     * @return true when the TOTP challenge must block the portal.
+     */
+    private suspend fun hydrateMfaGateForProfile(profile: UserProfile): Boolean {
+        val cloudProfile = runCatching {
+            withTimeoutOrNull(4_000L) { repository.getUserProfile(profile.uid) }
+        }.getOrNull()
+        val dedicated = runCatching {
+            withTimeoutOrNull(4_000L) { repository.getMfaSecret(profile.uid) }
+        }.getOrNull()
+        val legacy = cloudProfile?.totpSecret?.takeIf { it.isNotBlank() }
+            ?: profile.totpSecret.takeIf { it.isNotBlank() }
+        val secret = dedicated?.takeIf { it.isNotBlank() } ?: legacy.orEmpty()
+        if (secret.isNotBlank() &&
+            !com.example.security.Rfc6238TotpValidator.isKnownPlaceholderSecret(secret)
+        ) {
+            mfaSecretCache = secret
+        }
+        if (dedicated.isNullOrBlank() && !legacy.isNullOrBlank()) {
+            runCatching { repository.saveMfaSecret(profile.uid, legacy) }
+            runCatching { repository.saveUserProfile((cloudProfile ?: profile).copy(totpSecret = "")) }
+        }
+        val mfaEnabled = cloudProfile?.mfaEnabled == true || profile.mfaEnabled
+        withContext(Dispatchers.Main.immediate) {
+            _uiState.update { state ->
+                state.copy(
+                    userProfile = state.userProfile?.copy(mfaEnabled = mfaEnabled) ?: state.userProfile,
+                    mfaChallengePending = mfaEnabled
+                )
+            }
+        }
+        return mfaEnabled
+    }
+
     fun verifyTotpMfa(code: String): Boolean {
         val actorKey = _uiState.value.userProfile?.uid ?: _uiState.value.userProfile?.username ?: "mfa_default"
         val rateDecision = com.example.security.EnterpriseRateLimiter.checkAndConsume(
@@ -1520,6 +1636,7 @@ class InstituteViewModel(
     }
 
     fun signOut(reasonMessage: String? = null) {
+        sealedSessionEnvelopeChecked = false
         internal_compose_brahmastra.RoleCapabilityGate.clearVerifiedJwtRole()
         com.waqar.institute.biometric.TeacherBiometricGateManager.clearLoginVerificationOnAuthChange()
         com.waqar.institute.biometric.AdminFaceConversionAndGateManager.clearAdminLoginSessionVerification()
@@ -1824,6 +1941,7 @@ class InstituteViewModel(
 
     fun deleteStudent(student: StudentRecord) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("delete student records")) return
         viewModelScope.launch {
             runCatching {
                 repository.deleteStudent(student.id)
@@ -1840,6 +1958,8 @@ class InstituteViewModel(
      * profile in local state + Cloud Firestore, and posts a confirmation message.
      */
     fun linkStudentAadhaar(studentId: String, rawAadhaar: String): Boolean {
+        if (!ensureActiveSessionOrSignOut()) return false
+        if (!requireAdminRole("link student Aadhaar")) return false
         val cleanDigits = rawAadhaar.replace(Regex("[\\s-]"), "").trim()
         if (!cleanDigits.matches(Regex("^\\d{12}$"))) {
             postMessage("Invalid Aadhaar number. Please enter a valid 12-digit numeric Aadhaar.")
@@ -2302,6 +2422,7 @@ class InstituteViewModel(
         dueDateIso: String = todayIso()
     ) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("issue fee invoices")) return
         val uid = currentActorUid() ?: return
         val id = "fee_${UUID.randomUUID().toString().take(8)}"
         val receiptNo = "RCPT-2026-${(1000..9999).random()}"
@@ -2406,6 +2527,7 @@ class InstituteViewModel(
         biometricActionSignatureHex: String = ""
     ) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("approve UPI payments")) return
         if (txn.status.uppercase() in setOf("VERIFIED_PAID", "APPROVED")) {
             postMessage("UPI transaction ${txn.utr_number} is already approved")
             return
@@ -2568,6 +2690,7 @@ class InstituteViewModel(
      */
     fun adminRejectUpiTransaction(txn: UpiTransactionRecord, reason: String = "UTR not found in bank statement") {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("reject UPI payments")) return
         val adminUid = currentActorUid() ?: "admin_root"
         val rejectedTxn = txn.copy(
             status = "REJECTED_FRAUD",
@@ -2993,6 +3116,7 @@ class InstituteViewModel(
         biometricActionSignatureHex: String = ""
     ) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("issue certificates")) return
         val uid = currentActorUid() ?: return
         val serialNo = "WCI-CERT-${2026}-${(10000..99999).random()}"
         val id = serialNo
@@ -3208,6 +3332,7 @@ class InstituteViewModel(
         leaveDays: Int
     ) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("run staff payroll")) return
         val uid = currentActorUid() ?: return
         val id = "pay_${UUID.randomUUID().toString().take(8)}"
         val netInr = (basicInr + allowancesInr - deductionsInr).coerceAtLeast(0L)
@@ -3561,6 +3686,8 @@ class InstituteViewModel(
     }
 
     fun createCloudBackupSnapshot(title: String): String {
+        if (!ensureActiveSessionOrSignOut()) return "{}"
+        if (!requireAdminRole("create cloud backups")) return "{}"
         val uid = currentActorUid() ?: return "{}"
         val s = _uiState.value
         val totalRecords = s.students.size + s.courses.size + s.batches.size + s.fees.size + s.staff.size + s.certificates.size
@@ -3598,6 +3725,7 @@ class InstituteViewModel(
      */
     fun exportEncryptedWciBackup(context: Context, passphrase: String) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("export encrypted backups")) return
         if (passphrase.length < 6) {
             postMessage("Backup password must be at least 6 characters.")
             return
@@ -3678,12 +3806,14 @@ class InstituteViewModel(
      */
     fun restoreEncryptedWciBackup(encryptedBytes: ByteArray, passphrase: String) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("restore encrypted backups")) return
         val uid = currentActorUid() ?: return
         viewModelScope.launch {
             runCatching {
                 val jsonStr = com.waqar.institute.security.InstituteEncryptedBackupManager
                     .decryptFullBackupPayload(encryptedBytes, passphrase)
                 val root = com.waqar.institute.security.InstituteEncryptedBackupManager.parseBackupSummary(jsonStr)
+                require(root.optString("version") == "WCI_BACKUP_V1") { "Unsupported backup schema version." }
                 val existingStudentIds = rawStudents.map { it.id }.toSet()
                 val existingBatchIds = rawBatches.map { it.id }.toSet()
                 val existingCourseIds = _uiState.value.courses.map { it.id }.toSet()
@@ -3881,6 +4011,7 @@ class InstituteViewModel(
 
     fun suspendStudentAccountForSecurityViolation(targetId: String) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("suspend student accounts")) return
         val uid = currentActorUid() ?: return
         viewModelScope.launch {
             runCatching {

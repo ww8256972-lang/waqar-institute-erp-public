@@ -576,7 +576,11 @@ class InstituteRepository(
                 writeTask.await()
             }
         } catch (e: Exception) {
-            Log.w("InstituteRepository", "Deferred cloud sync for student at $path: ${e.message}")
+            if (isOfflineOrNetworkError(e)) {
+                Log.w("InstituteRepository", "Deferred cloud sync for student at $path: ${e.message}")
+            } else {
+                handleFirestoreError(e, OperationType.WRITE, path, auth)
+            }
         }
     }
 
@@ -943,13 +947,16 @@ class InstituteRepository(
         val path = "examAnswerKeys/$examId"
         try {
             val payload = mapOf(
+                "id" to examId,
                 "examId" to examId,
                 "examTitle" to examTitle,
                 "batchId" to batchId,
-                "answers" to answersByMasterQId,
-                "totalQuestions" to answersByMasterQId.size,
+                // Must match firestore.rules isValidExamAnswerKeyDoc (the server grader reads
+                // answersByMasterQId first, so the old "answers" key was both rejected and redundant).
+                "answersByMasterQId" to answersByMasterQId,
+                "questionCount" to answersByMasterQId.size,
                 "ownerUid" to ownerUid,
-                "updatedAt" to com.google.firebase.Timestamp.now()
+                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
             )
             db.collection("examAnswerKeys").document(examId).set(payload).await()
         } catch (e: Exception) {
@@ -1025,7 +1032,11 @@ class InstituteRepository(
                 writeTask.await()
             }
         } catch (e: Exception) {
-            Log.w("InstituteRepository", "Deferred cloud sync for staff at $path: ${e.message}")
+            if (isOfflineOrNetworkError(e)) {
+                Log.w("InstituteRepository", "Deferred cloud sync for staff at $path: ${e.message}")
+            } else {
+                handleFirestoreError(e, OperationType.WRITE, path, auth)
+            }
         }
     }
 
@@ -1068,7 +1079,11 @@ class InstituteRepository(
                 writeTask.await()
             }
         } catch (e: Exception) {
-            Log.w("InstituteRepository", "Deferred cloud sync for guardian at $path: ${e.message}")
+            if (isOfflineOrNetworkError(e)) {
+                Log.w("InstituteRepository", "Deferred cloud sync for guardian at $path: ${e.message}")
+            } else {
+                handleFirestoreError(e, OperationType.WRITE, path, auth)
+            }
         }
     }
 

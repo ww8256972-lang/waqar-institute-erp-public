@@ -183,7 +183,14 @@ class OfflineFirstRepository(
      * Flushes all unsynced offline attendance records in an atomic Firestore WriteBatch.
      */
     suspend fun flushUnsyncedOfflineQueue(): Int = withContext(ioDispatcher) {
-        val pending = offlineDao.getUnsyncedAttendance()
+        val currentUid = runCatching {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+        }.getOrDefault("")
+        // Never replay a previous account's queued attendance under the active session.
+        // Legacy rows without a marker stay eligible for backward compatibility.
+        val pending = offlineDao.getUnsyncedAttendance().filter {
+            it.markedByUid.isBlank() || (currentUid.isNotBlank() && it.markedByUid == currentUid)
+        }
         if (pending.isEmpty()) return@withContext 0
         var syncedCount = 0
         runCatching {

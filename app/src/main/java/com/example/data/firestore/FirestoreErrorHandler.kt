@@ -50,7 +50,12 @@ data class FirestoreErrorInfo(
     }
 }
 
-class FirestoreOperationException(message: String, cause: Throwable) : Exception(message, cause)
+class FirestoreOperationException(
+    message: String,
+    cause: Throwable,
+    /** Structured, PII-redacted diagnostic retained for logs/tests; never shown to users. */
+    val diagnosticJson: String = ""
+) : Exception(message, cause)
 
 fun handleFirestoreError(
     error: Throwable,
@@ -82,7 +87,12 @@ fun handleFirestoreError(
 
     val jsonPayload = errorInfo.toJsonString()
     Log.e("FirestoreError", jsonPayload)
-    throw FirestoreOperationException(jsonPayload, error)
+    // User-facing message stays generic: the detailed path/operation JSON is log-only.
+    throw FirestoreOperationException(
+        message = "Firestore ${operationType.name.lowercase()} failed. Please retry or contact the Institute Administrator.",
+        cause = error,
+        diagnosticJson = jsonPayload
+    )
 }
 
 fun Throwable.isPermissionDenied(): Boolean {

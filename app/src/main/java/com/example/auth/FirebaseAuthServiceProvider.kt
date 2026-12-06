@@ -2334,7 +2334,19 @@ class FirebaseAuthServiceProvider(
             roleKey = session.role.key,
             linkedEntityId = session.linkedEntityId
         )
-        val json = """{"uid":"${session.sessionUid}","username":"${session.username}","role":"${session.role.key}","linkedEntityId":"${session.linkedEntityId}","displayName":"${session.displayName}","fp":"${envelope.deviceFingerprintHash}","hmac":"${envelope.hmacSeal}"}"""
+        // JSONObject escapes values: a display name containing quotes can no longer corrupt the seal.
+        val json = org.json.JSONObject().apply {
+            put("uid", session.sessionUid)
+            put("username", session.username)
+            put("role", session.role.key)
+            put("linkedEntityId", session.linkedEntityId)
+            put("displayName", session.displayName)
+            put("fp", envelope.deviceFingerprintHash)
+            put("hmac", envelope.hmacSeal)
+            put("issuedAt", envelope.issuedAtEpochMs)
+            put("expiry", envelope.expiryEpochMs)
+            put("nonce", envelope.nonce)
+        }.toString()
         HardwareKeystoreVault.saveHardwareSessionToken(activityContext.applicationContext, json)
         runCatching {
             TeeSecurityManager.encryptWithTrustZoneTee(

@@ -788,6 +788,72 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 - Slash commands: none.
 - Mutation testing tooling: not run; encryption/decryption/migration/fallback guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 8 OF 30 (2026-12-06): Core ERP data layer, repository, models, `InstituteViewModel` & background sync
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `4d2949d`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P8-1 | `InstituteViewModel.kt:777-795,1528-1557` | **MFA login bypass (HIGH, verified in Phase 3/4):** the credential-login result always carried `mfaEnabled=false`, so the TOTP gate never appeared and realtime streams started. | New `hydrateMfaGateForProfile()` reads the authoritative `/users/{uid}` + owner-only `/mfaSecrets/{uid}`, migrates legacy seeds, sets the challenge, and streams start only when MFA is not required. |
+| P8-2 | `FirebaseAuthServiceProvider.kt:2329-2350` + `InstituteViewModel.kt:281-335,274-277,1639` | The bound session envelope was issued and stored but never verified (`verifySessionEnvelope` had zero call sites); the stored JSON also interpolated unescaped values. | Seal now stores `issuedAt/expiry/nonce/hmac/fp` via `JSONObject` (no corruption/injection); `ensureActiveSessionOrSignOut()` verifies device binding, HMAC, expiry and persisted revocation once per process and signs out on mismatch. |
+| P8-3 | `InstituteViewModel.kt` 12 functions (guards at `:1130,1944,2425,2530,2693,3119,3335,3690,3728,3809,4014`) | Privileged actions whose Firestore rules are Admin-only had no role guard, so optimistic local state could report success after a server denial (`deleteStudent`, fee invoice, UPI approve/reject, payroll, certificate, backup create/export/restore, suspension, credential delete). | Added `requireAdminRole()` after `ensureActiveSessionOrSignOut()` on every listed action. |
+| P8-4 | `InstituteViewModel.kt:1962-1965` (`linkStudentAadhaar`) | Aadhaar linking had no authorization guard (any session could invoke it) and relied on Firestore denial. | Requires an active session + Admin role; 12-digit validation and masked-only persistence (`XXXX-XXXX-1234`) preserved. |
+| P8-5 | `InstituteRepository.kt:940-961` (`saveExamAnswerKey`) | Payload wrote `answers`/`totalQuestions` without `id`/`answersByMasterQId`, so `firestore.rules isValidExamAnswerKeyDoc` **rejected every answer-key write**. | Writes the rule-required schema (`id`, `answersByMasterQId`, `questionCount`, server `updatedAt`); the grader already reads `answersByMasterQId`. |
+| P8-6 | `InstituteRepository.kt` staff/student/guardian save methods | `PERMISSION_DENIED` and other permanent errors were logged as "deferred cloud sync" (treated as offline). | Only true offline/network errors defer; everything else goes through `FirestoreErrorHandler` (surfaced to callers). |
+| P8-7 | `FirestoreErrorHandler.kt:53-58,92-95` | The exception message was the full diagnostic JSON, leaking internal Firestore paths into UI banners. | User-facing message is generic; the PII-redacted JSON is logged and kept as `diagnosticJson`. |
+| P8-8 | `OfflineFirstRepository.kt:185-194` | The Room offline attendance queue had no actor binding, so User A's queued records could be flushed under User B. | Flush filters by `markedByUid` for the active UID (legacy blank rows stay eligible), matching Phase 7's queue fix. |
+| P8-9 | `InstituteViewModel.kt:3816` (`restoreEncryptedWciBackup`) | Restore accepted any decrypted JSON without a schema version check. | Requires `version == "WCI_BACKUP_V1"` (plus the P8-3 Admin guard). |
+
+## Verified real (no change)
+
+- `InstituteRepository`: `resolveFirestoreDatabaseId` reads `R.string.firestore_database_id` and its fallback equals the resource value (no drift); the local credential vault is Keystore-backed and stores only hashes/salts (no plaintext passwords); `removeCachedCredentialLocally` deletes both encrypted and legacy entries; `observe*` flows close on listener errors; `observeExams` degrades to an empty paper map for students (staff-only `/examPapers`).
+- `InstituteModels`: `UserProfile.toMap()` never writes `totpSecret`; `StudentRecord`/`AttendanceRecord`/`PortalCredential` key sets match the Phase 5 rule validators.
+- `StudentRegistrationNumberClient`: calls the authoritative `issueStudentRegistrationNumber` callable, validates `^\d{12}$`, and has no client-side sequential fallback.
+- `InstituteBackgroundSyncWorker`: scheduled from the bootstrapper, network-constrained, exponential backoff, and bounded retries (`runAttemptCount < 4`) before `Result.failure`.
+- `FirestoreErrorHandler`: the structured JSON nulls uid/email/tenant/provider identity before logging.
+- `InstituteViewModel`: role-scoped recomputation, MFA-gated streams (`startRealtimeStreamsIfNeeded`), single-device binding, and sign-out scrubbing were verified across all 3,969 lines.
+
+## Needs follow-up (not fixed in Phase 8)
+
+- **N1 (Medium): Fix 2 (verified MFA enrollment) not applied.** The settings UI is a bare switch (`ReportsInventorySupportSecuritySettingsModules.kt:870`), outside this phase's file scope. Recommended: add a confirm-code step (`toggleMfaEnrollment(true)` provisions the seed; `confirmMfaEnrollment(code)` enables it only after a valid TOTP).
+- **N2 (Medium):** offline MFA hydration depends on the cached `/users` doc and cannot read `/mfaSecrets` offline; an MFA user with no cached secret is blocked (fail closed by design).
+- **N3 (Low):** the sealed envelope is verified against its own recorded role; role authorization remains with the capability gate.
+- **N4 (Low):** seals written by older versions (no `issuedAt/nonce`) are skipped so upgrades do not sign users out.
+- **N5 (Medium):** `adminApproveUpiTransaction` re-reads only the UPI document inside the transaction; two admins approving different transactions concurrently can lose a `paidFeePaise` update.
+- **N6 (Medium):** `updateFeeInvoice`, `addLedgerEntry`, `configureStudentAutoEmiAndMonthlyFee`, `recordExamResult`, `saveStaffMember` and `triggerMonthlyEmiDeductionNotice` are also Admin-only at the rules layer but still lack the VM guard (same class as P8-3).
+- **N7 (Low):** `PortalAuthRepository` local-first lookup still has no TTL (Phase 3 N6).
+- **N8 (Info):** `observeCollection` caps live lists at 500 documents; paging covers larger directories separately.
+- **N9 (Info):** `createCloudBackupSnapshot` returns the summary JSON before the async Firestore save completes.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All Phase 8 files read in full | PASS | `InstituteViewModel` 3,969 lines + `InstituteRepository` 1,247 + models 1,026 + handler/client/worker |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `4d2949d` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; every modified region re-read |
+| Unit tests (`InstituteRepositoryRuleTest`, `AdminPersistence*`, `Remediation*`, `EnterpriseAudit*`, `SecurityHardening*`) | NOT TESTED | deferred to CI |
+| MFA gate enforced before streams | PASS (static) | `InstituteViewModel.kt:790-795,1528-1557` |
+| Session envelope actually verified | PASS (static) | `InstituteViewModel.kt:274-277,281-335` |
+| Admin-only actions guarded | PASS (static) | 12 `requireAdminRole` call sites |
+| Aadhaar never logged/persisted in full | PASS (static) | masked label only (`:1962-1999`) |
+| Registration number has no fake fallback | PASS | `StudentRegistrationNumberClient.kt` |
+| Worker retries bounded | PASS | `InstituteBackgroundSyncWorker.kt:46-53` |
+| Answer-key payload matches rules | PASS (static) | `InstituteRepository.kt:949-961` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: none was delivered in this phase; earlier reviewer reports were integrated in Phases 4/5 after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; RBAC/MFA/session/write guards reviewed manually.
+
+
 
 
 
