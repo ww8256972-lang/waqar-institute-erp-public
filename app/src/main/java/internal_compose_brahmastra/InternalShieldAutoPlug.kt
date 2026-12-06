@@ -58,12 +58,16 @@ object InternalShieldAutoPlug {
             requiredRoles = setOf("ADMIN")
         )
 
-        armedFlag.set(true)
+        val causalityClockIntact = !causality.clockRollbackTamperDetected && !persistedRollback
+        val sandboxAstOk = astClean && astExploitBlocked
+        // Armed only when every self-test actually passed (never a hardcoded all-green status).
+        val allSelfTestsPassed = causalityClockIntact && homomorphicOk && sandboxAstOk && roleGateOk
+        armedFlag.set(allSelfTestsPassed)
         return InternalShieldSnapshot(
-            armed = true,
-            causalityClockIntact = !causality.clockRollbackTamperDetected && !persistedRollback,
+            armed = allSelfTestsPassed,
+            causalityClockIntact = causalityClockIntact,
             homomorphicSelfTestPassed = homomorphicOk,
-            sandboxAstSelfTestPassed = astClean && astExploitBlocked,
+            sandboxAstSelfTestPassed = sandboxAstOk,
             roleGateSelfTestPassed = roleGateOk
         )
     }

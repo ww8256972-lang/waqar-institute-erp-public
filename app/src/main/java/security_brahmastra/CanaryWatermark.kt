@@ -88,10 +88,12 @@ object CanaryWatermark {
      * Extracts and HMAC-verifies the hidden `studentId|timestampSec` canary from a leaked question string.
      */
     fun extractTextCanary(watermarkedText: String): String? {
-        val firstSep = watermarkedText.indexOf(ZW_SEP)
-        if (firstSep < 0) return null
-        val secondSep = watermarkedText.indexOf(ZW_SEP, firstSep + 1)
-        if (secondSep <= firstSep + 1) return null
+        // The canary is appended at the end: scan from the tail so zero-width joiners inside
+        // the original text (Unicode clusters/emoji) cannot break extraction.
+        val secondSep = watermarkedText.lastIndexOf(ZW_SEP)
+        if (secondSep < 0) return null
+        val firstSep = watermarkedText.lastIndexOf(ZW_SEP, secondSep - 1)
+        if (firstSep < 0 || secondSep <= firstSep + 1) return null
 
         val bits = watermarkedText.substring(firstSep + 1, secondSep)
             .filter { it == ZW_ZERO || it == ZW_ONE }

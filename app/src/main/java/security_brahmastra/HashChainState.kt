@@ -68,8 +68,7 @@ class HashChainState(
             prefs.edit()
                 .putString("wci_hash_chain_head_$tag", lastHash)
                 .putInt("wci_hash_chain_count_$tag", steps.size)
-                .apply()
-            true
+                .commit()
         }.getOrDefault(false)
     }
 

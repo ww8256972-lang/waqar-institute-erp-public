@@ -422,11 +422,14 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
         if (cleanUser.isBlank() || cleanRole.isBlank()) {
             return false
         }
-        val effectiveAllowed = if (allowedRoles.isNotEmpty()) {
-            allowedRoles
-        } else {
-            resolveDefaultRouteAllowedRoles(routeId)
+        val routePolicy = resolveDefaultRouteAllowedRoles(routeId)
+        val effectiveAllowed = when {
+            routePolicy.isEmpty() -> allowedRoles // unknown route: explicit caller policy only
+            allowedRoles.isEmpty() -> routePolicy
+            // A caller may narrow the policy for the route, but never widen it.
+            else -> allowedRoles.intersect(routePolicy)
         }
+        if (effectiveAllowed.isEmpty()) return false
         val token = RoleCapabilityGate.issueCapabilityToken(
             userId = cleanUser,
             activeRole = cleanRole,
@@ -439,13 +442,28 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
             causalityClockValid = !causality.clockRollbackTamperDetected,
             activeHashChainHeadHex = step.currentHashHex
         )
+        if (causality.clockRollbackTamperDetected) {
+            // Real consequence without locking the whole portal out: enter deception mode.
+            runCatching {
+                HoneypotSentinel.triggerShadowMode(
+                    reason = "WALL_CLOCK_ROLLBACK_DETECTED",
+                    metadata = mapOf("actorId" to cleanUser, "route" to routeId)
+                )
+            }
+        }
         return roleAllowed
     }
 
     private fun resolveDefaultRouteAllowedRoles(routeId: String): Set<String> {
         val normalized = routeId.trim().uppercase()
         return when {
-            normalized.startsWith("ADMIN_") || normalized.contains("LEDGER") || normalized.contains("SECURITY_VAULT") ->
+            normalized.startsWith("ADMIN_") ||
+                normalized.contains("LEDGER") ||
+                normalized.contains("SECURITY_VAULT") ||
+                normalized in setOf(
+                    "M13_STAFF", "M19_REPORTS", "M20_INVENTORY",
+                    "M22_SECURITY", "M23_BACKUP", "M26_ADMIN_CONVERSION"
+                ) ->
                 setOf("ADMIN")
             normalized == "M01_DASHBOARD" || normalized.startsWith("M0") || normalized.startsWith("M1") || normalized.startsWith("M2") ->
                 setOf("ADMIN", "TEACHER", "STAFF", "STUDENT", "PARENT")

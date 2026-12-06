@@ -1348,6 +1348,75 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 - Slash commands: none.
 - Mutation testing tooling: not run; RASP, hook, overlay, FLAG_SECURE, attestation and DPoP guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 17 OF 30 (2026-12-06): Brahmastra unified orchestrator, MahaBrahmastra, internal/security shields & IPC ring
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `567e6d8`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P17-1 | `internal_compose_brahmastra/InternalShieldAutoPlug.kt:61-72` | `ArmInternalComposeShield` reported `armed = true` (and set the armed flag) even when its own homomorphic/AST/role-gate self-tests failed. | Armed only when every self-test actually passes. |
+| P17-2 | `com/waqar/institute/security/BrahmastraUnifiedWiringOrchestrator.kt:425-432,457-469` | The caller-supplied `allowedRoles` could widen the route policy, and `M22_SECURITY`/`M23_BACKUP`/`M13_STAFF`/`M19_REPORTS`/`M20_INVENTORY` fell through to the permissive `M2*` default. | Effective roles = caller set **intersected** with the route policy (never widened); explicit Admin-only routes added; empty policy denies. |
+| P17-3 | `BrahmastraUnifiedWiringOrchestrator.kt:439-453` | The monotonic clock-rollback result was computed, stored in status, and then ignored. | A detected rollback now triggers `HoneypotSentinel` deception mode (chosen over a hard portal lockout to avoid denying the whole app on a wall-clock false positive). |
+| P17-4 | `security_brahmastra/HashChainState.kt:63-75` | `persistChainHead` used `apply()` and always returned `true`. | `commit()` and the real commit result are returned. |
+| P17-5 | `security_brahmastra/CanaryWatermark.kt:90-95` | Extraction used the first zero-width separator, so a zero-width joiner inside normal Unicode text broke it. | Scans the last two separators (the canary is appended at the end). |
+| P17-6 | `com/waqar/institute/ipc/ZeroCopyIpcRingManager.kt:23-28` | The IPC frame payload was unbounded. | 4,096-char summary + 64 KB frame cap; still returns `-1` when native is unavailable. |
+| P17-7 | `com/waqar/institute/security/EnterpriseCoreSecuritySuite.kt:307-321` | `buildFileProviderInstallIntent` fell back to an unscoped `file://` URI on real devices. | Fails closed on device (`IllegalStateException`); the Robolectric test bridge is preserved. |
+
+## Verified real (no change)
+
+- `BrahmastraUnifiedWiringOrchestrator`: real module bindings, status fields derived from real results (Shamir share count, hash head, thermal/causality verdicts), capability MAC verified via HMAC, hardware sensor FFT on a dedicated background thread, Tink AEAD round-trip, homomorphic ledger guard.
+- `EnterpriseCoreSecuritySuite`: real AES-256-GCM with fresh IVs, StrongBox/TEE key with CSPRNG fallback (no hardcoded key), encrypted sharding with per-shard AAD and hash integrity, OTA URL allowlist, real buffer zeroization, `Uri.encode`d WhatsApp/Telegram intents.
+- `MahaBrahmastraProPlusEngine`: real `/proc/self/maps` executable-segment scan, real `DisplayManager`/`AccessibilityManager` audit, persisted nonce + monotonic counter anti-replay with constant-time HMAC verification, canary honeypot with real tamper comparison, constant-time row MAC.
+- `security_brahmastra`: `BehavioralBiometrics` real bounded timing math with NaN/zero guards; `HashChainState` real SHA-256 chaining with constant-time verification; `PowChallenge` real SHA-256 leading-zero PoW with bounded difficulty (1–4 solve / 1–8 verify) and iteration cap plus bounded replay cache; `HoneypotSentinel` real persisted shadow mode, bounded append-only logs and Firestore alerts; `SecurityBridge` real wiring of all five; `CanaryWatermark` real HMAC-tagged zero-width watermark.
+- `internal_compose_brahmastra`: `ComposePhantomTouchGuard` real obscured/a11y/geometry/cadence filtering that allows normal taps; `MonotonicCausalityClock` real drift and elapsed-rollback detection with an encrypted persisted high-water mark.
+- `ZeroCopyIpcRingManager`: JNI symbol `nativePublishZeroCopyFrame` matches the C++ implementation (Phase 16 parity check); fails closed with `-1`.
+
+## Needs follow-up (not fixed in Phase 17)
+
+- **N1 (Medium):** `MahaBrahmastraProPlusEngine.initializeCanaryHoneypotVault` overwrites the expected canary baseline on every call, so a later initialization can mask tampering (callers should initialize once per process).
+- **N2 (Medium):** `MonotonicCausalityClock.recalibrateAnchor()` resets the live drift baseline, so the live check only catches changes after recalibration; the persisted high-water mark is the cross-session detector (the stored boot count is unused).
+- **N3 (Medium):** `verifyPortalRouteAndAction` issues and verifies the capability token itself (it proves MAC self-consistency); the real role authority is the server-signed JWT claim checked inside `RoleCapabilityGate.verifyCapabilityToken`.
+- **N4 (Low):** `PowChallenge.solvePoWChallenge` returns a non-qualifying hash if the iteration cap is exhausted (callers must verify; the forensic watermark does).
+- **N5 (Low):** `SecurityBridge.activeHashChain` is reassigned without synchronization.
+- **N6 (Low):** `BehavioralBiometrics.pointerEntropy` is collected but not part of the rhythm-deviation ratio.
+- **N7 (Low):** the persisted `HashChainState` head is write-only (no restore/verify path).
+- **N8 (Info):** the IPC frame cap is defensive (the summary is already truncated).
+- **N9 (Low):** `ComposePhantomTouchGuard` rapid-click state is process-global (shared across screens).
+- **N10 (Info):** `MahaBrahmastraProPlusEngine` HMAC falls back to a persisted CSPRNG software key if Keystore fails (labeled fallback).
+- **N11 (Info):** Phase 17 tests (`BrahmastraShieldSuitesTest`, `MahaBrahmastraAndInstantAdminTest`, `Phase5*`, `Phase6*`) are deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 13 in-scope files read in full | PASS | 2,888 lines |
+| ZeroCopy JNI symbol parity | PASS | `nativePublishZeroCopyFrame` exists in `ZeroCopyIpcRingEngine.cpp` |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `567e6d8` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests | NOT TESTED | deferred to CI |
+| Route gate fails closed | PASS after P17-2 | intersection + empty-policy deny |
+| Clock rollback surfaced with a real consequence | PASS after P17-3 | honeypot deception trigger + status |
+| Poisoned/nonce replay blocked | PASS (static) | persisted counter + consumed nonce set |
+| PoW bounded | PASS (static) | difficulty caps + 2M iteration cap |
+| Hash chain tamper detection | PASS (static) | recompute + constant-time compare |
+| Honeypot tripwire real | PASS (static) | shadow mode persisted + alerts |
+| Canary watermark round-trip | PASS (static) | HMAC-tagged zero-width encode/extract |
+| NaN / division-by-zero guards | PASS (static) | finite checks and coerced denominators |
+| Hardcoded all-green status | PASS after P17-1 | armed derives from self-tests |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; route-capability, clock-rollback, hash-chain, PoW and honeypot guards reviewed manually.
+
+
 
 
 ---

@@ -308,7 +308,14 @@ object EnterpriseCoreSecuritySuite {
         val authority = "${context.packageName}.fileprovider"
         val apkUri = runCatching {
             FileProvider.getUriForFile(context, authority, apkFile)
-        }.getOrElse { Uri.fromFile(apkFile) }
+        }.getOrElse {
+            if (android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                Uri.fromFile(apkFile) // headless test bridge only
+            } else {
+                // Never hand out an unscoped file:// URI in a real install intent.
+                throw IllegalStateException("APK is outside the configured FileProvider paths.")
+            }
+        }
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(apkUri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
