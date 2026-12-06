@@ -39,6 +39,9 @@ object ServerAuditHashChainClient {
         "https://asia-east1-gen-lang-client-0309263247.cloudfunctions.net/verifyAuditHashChain"
     const val GENESIS_HASH = "GENESIS_WCI_SERVER_AUDIT_CHAIN_V1"
 
+    /** Hard cap on any gateway JSON response parsed by this client. */
+    private const val MAX_RESPONSE_BYTES = 256L * 1024L
+
     data class SealedAuditBlock(
         val seq: Long,
         val previousHash: String,
@@ -77,7 +80,15 @@ object ServerAuditHashChainClient {
         return when (value) {
             null -> "null"
             is Boolean -> value.toString()
-            is Number -> value.toString()
+            is Number -> {
+                // Match JavaScript JSON.stringify: whole floating-point values render without ".0".
+                if (value is Double || value is Float) {
+                    val d = value.toDouble()
+                    if (d.isFinite() && d % 1.0 == 0.0) d.toLong().toString() else value.toString()
+                } else {
+                    value.toString()
+                }
+            }
             is String -> JSONObject.quote(value)
             is Map<*, *> -> {
                 val sorted = TreeMap<String, Any?>()
@@ -265,7 +276,7 @@ object ServerAuditHashChainClient {
             )
 
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
+                val raw = resp.peekBody(MAX_RESPONSE_BYTES).string()
                 if (!resp.isSuccessful) {
                     error("sealAuditChainEvent failed HTTP ${resp.code}: $raw")
                 }
@@ -347,7 +358,7 @@ object ServerAuditHashChainClient {
             )
 
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
+                val raw = resp.peekBody(MAX_RESPONSE_BYTES).string()
                 if (!resp.isSuccessful) {
                     return@use ChainVerificationReport(
                         valid = false,

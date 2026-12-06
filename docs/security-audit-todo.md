@@ -1195,6 +1195,83 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 
 ---
 
+# 30-PHASE PROGRAM — PHASE 14 OF 30 (2026-12-06): AI tutor, SSE streaming client, rate limiters, prompt guard & input upload validator
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `571073e`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P14-1 | `app/src/main/java/com/example/ai/OpenAiCloudFunctionSseClient.kt:82-114,287-294` | No cap on the SSE response size; a malformed/infinite stream could grow `readLine()` until OOM. | `SizeCappedInputStream` hard-caps the body at 512 KB. |
+| P14-2 | `OpenAiCloudFunctionSseClient.kt:270-278` | Only 429 responses with `quotaExceeded` were mapped to a rate-limit message; a plain 429 fell through to a generic error, so the user saw the offline fallback instead of the server's message. | Every 429 now throws `ProxyRateLimitException` with `retryAfterSeconds` (JSON or `Retry-After`). |
+| P14-3 | `app/src/main/java/com/example/ai/GeminiInstituteService.kt:66-67,392-401` | `analyzeMultimodalDoubt` sent an unvalidated camera `Bitmap` to AI (recycled bitmap crash, unbounded dimensions/bytes). | Rejects recycled/zero-size bitmaps, dimensions above the shared `MAX_IMAGE_DIMENSION`, and > 64 MB byte size before any AI work. |
+| P14-4 | `app/src/main/java/com/waqar/institute/ai/AiRateLimiterManager.kt:505-528` | `unlockStudentAiTutorByAdmin` had **no Admin authorization**: a student could clear their own cage locally. | On device, requires a verified Admin role claim or Admin `/users` doc before clearing (Robolectric test contract preserved). |
+| P14-5 | `AiRateLimiterManager.kt:78-83,203-239,410-432` | Daily live-AI quota reset on reboot because `elapsedRealtime()` restarts at 0 and the old check treated that as an expired window. | Dual-clock window (monotonic + persisted epoch): a reboot alone never resets, a rolled-back clock never resets. |
+| P14-6 | `AiRateLimiterManager.kt:175-217` | `getOrPut` on `ConcurrentHashMap` is not atomic; concurrent callers could get separate synchronized state objects (lost updates on quota/strikes). | `computeIfAbsent`. |
+| P14-7 | `app/src/main/java/com/example/security/EnterpriseRateLimiter.kt:73-83` | The per-bucket lock map was cleared when it reached the cap, even while locks were held → two threads could enter the same bucket's critical section. | Fixed 64-stripe lock array (bounded, never discarded). |
+
+## Verified real (no change)
+
+- `GeminiInstituteService`: Stage-0 guardrails run before L1/L2/L3 cache and before every live call in `streamTutorResponse`, and also in `analyzeMultimodalDoubt`; active-exam anti-cheat block, 24 h cage, strike 1/2, strict study allowlist, and the Gemini last resort is reachable only on the explicit `GROQ_AND_CLOUDFLARE_EXHAUSTED` signal. No API key exists client-side.
+- `AiRateLimiterManager`: monotonic 24 h lock persisted in Keystore-backed prefs (with epoch fallback), server lock mirroring, prompts inspected before cache, `/securityAlerts` dispatch, 4 RPM / 18 RPD last-resort Gemini pacer, Admin/Teacher exemption.
+- `EnterpriseRateLimiter`: atomic per-bucket evaluation, persisted 5-minute lockout surviving restart, backwards-clock fail-closed handling, bounded in-memory buckets.
+- `EnterpriseInputUploadValidator`: strict Base64, magic-byte and PNG/WebP header bounds (index-safe), traversal/executable/double-extension rejection, CSV formula neutralization (including whitespace-led), and safe UPI VPA/amount validators with no ReDoS-prone patterns.
+- `OpenAiCloudFunctionSseClient`: pinned TLS, Bearer ID token + App Check attached and never logged, JSON control responses handled, `[DONE]` required, and no silent Gemini fallback after a server lock/quota response.
+- `AiLocalCacheRepository`: L1/L2/L3 layers with 0.78 similarity threshold, canonicalization, and encrypted L2 storage; wired into the tutor flow.
+
+## Needs follow-up (not fixed in Phase 14)
+
+- **N1 (Low):** Admin/Teacher prompts bypass the 2,000-char guardrail length cap (staff trusted; server slices to 2,500).
+- **N2 (Medium):** the L2 Room AI cache is device-wide rather than user-scoped (Phase 7 N4).
+- **N3 (Low):** per-user rate-limit preference entries are not pruned.
+- **N4 (Low):** security strikes never reset after a 24 h lock expires, so one new strike re-locks immediately.
+- **N5 (Low):** `mirrorServerSecurityLock` always extends the local lock to at least 24 h from now, even if the server lock is shorter.
+- **N6 (Low):** `getRemainingDailyLiveQueries` still reads only the monotonic clock.
+- **N7 (Low):** a non-JSON 429 body still surfaces as a generic error.
+- **N8 (Info):** `analyzeMultimodalDoubt` consumes the last-resort Gemini pacer directly (the server proxy is text-only).
+- **N9 (Info):** App Check is best-effort on the proxy by the documented sideload policy.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 5 in-scope files read in full | PASS | 1,967 lines + cross-checked cache/VM/function sections |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `571073e` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests (`OpenAiSseAndRoomCacheTest`, `EnterpriseRateLimiter*`, `EnterpriseInputUploadValidator*`, `SecurityHardening*`) | NOT TESTED | deferred to CI |
+| Exam block before cache/live AI | PASS (static) | Stage 0 first in both entry points |
+| SSE total size cap | PASS after P14-1 | 512 KB bounded stream |
+| Server lock/quota never falls back to Gemini | PASS (static) | terminal-message flag; Gemini only on explicit exhaustion |
+| 429 message parity | PASS after P14-2 | all 429 → `ProxyRateLimitException` |
+| Quota survives reboot | PASS after P14-5 | dual-clock window |
+| Admin unlock authorized | PASS after P14-4 | claim/users-doc check |
+| Concurrency safety | PASS after P14-6/P14-7 | atomic state init + fixed stripes |
+| Bitmap bounds | PASS after P14-3 | dimension/byte/recycled checks |
+| Magic-byte and CSV sanitization real | PASS (static) | validator implementation |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; prompt-guard, exam-block, quota, lockout, magic-byte and CSV guards reviewed manually.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # 30-PHASE PROGRAM — PHASE 15 OF 30 (2026-12-06): Academic Pro Suite, certificates, document exports, media (Agora/ExoPlayer), WhatsApp alerts & coding sandbox
 
 Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `571073e`.
@@ -1745,6 +1822,68 @@ Static-only pass: no Gradle/kotlinc/Postgres/adb/Frida locally. Gateway builds a
 - Slash commands: none.
 - Mutation testing tooling: not run; tier policy, FGA check, attestation, replay nonce and rate-limiter guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 23 OF 30 (2026-12-06): `authz` (OpenFGA), audit hash-chain client, security incident logger, Admin audit/alerts ViewModels & maintenance worker
+
+Static-only pass: no Gradle/kotlinc/OpenFGA/adb/Frida locally. `bash -n` and a Python YAML parse were the only executable checks. Gradle and OpenFGA model tests are deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `27cad15`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P23-1 | `app/src/main/java/com/waqar/institute/security/SecurityIncidentLogger.kt:39-50` | Aadhaar numbers were not redacted (only Bearer tokens, JWTs and `password/totp/secret/token` pairs). | Labeled Aadhaar/UUIDAI values and 4-4-4 formatted numbers are redacted. |
+| P23-2 | `app/src/main/java/com/waqar/institute/security/ServerAuditHashChainClient.kt:43,279,361` | HTTP responses were read with unbounded `body.string()`. | Both seal and verify use a 256 KB `peekBody` cap. |
+| P23-3 | `ServerAuditHashChainClient.kt:83-93` | Canonical JSON rendered whole doubles as `2.0` while JavaScript `JSON.stringify` renders `2`, which could make locally verified server blocks appear tampered. | Matches JavaScript number rendering. |
+| P23-4 | `authz/model.fga.yaml` | Only one student was modeled; no cross-student guardian or student-attendance denial assertions. | Added `priya` tuples and two negative test groups (4 groups total). |
+
+## Verified real (no change)
+
+- `authz/model.fga`: least privilege holds - `fee_record.can_edit` is `admin from institute` only; `batch.can_mark_attendance` is `teacher or admin`; `student_profile.can_edit` is admin only; guardians get view-only via `profile`; no relation grants fee-edit or attendance to students/guardians; relation names match the gateway's `FgaClient.check` calls.
+- `authz/seed-tuples.sh`: `set -euo pipefail`, quoted variables, no hardcoded credentials, no production endpoints; `bash -n` passes.
+- `SecurityIncidentLogger.kt`: bounded dedup map (`MAX_COOLDOWN_KEYS`), phone masking to last 4, details capped at 980 chars, and the `auditLogs` document satisfies `isValidSecurityAuditLog` (required and allowed keys, allowed severity, bounded strings). Ledger and IPC dispatch are non-blocking and independently guarded.
+- `ServerAuditHashChainClient.kt`: pinned OkHttp, Firebase ID token, App Check, sideload cert header and DPoP; exact `sealAuditChainEvent`/`verifyAuditHashChain` request shapes; malformed 200 responses rejected; local chain-head regression/fork detection persisted in encrypted prefs; errors report `UNAVAILABLE`/invalid instead of success; canonicalization matches the server's sorted-key JSON.
+- `AdminAuditTrailViewModel.kt` / `AdminSecurityAlertsViewModel.kt`: no hardcoded dummy alerts or audit records; flows are collected in `viewModelScope` (listeners removed on `onCleared`); privileged writes are rule-enforced (`auditLogs` read Admin-only, `revoked_devices` Admin-only, `ai_tutor_locks` Admin-only) and the AI unlock carries its own Admin authorization check (Phase 14).
+- `SecurityMaintenanceWorker.kt`: performs real maintenance (server hash-chain verification, device revocation, release-cert anchor), returns `Result.retry()` instead of a fake success, is scheduled at startup by the bootstrapper, and runs every 6 h with a battery-not-low constraint.
+- `firestore-debug.log`: 959 lines scanned (values never printed) - zero Bearer tokens, JWTs, private keys, API keys/passwords or Aadhaar-like values; the 30 long tokens are gRPC stack-trace class names. The file was left untouched.
+- `docs/security-phase1-audit.md` / `docs/security-phase2-3-status.md`: historical snapshots; their open items (storage rules, admin bootstrap rule, `.gitignore`, PII error logs) were addressed in later phases.
+
+## Needs follow-up (not fixed in Phase 23)
+
+- **N1 (Medium):** the two Admin ViewModels have no client-side Admin role gate - Firestore rules are the enforcement (and the AI unlock is guarded internally).
+- **N2 (Low):** the `fga tuple write` positional syntax in `seed-tuples.sh` cannot be verified without the OpenFGA CLI (deferred to CI).
+- **N3 (Low):** `SecurityIncidentLogger`'s dedup check-then-set is not atomic (rare duplicate dispatch).
+- **N4 (Info):** `SecurityMaintenanceWorker` uses `Result.retry()` without a terminal attempt cap; periodic work keeps rescheduling by design with WorkManager backoff.
+- **N5 (Info):** `firestore-debug.log` remains on disk (never-delete rule) and is clean of secrets.
+- **N6 (Info):** OpenFGA model tests (`fga model test`) are deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All in-scope files read in full | PASS | authz (3), logger, client, 2 ViewModels, worker, 2 docs |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `27cad15` |
+| No Gradle/kotlinc/OpenFGA/adb/frida | PASS | reads, greps, `git`, `bash -n`, Python YAML only |
+| `seed-tuples.sh` syntax | PASS | `bash -n` |
+| `model.fga.yaml` parses | PASS | Python YAML: 16 tuples, 4 test groups |
+| Kotlin compile / OpenFGA model test / Gradle tests | NOT TESTED | deferred to Phases 28–30 |
+| PII/token redaction | PASS after P23-1 | JWT/Bearer/password/TOTP/Aadhaar |
+| Alert/audit schema matches rules | PASS (static) | `isValidSecurityAuditLog` fields |
+| Server URL/JSON/header parity | PASS (static) | matches `sealAuditChainEvent`/`verifyAuditHashChain` |
+| Admin authorization | PASS (static) | rules + guarded AI unlock (N1) |
+| Listener cleanup | PASS (static) | `viewModelScope`/`callbackFlow` |
+| Worker real and scheduled | PASS (static) | real checks, retry, startup scheduling |
+| Log secret scan | PASS | redacted pattern scan |
+| No dummy data | PASS | empty initial states |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; OpenFGA relations, PII redaction, Admin role guards and WorkManager bounds reviewed manually.
+
+
 
 
 
@@ -1754,80 +1893,4 @@ Static-only pass: no Gradle/kotlinc/Postgres/adb/Frida locally. Gateway builds a
 
 
 ---
-
-# 30-PHASE PROGRAM — PHASE 14 OF 30 (2026-12-06): AI tutor, SSE streaming client, rate limiters, prompt guard & input upload validator
-
-Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `571073e`.
-
-## Fixes applied (file:line at time of edit)
-
-| # | File | Real issue found | Fix applied |
-|---|---|---|---|
-| P14-1 | `app/src/main/java/com/example/ai/OpenAiCloudFunctionSseClient.kt:82-114,287-294` | No cap on the SSE response size; a malformed/infinite stream could grow `readLine()` until OOM. | `SizeCappedInputStream` hard-caps the body at 512 KB. |
-| P14-2 | `OpenAiCloudFunctionSseClient.kt:270-278` | Only 429 responses with `quotaExceeded` were mapped to a rate-limit message; a plain 429 fell through to a generic error, so the user saw the offline fallback instead of the server's message. | Every 429 now throws `ProxyRateLimitException` with `retryAfterSeconds` (JSON or `Retry-After`). |
-| P14-3 | `app/src/main/java/com/example/ai/GeminiInstituteService.kt:66-67,392-401` | `analyzeMultimodalDoubt` sent an unvalidated camera `Bitmap` to AI (recycled bitmap crash, unbounded dimensions/bytes). | Rejects recycled/zero-size bitmaps, dimensions above the shared `MAX_IMAGE_DIMENSION`, and > 64 MB byte size before any AI work. |
-| P14-4 | `app/src/main/java/com/waqar/institute/ai/AiRateLimiterManager.kt:505-528` | `unlockStudentAiTutorByAdmin` had **no Admin authorization**: a student could clear their own cage locally. | On device, requires a verified Admin role claim or Admin `/users` doc before clearing (Robolectric test contract preserved). |
-| P14-5 | `AiRateLimiterManager.kt:78-83,203-239,410-432` | Daily live-AI quota reset on reboot because `elapsedRealtime()` restarts at 0 and the old check treated that as an expired window. | Dual-clock window (monotonic + persisted epoch): a reboot alone never resets, a rolled-back clock never resets. |
-| P14-6 | `AiRateLimiterManager.kt:175-217` | `getOrPut` on `ConcurrentHashMap` is not atomic; concurrent callers could get separate synchronized state objects (lost updates on quota/strikes). | `computeIfAbsent`. |
-| P14-7 | `app/src/main/java/com/example/security/EnterpriseRateLimiter.kt:73-83` | The per-bucket lock map was cleared when it reached the cap, even while locks were held → two threads could enter the same bucket's critical section. | Fixed 64-stripe lock array (bounded, never discarded). |
-
-## Verified real (no change)
-
-- `GeminiInstituteService`: Stage-0 guardrails run before L1/L2/L3 cache and before every live call in `streamTutorResponse`, and also in `analyzeMultimodalDoubt`; active-exam anti-cheat block, 24 h cage, strike 1/2, strict study allowlist, and the Gemini last resort is reachable only on the explicit `GROQ_AND_CLOUDFLARE_EXHAUSTED` signal. No API key exists client-side.
-- `AiRateLimiterManager`: monotonic 24 h lock persisted in Keystore-backed prefs (with epoch fallback), server lock mirroring, prompts inspected before cache, `/securityAlerts` dispatch, 4 RPM / 18 RPD last-resort Gemini pacer, Admin/Teacher exemption.
-- `EnterpriseRateLimiter`: atomic per-bucket evaluation, persisted 5-minute lockout surviving restart, backwards-clock fail-closed handling, bounded in-memory buckets.
-- `EnterpriseInputUploadValidator`: strict Base64, magic-byte and PNG/WebP header bounds (index-safe), traversal/executable/double-extension rejection, CSV formula neutralization (including whitespace-led), and safe UPI VPA/amount validators with no ReDoS-prone patterns.
-- `OpenAiCloudFunctionSseClient`: pinned TLS, Bearer ID token + App Check attached and never logged, JSON control responses handled, `[DONE]` required, and no silent Gemini fallback after a server lock/quota response.
-- `AiLocalCacheRepository`: L1/L2/L3 layers with 0.78 similarity threshold, canonicalization, and encrypted L2 storage; wired into the tutor flow.
-
-## Needs follow-up (not fixed in Phase 14)
-
-- **N1 (Low):** Admin/Teacher prompts bypass the 2,000-char guardrail length cap (staff trusted; server slices to 2,500).
-- **N2 (Medium):** the L2 Room AI cache is device-wide rather than user-scoped (Phase 7 N4).
-- **N3 (Low):** per-user rate-limit preference entries are not pruned.
-- **N4 (Low):** security strikes never reset after a 24 h lock expires, so one new strike re-locks immediately.
-- **N5 (Low):** `mirrorServerSecurityLock` always extends the local lock to at least 24 h from now, even if the server lock is shorter.
-- **N6 (Low):** `getRemainingDailyLiveQueries` still reads only the monotonic clock.
-- **N7 (Low):** a non-JSON 429 body still surfaces as a generic error.
-- **N8 (Info):** `analyzeMultimodalDoubt` consumes the last-resort Gemini pacer directly (the server proxy is text-only).
-- **N9 (Info):** App Check is best-effort on the proxy by the documented sideload policy.
-
-## Evidence checklist
-
-| Check | Result | Evidence |
-|---|---|---|
-| All 5 in-scope files read in full | PASS | 1,967 lines + cross-checked cache/VM/function sections |
-| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `571073e` |
-| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
-| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
-| Unit tests (`OpenAiSseAndRoomCacheTest`, `EnterpriseRateLimiter*`, `EnterpriseInputUploadValidator*`, `SecurityHardening*`) | NOT TESTED | deferred to CI |
-| Exam block before cache/live AI | PASS (static) | Stage 0 first in both entry points |
-| SSE total size cap | PASS after P14-1 | 512 KB bounded stream |
-| Server lock/quota never falls back to Gemini | PASS (static) | terminal-message flag; Gemini only on explicit exhaustion |
-| 429 message parity | PASS after P14-2 | all 429 → `ProxyRateLimitException` |
-| Quota survives reboot | PASS after P14-5 | dual-clock window |
-| Admin unlock authorized | PASS after P14-4 | claim/users-doc check |
-| Concurrency safety | PASS after P14-6/P14-7 | atomic state init + fixed stripes |
-| Bitmap bounds | PASS after P14-3 | dimension/byte/recycled checks |
-| Magic-byte and CSV sanitization real | PASS (static) | validator implementation |
-
-## Skills / agents / commands used
-
-- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
-- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
-- Slash commands: none.
-- Mutation testing tooling: not run; prompt-guard, exam-block, quota, lockout, magic-byte and CSV guards reviewed manually.
-
-
-
-
-
-
-
-
-
-
-
-
-
 

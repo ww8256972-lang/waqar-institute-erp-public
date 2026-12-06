@@ -41,6 +41,12 @@ object SecurityIncidentLogger {
             .replace(Regex("Bearer\\s+[A-Za-z0-9._\\-]+", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
             .replace(Regex("eyJ[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{4,}"), "[REDACTED_JWT]")
             .replace(Regex("(password|passwd|pwd|totp|secret|apiKey|token)\\s*[:=]\\s*\\S+", RegexOption.IGNORE_CASE), "$1=[REDACTED]")
+            // Aadhaar/UUIDAI government ID: redact labeled values and 4-4-4 formatted numbers.
+            .replace(
+                Regex("(?i)(aadhaar|aadhar|uidai)\\s*[:=#-]?\\s*[0-9]{4}[\\s-]?[0-9]{4}[\\s-]?[0-9]{4}"),
+                "[REDACTED_AADHAAR]"
+            )
+            .replace(Regex("\\b[0-9]{4}[\\s-][0-9]{4}[\\s-][0-9]{4}\\b"), "[REDACTED_AADHAAR]")
     }
 
     private fun maskPhone(phone: String): String {

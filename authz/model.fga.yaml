@@ -12,6 +12,11 @@ tuples:
   - {user: user:rahul_dad, relation: guardian, object: student_profile:rahul}
   - {user: institute:main, relation: institute, object: fee_record:rahul_nov}
   - {user: student_profile:rahul, relation: profile, object: fee_record:rahul_nov}
+  - {user: institute:main, relation: institute, object: student_profile:priya}
+  - {user: batch:java2026, relation: batch, object: student_profile:priya}
+  - {user: user:priya, relation: owner, object: student_profile:priya}
+  - {user: institute:main, relation: institute, object: fee_record:priya_nov}
+  - {user: student_profile:priya, relation: profile, object: fee_record:priya_nov}
 tests:
   - name: teacher marks own batch only
     check:
@@ -35,3 +40,22 @@ tests:
       - user: user:anita
         object: fee_record:rahul_nov
         assertions: {can_view: true, can_edit: true}
+  - name: cross-student guardian isolation
+    check:
+      - user: user:rahul_dad
+        object: student_profile:priya
+        assertions: {can_view: false}
+      - user: user:rahul_dad
+        object: fee_record:priya_nov
+        assertions: {can_view: false}
+      - user: user:rahul
+        object: fee_record:priya_nov
+        assertions: {can_view: false}
+  - name: students and cross-batch teachers cannot mark attendance
+    check:
+      - user: user:rahul
+        object: batch:cpp2026
+        assertions: {can_mark_attendance: false}
+      - user: user:teacher_02
+        object: batch:cpp2026
+        assertions: {can_mark_attendance: false}
