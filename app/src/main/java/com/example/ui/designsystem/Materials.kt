@@ -930,7 +930,10 @@ fun MoneyTicker(
     color: Color = WciColors.Success,
     fontSizeSp: Int = 22
 ) {
-    val targetRupees = (amountPaise / 100L).toInt()
+    // Int animation is fine for display, but never wrap on very large amounts.
+    val targetRupees = (amountPaise / 100L)
+        .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+        .toInt()
     val animatedRupees by animateIntAsState(
         targetValue = targetRupees,
         animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
@@ -960,16 +963,18 @@ fun SparklineCanvas(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
-        if (points.size < 2) return@Canvas
-        val minVal = points.minOrNull() ?: 0f
-        val maxVal = (points.maxOrNull() ?: 1f).coerceAtLeast(minVal + 1f)
+        // NaN/Infinity would poison every path coordinate.
+        val finitePoints = points.filter { it.isFinite() }
+        if (finitePoints.size < 2) return@Canvas
+        val minVal = finitePoints.minOrNull() ?: 0f
+        val maxVal = (finitePoints.maxOrNull() ?: 1f).coerceAtLeast(minVal + 1f)
         val range = (maxVal - minVal).coerceAtLeast(1f)
 
         val linePath = Path()
         val fillPath = Path()
-        val stepX = size.width / (points.size - 1).coerceAtLeast(1)
+        val stepX = size.width / (finitePoints.size - 1).coerceAtLeast(1)
 
-        points.forEachIndexed { idx, value ->
+        finitePoints.forEachIndexed { idx, value ->
             val x = idx * stepX
             val normalizedY = 1f - ((value - minVal) / range)
             val y = normalizedY * (size.height * 0.8f) + size.height * 0.1f
@@ -1009,8 +1014,10 @@ fun DonutProgressRing(
     sizeDp: Dp = 84.dp
 ) {
     val isDark = LocalIsDarkTheme.current
+    // NaN-safe: coerceIn does not normalize NaN, so guard explicitly.
+    val safeProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
+        targetValue = safeProgress,
         animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing),
         label = "donutProgress"
     )
@@ -1073,9 +1080,9 @@ fun HoldToConfirmButton(
 
     LaunchedEffect(isHolding) {
         if (isHolding) {
-            val start = System.currentTimeMillis()
+            val start = android.os.SystemClock.elapsedRealtime()
             while (isHolding) {
-                val elapsed = System.currentTimeMillis() - start
+                val elapsed = android.os.SystemClock.elapsedRealtime() - start
                 holdProgress = (elapsed / 900f).coerceIn(0f, 1f)
                 if (holdProgress >= 1f) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)

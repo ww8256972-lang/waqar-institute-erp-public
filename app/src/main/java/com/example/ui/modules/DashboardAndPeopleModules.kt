@@ -559,9 +559,22 @@ fun AdminDashboardModule(
                             icon = Icons.Default.Payment,
                             onClick = {
                                 runCatching {
-                                    val upiUri = Uri.parse(
-                                        "upi://pay?pa=waqarinstitute@upi&pn=Waqar%20Computer%20Institute&am=${totalPendingPaise / 100L}&cu=INR"
-                                    )
+                                    // Use the validated merchant config (never a hardcoded VPA).
+                                    val upiUri = Uri.Builder()
+                                        .scheme("upi")
+                                        .authority("pay")
+                                        .appendQueryParameter("pa", com.waqar.institute.upi.ZeroFeeUpiPaymentEngine.MERCHANT_VPA)
+                                        .appendQueryParameter("pn", com.waqar.institute.upi.ZeroFeeUpiPaymentEngine.MERCHANT_NAME)
+                                        .appendQueryParameter(
+                                            "am",
+                                            String.format(
+                                                java.util.Locale.US,
+                                                "%.2f",
+                                                totalPendingPaise.coerceAtLeast(1L) / 100.0
+                                            )
+                                        )
+                                        .appendQueryParameter("cu", "INR")
+                                        .build()
                                     context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, upiUri))
                                 }.onFailure {
                                     onNavigateToModule("M08_FEES")

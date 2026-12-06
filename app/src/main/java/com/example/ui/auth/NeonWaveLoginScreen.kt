@@ -69,7 +69,6 @@ fun NeonWaveLoginScreen(
     var usernameInput by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var keepSignedIn by remember { mutableStateOf(true) }
     var localErrorMessage by remember { mutableStateOf<String?>(null) }
     var showRecoverySheet by remember { mutableStateOf(false) }
     var manualFirstRunSetupOpen by remember { mutableStateOf(false) }
@@ -394,7 +393,7 @@ fun NeonWaveLoginScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Keep me signed in + Account Help
+                    // Session indicator + Account Help (the session is kept until Sign Out)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -402,20 +401,17 @@ fun NeonWaveLoginScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clickable { keepSignedIn = !keepSignedIn }
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Checkbox(
-                                checked = keepSignedIn,
-                                onCheckedChange = { keepSignedIn = it },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = palette.start,
-                                    checkmarkColor = WciColors.OnAccentDark
-                                )
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = palette.start,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Keep session active",
+                                text = "Session stays active until Sign Out",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = WciColors.textSecondary
                                 )

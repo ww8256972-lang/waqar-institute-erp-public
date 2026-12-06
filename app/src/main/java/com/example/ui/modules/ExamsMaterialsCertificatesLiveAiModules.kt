@@ -2887,7 +2887,22 @@ fun AiHubModuleScreen(
             runCatching {
                 val bitmap = if (Build.VERSION.SDK_INT >= 28) {
                     val source = ImageDecoder.createSource(context.contentResolver, uri)
-                    ImageDecoder.decodeBitmap(source)
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        // Bound the decode: the AI validator rejects oversized frames, but only
+                        // after the bitmap exists - never allocate a full 100MP image here.
+                        val maxDim = 1600
+                        val scale = minOf(
+                            maxDim.toFloat() / info.size.width.coerceAtLeast(1),
+                            maxDim.toFloat() / info.size.height.coerceAtLeast(1),
+                            1f
+                        )
+                        if (scale < 1f) {
+                            decoder.setTargetSize(
+                                (info.size.width * scale).toInt().coerceAtLeast(1),
+                                (info.size.height * scale).toInt().coerceAtLeast(1)
+                            )
+                        }
+                    }
                 } else {
                     @Suppress("DEPRECATION")
                     MediaStore.Images.Media.getBitmap(context.contentResolver, uri)

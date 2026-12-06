@@ -1949,6 +1949,71 @@ Static-only pass: no `pnpm install`, `vitest`, `tsc` or Gradle locally. Python J
 - Slash commands: none.
 - Mutation testing tooling: not run; deny-wins policy, redactor, audit-chain verifier and command guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 25 OF 30 (2026-12-06): All UI screens, modules & design system (zero dummy data, real ViewModel wiring & UI security)
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally. Runtime/UI verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `e8af34d`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P25-1 | `app/src/main/java/com/example/ui/designsystem/Materials.kt:932-936` | `MoneyTicker` converted paise to `Int` rupees, wrapping negative above ~₹21.4 crore. | Coerced to the Int range before animating (display only; VM amounts stay `Long`). |
+| P25-2 | `Materials.kt:965-977` | `SparklineCanvas` accepted NaN/Infinity points, poisoning every path coordinate. | Non-finite samples are filtered first. |
+| P25-3 | `Materials.kt:1016-1020` | `DonutProgressRing` relied on `coerceIn`, which does not normalize NaN. | Explicit finite guard before animating. |
+| P25-4 | `Materials.kt:1074-1087` | `HoldToConfirmButton` measured its 900 ms hold with wall-clock time (a clock change could confirm instantly or stall). | Monotonic `elapsedRealtime()`. |
+| P25-5 | `app/src/main/java/com/example/ui/modules/DashboardAndPeopleModules.kt:560-586` | The parent fee button hardcoded `waqarinstitute@upi` (different from the validated payment engine's merchant VPA) and interpolated an integer rupee amount into a raw URI. | Uses the engine's merchant constants via `Uri.Builder` with a 2-decimal amount and a 1-paise floor. |
+| P25-6 | `app/src/main/java/com/example/ui/modules/ExamsMaterialsCertificatesLiveAiModules.kt:2885-2910` | The AI doubt photo picker decoded full-resolution images (OOM risk on a 100 MP photo before the AI service's own bounds check). | Decodes with a 1600 px target bound. |
+| P25-7 | `app/src/main/java/com/example/ui/auth/NeonWaveLoginScreen.kt:69-72,397-431` | The "Keep session active" checkbox was dead state (never consumed) - misleading (Phase 3 N2). | Replaced with an accurate non-interactive "Session stays active until Sign Out" indicator. |
+
+## Verified real (no change)
+
+- All four module screens (`AcademicsAndFinanceModules`, `DashboardAndPeopleModules`, `ExamsMaterialsCertificatesLiveAiModules`, `ReportsInventorySupportSecuritySettingsModules`) render `InstituteUiState` and use `EmptyStateCard` when empty; no hardcoded student/batch/fee/KPI rows were found.
+- Privileged actions are role-gated (Admin/Teacher checks), destructive student deletion uses `HoldToConfirmButton`, and every `onNavigateToModule` target is a real route in `PortalShellScreen`.
+- All dialog actions call real `InstituteViewModel` methods; no empty `onClick = {}` or fake-success toasts were found.
+- Design system math is real and guarded (`formatInrPaise`, `CountUpInt`, `DonutProgressRing`, `SparklineCanvas`, `NeonWaveBackground` AGSL guarded by API/tier/size).
+- No PII rendering: Aadhaar is masked (`XXXX-XXXX-1234`), passwords use `PasswordVisualTransformation`, portal credentials show only usernames/hashes metadata.
+- `DesignTokens`/`Theme`: real Material3 theme with role palettes and UiTier composition locals; no dummy data.
+- NeonWave login keeps empty credential fields, masked password, and the non-dismissible TOTP dialog (Phase 3).
+
+## Needs follow-up (not fixed in Phase 25)
+
+- **N1 (Medium):** `QrMatrixBadge` can silently truncate very long payloads (Phase 15 N6).
+- **N2 (Low):** `formatInrPaise`/`MoneyTicker` format through `Double` for display and the ticker is Int-capped (display only).
+- **N3 (Medium):** the restore picker reads the whole backup file with `readBytes()` before the manager's 128 MB cap - a huge file could OOM first.
+- **N4 (Low):** the enrollment form ships editable fee defaults (₹12,000 / ₹4,000) - form defaults, not fake data rows.
+- **N5 (Low):** `Color.kt` template colors and the default `Typography` in `Type.kt` appear to be unused dead code.
+- **N6 (Medium):** the accessibility heuristic can block legitimate accessibility users during proctored flows (Phase 16 N4).
+- **N7 (Low):** the unauthenticated login screen is not FLAG_SECURE (Phase 4 N4).
+- **N8 (Info):** Compose UI tests/previews are deferred to CI.
+- **N9 (Info):** `QrMatrixBadge` generates its bitmap during composition (`remember`) - heavy for large payloads.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All in-scope files read in full | PASS | 9 files, 10,777 lines (+ `NeonWaveLoginScreen` 799 read in Phase 3) |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `e8af34d` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Compose UI tests | NOT TESTED | deferred to CI |
+| Zero dummy data | PASS (static) | all lists from `state.*`, empty states present |
+| No dead buttons | PASS (static) | every action calls a VM method |
+| Role-gated privileged controls | PASS (static) | Admin/Teacher checks |
+| Empty-list / div-by-zero / NaN guards | PASS after P25-1..P25-3 | finite filters and coercion |
+| Negative/overflow paise formatting | PASS after P25-1 | Int-range coercion |
+| No plaintext password / full Aadhaar / TOTP display | PASS (static) | masked/visual transformation |
+| FileProvider paths | PASS | exports to `cacheDir/exports` / `documents` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; empty-list chart guards, role-gated buttons and confirmation flows reviewed manually.
+
+
 
 
 
