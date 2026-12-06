@@ -195,3 +195,35 @@ Rule: no unverified PASS. Every item gets evidence (file:line, test output) or s
 - Deploy-order note: functions (`markQrAttendance`, `startExamSession` paper delivery) and rules must ship together; `ATTENDANCE_QR_HMAC_KEY` must be provisioned identically on server and teacher devices.
 - Legacy `exams.questionsJson` documents need re-saving by staff; legacy `teachers.faceEmbedding` migrates on next verification; legacy `users.totpSecret` migrates on next login.
 - `revoked_devices` get stays signed-in-readable by design (documented above).
+
+---
+
+# PHASE 3 (2026-12-06) — Fail-closed hardening, adversarial suite, crypto/native review
+
+## Functions hardening (`functions/index.js`)
+- `assertDeviceNotRevoked`: Firestore lookup error par ab **fail-closed** (503 + structured log); guard har 8 call site par laga.
+- `verifyDpopProof`: device-key registry lookup error par 503; registered device with no usable SPKI → 401; anti-replay transaction pehle se fail-closed.
+- Saare 500 responses ab generic code/message dete hain; raw `err.message` sirf server log mein.
+- `syncFirebaseAuthPortalUser`: ab `{uid, synced}` return karta hai; failure structured `AUTH_SYNC_FAILED` log aur caller response flag.
+- `markQrAttendance`: HMAC key missing ya <32 bytes → 503 (koi hardcoded default key nahi).
+- Rate-limit in-memory fallback: 5000 buckets par bounded, expired entries prune + structured warning.
+
+## Adversarial suite (`functions/test/security_adversarial.test.js`)
+- `npm ci` se functions dependency tree repair hui.
+- **31 tests, 31 pass, 0 fail** (QR HMAC/window/tamper, device/DPoP fail-closed, error-leak tests samet).
+- `npm audit`: 10 vulnerabilities (1 critical, 8 moderate, 1 low) → non-breaking `npm audit fix` → **7 moderate remaining**; forced major upgrades nahi kiye.
+
+## Custom crypto & native C++ review (honest risk note)
+- Primary authentication/session/storage custom crypto par **nahi** tikti: Keystore EC P-256 + DPoP, server gateway JWT, Tink AES-256-GCM, Argon2id/PBKDF2, Ed25519 authoritative hain. Math Brahmastra modules advisory defense-in-depth hain (`runCatching`, auth grant nahi).
+- `HybridKem` (ML-KEM-768 + X25519 + HKDF-SHA256 + AES-256-GCM): standard composition, AAD binding, key validation, finally-block zeroization. Koi real flaw nahi mila.
+- `ZkpSchnorrAuth`: safe-prime subgroup checks, degenerate-value rejection, bounded replay cache. Theoretically sound; **independently audited nahi**.
+- `ShamirMemoryVault`: Mersenne prime field, SecureRandom coefficients, threshold/duplicate validation. JVM `BigInteger` intermediates secure-wipe nahi ho sakte (language limitation).
+- `LorenzChaosCipher`: production encryption Tink AES-256-GCM hai; Lorenz keystream explicitly non-cryptographic diagnostics. No issue.
+- C++ (11 files, ~2,500 lines): memcpy bounds, JNI array access, null checks aur buffer wipes review kiye. Memcpy bounded (SHA-256 blocks, 64-byte HMAC key, 12-byte CPUID vendor), JNI `Get*Region` + length caps + zeroization, koi secret logging nahi. **Koi real memory-safety issue nahi mila** jise fix karna zaroori ho.
+- Risk: native anti-tamper/obfuscation ko bypass kiya ja sakta hai; PUF/timing-jitter advisory entropy hai, real hardware PUF proof nahi.
+
+## Final deployment checklist
+1. `ATTENDANCE_QR_HMAC_KEY` (>=32 bytes, same value on server + teacher devices) provision karen; `firestore.rules` + `functions` ek saath deploy karen.
+2. Legacy data migrate/re-save karen: `exams.questionsJson`, `teachers.faceEmbedding`, `users.totpSecret`.
+3. App update same release mein ship karen (purane clients naye UTR/attendance rules par reject honge).
+4. Emulator rules suite + chhota real-device smoke test pass hone ke baad hi sab users ke liye enable karen.

@@ -315,7 +315,7 @@ class InstituteRepository(
     suspend fun getMfaSecret(uid: String): String? {
         return try {
             val snap = db.collection("mfaSecrets").document(uid).get(Source.SERVER).await()
-            if (snap.exists) snap.getString("totpSecret") else null
+            if (snap.exists()) snap.getString("totpSecret") else null
         } catch (e: Exception) {
             if (!isOfflineOrNetworkError(e)) {
                 handleFirestoreError(e, OperationType.GET, "mfaSecrets/$uid", auth)
@@ -914,7 +914,7 @@ class InstituteRepository(
     suspend fun getExamPaper(examId: String): String? {
         return try {
             val snap = db.collection("examPapers").document(examId).get().await()
-            if (snap.exists) snap.getString("questionsJson") else null
+            if (snap.exists()) snap.getString("questionsJson") else null
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, "examPapers/$examId", auth)
             null
