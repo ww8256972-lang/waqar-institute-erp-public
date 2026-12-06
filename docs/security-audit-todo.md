@@ -922,6 +922,78 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally. Runtime/build verificatio
 - Slash commands: none.
 - Mutation testing tooling: not run; HMAC/replay/mock-GPS/geofence/biometric guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 10 OF 30 (2026-12-06): Biometrics, FaceNet matching, liveness, spoof detection & biometric gates
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `e959af3`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P10-1 | `FaceLivenessManager.kt:202-225` | Blink liveness passed on any two static eye states in any order (open+closed), so a sequence ending closed passed. | Requires a real open → closed → open progression across ordered frames. |
+| P10-2 | `HardwareBiometricAttestor.kt:127-134` | `SLIGHT_HEAD_TURN_LEFT` and `SLIGHT_HEAD_TURN_RIGHT` were identical (`yaw <= -10 || yaw >= 10`), so the randomized challenge could be satisfied by turning the wrong way. | Direction-specific checks (LEFT negative yaw, RIGHT positive yaw). |
+| P10-3 | `HardwareBiometricAttestor.kt:185-195` | `issueKeystoreAttestedPassReceipt` still emitted a receipt when the Keystore seal failed (digest of raw payload, `hardwareBackedKey=false`). | Throws on real devices when sealing fails; the Robolectric test contract (headless receipt) is preserved. |
+| P10-4 | `MultiStageBiometricCoordinator.kt:196-218` | Admin step-up validity used wall-clock time, so a clock rollback extended the 10-minute window. | Monotonic `SystemClock.elapsedRealtime()` defaults; existing tests pass explicit values unchanged. |
+| P10-5 | `StudentFaceEnrollmentManager.kt:41-44,290-311` | `decodeDataUriToBitmap` decoded arbitrary Base64 before any bound (OOM DoS) and did not cap dimensions. | Base64 length, decoded byte and 4096 px dimension caps (magic-byte check retained). |
+| P10-6 | `FaceBiometricVerificationEngine.kt:45-48,353-372` | Same unbounded decode, plus no magic-byte validation at all. | Same caps + JPEG/PNG/WebP magic-byte validation. |
+| P10-7 | `AdminFaceConversionAndGateManager.kt:215-236,538,619` | `enrollConvertedAdminToFirebase` and `provisionBranchAdminCredentialsOnly` could be invoked without proving Admin authority; the first caches an Admin credential locally before a Firestore write that may be denied. | `requireAdminAuthority()` (server-signed role claim, or configured local Admin identity) at the start of both. |
+
+## Verified real (no change)
+
+- `FaceBiometricVerificationEngine`: the header honestly states no MobileFaceNet model is bundled (confirmed: `app/src/main/assets/` is empty); real CS-LBP/Sobel 128-D extraction and alignment; JNI method names match `MobileFaceNetCosineMatcher.cpp` (full C++ audit is Phase 20); `computeCosineSimilaritySafe` rejects wrong lengths, non-finite values and zero norms; enrollment lookup is fail-closed (`Missing`/`Corrupted`/`Unavailable` never pass verification); spoof detector wired into live verification; biometric templates are never written to plaintext prefs (throws when the encrypted vault is unavailable).
+- `StudentFaceEnrollmentManager`: Keystore-backed prefs, mandatory landmarks, single-face requirement, head-pose/eye checks, 0.85 threshold, no embedding logging.
+- `BiometricScreenSpoofDetector`: real 64×64 Laplacian/glare/luminance-variance analysis, fail-closed on recycled/zero-size bitmaps, honest TFLite-presence reporting.
+- `FaceLivenessManager`: `SecureRandom` head-turn challenge, multi-frame minimum, single-face enforcement, monotonic challenge window, head-yaw validation, L2 normalization.
+- `HardwareBiometricAttestor`: `SecureRandom` challenge selection, real Camera2 `LENS_FACING_FRONT` check, StrongBox/TEE AEAD sealing, `BiometricPrompt` CryptoObject path with an explicit `verifiedByHardwareBiometricPrompt` flag.
+- `MultiStageBiometricCoordinator`: real blink/yaw/cosine thresholds, cumulative proctoring strikes, bounded step-up window.
+- `TeacherBiometricGateManager`: ordered live blink, 50 m GPS geofence before the camera opens, mock-location rejection, encrypted-prefs migration, identity normalization, `FLAG_SECURE` on the gate, `imageProxy.close()` on every path.
+- `AdminFaceConversionAndGateManager`: `SecureRandom` one-time password with Fisher-Yates shuffle, StrongBox-preferring vault, templates only in the Keystore vault and Admin-only `/adminFaces`, spoof detection before admin face matching, no bundled admin photo asset.
+
+## Needs follow-up (not fixed in Phase 10)
+
+- **N1 (Medium):** `AdminBiometricGateOverlay` is a pass-through; the "mandatory Admin face gate" described in the object KDoc is disabled by configuration (Admin access rests on password login).
+- **N2 (Medium):** `TeacherBiometricGateManager`'s 24-hour persistence is write-only (`isTeacherVerifiedWithin24Hours` has no caller); the gate uses in-memory per-login state, and `recordSuccessful24HourVerification` falls back to plaintext prefs for its timestamp when encrypted prefs fail.
+- **N3 (Medium):** `enrollOrVerifyTeacherLiveBlinkWithFaceObject` auto-enrolls a face when no template exists, contradicting the class doc's "never auto-enroll"; it relies on the caller having a verified teacher identity.
+- **N4 (Medium):** no `mobilefacenet.tflite` is bundled, so matching is geometric only; `requiresSecondaryFactor=true` is returned, but not every caller enforces a secondary factor.
+- **N5 (Medium):** `verifyLiveBitmapAgainstAdminVault` combines scores with `max()`, so a pure visual-signature match can pass the 0.85 Admin threshold.
+- **N6 (Low):** `TeacherBiometricGateOverlay` has no `BackHandler`; Back exits the activity (it cannot open the portal).
+- **N7 (Low):** `FaceLivenessManager` reports cosine `1.0` when no master embedding is supplied.
+- **N8 (Low):** `ExamFaceAuthViewModel` does not run multi-frame liveness or screen-spoof detection (single-frame landmarks/eye-open only).
+- **N9 (Low):** `StudentFaceEnrollmentManager`'s geometry fallback returns `e1` for a degenerate face.
+- **N10 (Low):** `signCriticalAdminActionWithCryptoObject` falls back to a non-biometric Keystore signature on several error paths (flagged via `verifiedByHardwareBiometricPrompt=false`).
+- **N11 (Info):** the head-turn sign convention vs ML Kit mirroring is unverified (no runtime).
+- **N12 (Info):** biometric tests (`BiometricPart2VerificationTest`, `Phase4SecurityAdversarialTest`, `BrahmastraShieldSuitesTest`) are deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All Phase 10 files read in full | PASS | 5,139 lines across 9 files |
+| `mobilefacenet.tflite` presence verified | PASS | `app/src/main/assets/` empty; engine documents the fallback |
+| JNI names match the C++ implementation | PASS | `nativeComputeCosineSimilarity` / `nativeNormalizeEmbedding` |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `e959af3` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests | NOT TESTED | deferred to CI |
+| NaN / zero-vector / length-mismatch cosine fails closed | PASS (static) | `computeCosineSimilaritySafe`, `isValidEmbeddingVector` |
+| CSPRNG challenges | PASS | `SecureRandom` in both challenge generators |
+| Multi-frame liveness requires progression | PASS after P10-1 | `FaceLivenessManager.kt:202-225` |
+| No plaintext biometric templates | PASS (static) | write paths throw without the encrypted vault |
+| Student missing template fails closed | PASS (verify path) | `evaluateLiveVectorAgainstEnrollment` |
+| Back/dismiss cannot open the gated portal | PASS | gate replaces portal content; no dialog to dismiss |
+| Admin step-up immune to clock rollback | PASS after P10-4 | monotonic clock |
+| Admin provisioning authorized | PASS after P10-7 | `requireAdminAuthority` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; cosine/NaN/liveness/challenge/step-up/gate guards reviewed manually.
+
+
 
 
 

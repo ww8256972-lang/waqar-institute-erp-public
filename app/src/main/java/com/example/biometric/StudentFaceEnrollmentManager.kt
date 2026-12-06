@@ -38,6 +38,9 @@ object StudentFaceEnrollmentManager {
     private const val SECURE_KEY_PREFIX = "stu_bio_face_v2_"
     private const val MAX_HEAD_EULER_DEGREES = 22.0f
     private const val MIN_LIVE_EYE_OPEN = 0.45f
+    private const val MAX_ENCODED_IMAGE_CHARS = 12_000_000
+    private const val MAX_IMAGE_BYTES = 9_000_000
+    private const val MAX_IMAGE_DIMENSION_PX = 4096
 
     private val detectorOptions = FaceDetectorOptions.Builder()
         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
@@ -287,9 +290,19 @@ object StudentFaceEnrollmentManager {
     fun decodeDataUriToBitmap(dataUri: String): Bitmap? = runCatching {
         val cleanBase64 = dataUri.substringAfter("base64,", dataUri)
         if (cleanBase64.isBlank()) return null
+        // Bound the encoded input before allocating (OOM DoS defense).
+        if (cleanBase64.length > MAX_ENCODED_IMAGE_CHARS) return null
         val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
+        if (bytes.size > MAX_IMAGE_BYTES) return null
         val magicCheck = com.example.security.EnterpriseInputUploadValidator.validateImageMagicBytes(bytes)
         if (!magicCheck.valid) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth !in 1..MAX_IMAGE_DIMENSION_PX ||
+            bounds.outHeight !in 1..MAX_IMAGE_DIMENSION_PX
+        ) {
+            return null
+        }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }.getOrNull()
 }

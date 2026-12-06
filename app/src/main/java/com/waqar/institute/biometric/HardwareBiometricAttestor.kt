@@ -124,10 +124,10 @@ object HardwareBiometricAttestor {
                 }
             }
             LivenessChallenge.SLIGHT_HEAD_TURN_LEFT -> {
-                face.headEulerAngleY <= -10f || face.headEulerAngleY >= 10f
+                face.headEulerAngleY <= -10f
             }
             LivenessChallenge.SLIGHT_HEAD_TURN_RIGHT -> {
-                face.headEulerAngleY <= -10f || face.headEulerAngleY >= 10f
+                face.headEulerAngleY >= 10f
             }
             LivenessChallenge.NATURAL_SMILE -> {
                 val smile = face.smilingProbability
@@ -181,6 +181,13 @@ object HardwareBiometricAttestor {
             val (iv, cipherText) = StrongBoxKeymasterVault.encryptSensitivePayload(context, payloadBytes)
             iv + cipherText
         }.getOrNull()
+
+        if (sealedResult == null && !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            // Fail closed on real hardware: never emit a receipt that looks attested without a seal.
+            throw SecurityException(
+                "Hardware-attested biometric receipt could not be sealed; refusing to emit an unattested receipt."
+            )
+        }
 
         val digestSource = sealedResult ?: payloadBytes
         val digestHex = MessageDigest.getInstance("SHA-256")

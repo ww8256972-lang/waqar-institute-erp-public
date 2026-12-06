@@ -202,17 +202,22 @@ object FaceLivenessManager {
         // 1. Validate Blink Transition: at least one frame with eyes open (>= 0.75f) and one frame with eyes closed (< 0.30f)
         var sawEyesOpen = false
         var sawEyesClosed = false
+        var reopenAfterClose = false
         var maxOpenProb = 0f
         var minClosedProb = 1f
 
         for (frame in validFrames) {
             val avgEye = (frame.leftEyeOpenProb + frame.rightEyeOpenProb) * 0.5f
-            if (avgEye >= EYE_OPEN_THRESHOLD) sawEyesOpen = true
+            if (avgEye >= EYE_OPEN_THRESHOLD) {
+                sawEyesOpen = true
+                if (sawEyesClosed) reopenAfterClose = true
+            }
             if (avgEye <= EYE_CLOSED_THRESHOLD) sawEyesClosed = true
             if (avgEye > maxOpenProb) maxOpenProb = avgEye
             if (avgEye < minClosedProb) minClosedProb = avgEye
         }
-        val blinkDetected = sawEyesOpen && sawEyesClosed
+        // Requires a real open -> closed -> open progression, not just two static states.
+        val blinkDetected = sawEyesOpen && sawEyesClosed && reopenAfterClose
         if (!blinkDetected) {
             return LivenessSequenceVerdict.Failed(
                 reasonCode = "BLINK_LIVENESS_FAILED",

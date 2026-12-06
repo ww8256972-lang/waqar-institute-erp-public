@@ -193,13 +193,17 @@ object MultiStageBiometricCoordinator {
         WIPE_OR_RESTORE_BACKUP("Restore / Overwrite Cloud Snapshot")
     }
 
-    fun isAdminStepUpVerifiedWithinWindow(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+    fun isAdminStepUpVerifiedWithinWindow(
+        nowMonotonicMs: Long = android.os.SystemClock.elapsedRealtime()
+    ): Boolean {
         val last = lastAdminStepUpVerifiedEpochMs.get()
-        return last > 0L && (nowEpochMs - last) <= ADMIN_STEP_UP_VALIDITY_MS
+        return last > 0L && (nowMonotonicMs - last) <= ADMIN_STEP_UP_VALIDITY_MS
     }
 
-    fun recordAdminStepUpFaceVerification(nowEpochMs: Long = System.currentTimeMillis()) {
-        lastAdminStepUpVerifiedEpochMs.set(nowEpochMs)
+    fun recordAdminStepUpFaceVerification(
+        nowMonotonicMs: Long = android.os.SystemClock.elapsedRealtime()
+    ) {
+        lastAdminStepUpVerifiedEpochMs.set(nowMonotonicMs)
     }
 
     /**
@@ -209,12 +213,12 @@ object MultiStageBiometricCoordinator {
     suspend fun verifyAdminStepUpWithLiveBitmap(
         context: Context,
         liveBitmap: Bitmap,
-        nowEpochMs: Long = System.currentTimeMillis()
+        nowMonotonicMs: Long = android.os.SystemClock.elapsedRealtime()
     ): Boolean {
         AdminFaceConversionAndGateManager.ensureMasterAdminPhotoEnrolled(context)
         val outcome = AdminFaceConversionAndGateManager.verifyLiveBitmapAgainstAdminVault(context, liveBitmap)
         if (outcome is AdminFaceConversionAndGateManager.AdminFaceMatchOutcome.Matched) {
-            recordAdminStepUpFaceVerification(nowEpochMs)
+            recordAdminStepUpFaceVerification(nowMonotonicMs)
             return true
         }
         return false

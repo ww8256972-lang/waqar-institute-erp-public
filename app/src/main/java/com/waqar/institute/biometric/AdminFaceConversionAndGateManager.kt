@@ -208,6 +208,28 @@ object AdminFaceConversionAndGateManager {
     fun loadBundledMasterAdminBitmap(context: Context): Bitmap? = null
 
     /**
+     * Enforces that Admin provisioning/conversion only runs for an authenticated Admin.
+     * The server-signed role claim is authoritative; the locally configured Admin vault is the
+     * offline fallback. Fails closed when neither proves Admin authority.
+     */
+    private suspend fun requireAdminAuthority(context: Context) {
+        val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+            ?: throw SecurityException("Admin authentication required.")
+        val claimRole = runCatching {
+            user.getIdToken(false).await().claims?.get("role")?.toString()?.trim()?.lowercase()
+        }.getOrNull()
+        if (claimRole == "admin") return
+        val configuredAdmin = runCatching {
+            com.example.security.AdminEncryptedCredentialStore.isAdminConfigured(context) &&
+                com.example.security.AdminEncryptedCredentialStore.getActiveAdminUsername(context)
+                    .equals(user.email?.substringBefore("@").orEmpty(), ignoreCase = true)
+        }.getOrDefault(false)
+        if (!configuredAdmin) {
+            throw SecurityException("Only an authenticated Admin can provision or convert Admin accounts.")
+        }
+    }
+
+    /**
      * Encodes a Bitmap as a compact JPEG `data:image/jpeg;base64,...` URI suitable for Firestore (< 45 KB).
      */
     fun encodeBitmapToCompactDataUri(bitmap: Bitmap, maxDimensionPx: Int = 320, quality: Int = 78): String {
@@ -513,6 +535,7 @@ object AdminFaceConversionAndGateManager {
         photoBitmap: Bitmap
     ): Result<AuthorizedAdminFaceProfile> = withContext(Dispatchers.IO) {
         runCatching {
+            requireAdminAuthority(context)
             val cleanName = displayName.trim().ifBlank {
                 throw IllegalArgumentException("Please enter the person's full name.")
             }
@@ -593,6 +616,7 @@ object AdminFaceConversionAndGateManager {
         sourceRoleLabel: String
     ): Result<AuthorizedAdminFaceProfile> = withContext(Dispatchers.IO) {
         runCatching {
+            requireAdminAuthority(context)
             val cleanName = displayName.trim().ifBlank {
                 throw IllegalArgumentException("Please enter the person's full name.")
             }

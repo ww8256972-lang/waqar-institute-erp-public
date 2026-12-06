@@ -41,6 +41,9 @@ object FaceBiometricVerificationEngine {
     private const val MIN_EYE_OPEN_LIVENESS = 0.35f
     private const val MAX_HEAD_EULER_DEGREES = 22.0f
     private const val FIRESTORE_LOOKUP_TIMEOUT_MS = 8_000L
+    private const val MAX_ENCODED_IMAGE_CHARS = 12_000_000
+    private const val MAX_IMAGE_BYTES = 9_000_000
+    private const val MAX_IMAGE_DIMENSION_PX = 4096
 
     init {
         runCatching { System.loadLibrary("waqar_native_security") }
@@ -350,7 +353,17 @@ object FaceBiometricVerificationEngine {
         if (dataUri.isBlank()) return null
         return runCatching {
             val base64Part = dataUri.substringAfter("base64,", dataUri)
+            if (base64Part.isBlank() || base64Part.length > MAX_ENCODED_IMAGE_CHARS) return null
             val bytes = android.util.Base64.decode(base64Part, android.util.Base64.DEFAULT)
+            if (bytes.size > MAX_IMAGE_BYTES) return null
+            if (!com.example.security.EnterpriseInputUploadValidator.validateImageMagicBytes(bytes).valid) return null
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth !in 1..MAX_IMAGE_DIMENSION_PX ||
+                bounds.outHeight !in 1..MAX_IMAGE_DIMENSION_PX
+            ) {
+                return null
+            }
             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
     }
