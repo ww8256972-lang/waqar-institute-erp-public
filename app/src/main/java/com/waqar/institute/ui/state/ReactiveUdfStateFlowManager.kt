@@ -59,6 +59,11 @@ object ReactiveUdfStateFlowManager {
         _state.update { current -> reduce(current, intent) }
     }
 
+    /** Drops cross-account portal state on sign-out / device revocation. */
+    fun resetState() {
+        _state.value = EnterprisePortalUdfState()
+    }
+
     fun emitSideEffect(effect: EnterprisePortalSideEffect) {
         scope.launch {
             _sideEffects.emit(effect)

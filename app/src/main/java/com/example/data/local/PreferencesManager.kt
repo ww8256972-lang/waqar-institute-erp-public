@@ -44,6 +44,7 @@ class PreferencesManager(private val context: Context) {
         private val KEY_REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
         private val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
         private val KEY_FLAG_SECURE = booleanPreferencesKey("flag_secure")
+        // UI hint only (which login tab to show); never an authorization grant.
         private val KEY_SELECTED_ROLE = stringPreferencesKey("selected_portal_role")
         private val KEY_INSTITUTE_NAME = stringPreferencesKey("institute_name")
         private val KEY_INSTITUTE_TAGLINE = stringPreferencesKey("institute_tagline")

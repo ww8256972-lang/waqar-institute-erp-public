@@ -186,7 +186,14 @@ class InstituteViewModel(
                         state.copy(
                             preferences = prefs,
                             effectiveUiTier = tier,
-                            activePortalRole = PortalRole.fromKey(prefs.selectedPortalRole)
+                            // The persisted role is only a pre-login UI hint. While a portal
+                            // session is active, the authenticated session role is authoritative
+                            // and must never be overwritten by a stale DataStore emission.
+                            activePortalRole = if (state.userProfile != null) {
+                                state.activePortalRole
+                            } else {
+                                PortalRole.fromKey(prefs.selectedPortalRole)
+                            }
                         )
                     }
                     recomputeRoleScopedData()
@@ -1518,6 +1525,8 @@ class InstituteViewModel(
         com.waqar.institute.biometric.AdminFaceConversionAndGateManager.clearAdminLoginSessionVerification()
         mfaSecretCache = ""
         com.waqar.institute.session.ConcurrentSessionManager.stopWatchingSession()
+        com.waqar.institute.cache.PortalStateCacheManager.clearCache()
+        com.waqar.institute.ui.state.ReactiveUdfStateFlowManager.resetState()
         authServiceProvider.signOut(appContext)
         cancelRealtimeStreams()
         rawStudents = emptyList()

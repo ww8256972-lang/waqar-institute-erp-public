@@ -53,14 +53,29 @@ object GlobalExceptionHandler : Thread.UncaughtExceptionHandler {
     private const val TAG = "WciGlobalBoundary"
     private var previousHandler: Thread.UncaughtExceptionHandler? = null
 
+    // Credential/PII redaction before anything reaches logcat or the recovery banner.
+    private val KEY_VALUE_SECRET = Regex(
+        "(?i)(password|passwd|pwd|token|secret|totp|otp|aadhaar|api[_\\s-]?key)\\s*[=:]\\s*[^\\s,;]+"
+    )
+    private val JWT_LIKE = Regex("eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}")
+
+    private fun redactSensitive(raw: String?): String {
+        val text = raw?.takeIf { it.isNotBlank() } ?: return "Unknown error"
+        return text
+            .replace(KEY_VALUE_SECRET) { m -> "${m.groupValues[1]}=[REDACTED]" }
+            .replace(JWT_LIKE, "[REDACTED_JWT]")
+            .take(400)
+    }
+
     private val _lastErrorState = MutableStateFlow<RecoverableErrorEvent?>(null)
     val lastErrorState: StateFlow<RecoverableErrorEvent?> = _lastErrorState.asStateFlow()
 
     val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.w(TAG, "Caught coroutine exception in global boundary: ${throwable.message}")
+        val safeMessage = redactSensitive(throwable.localizedMessage ?: throwable.message)
+        Log.w(TAG, "Caught coroutine exception in global boundary: $safeMessage")
         _lastErrorState.value = RecoverableErrorEvent(
             source = "AsyncPipeline",
-            message = throwable.localizedMessage ?: "Temporary network or sync interruption.",
+            message = safeMessage,
             recoverable = true
         )
     }
@@ -74,10 +89,11 @@ object GlobalExceptionHandler : Thread.UncaughtExceptionHandler {
     }
 
     fun reportRecoverableError(source: String, throwable: Throwable) {
-        Log.w(TAG, "Recoverable error from $source: ${throwable.message}")
+        val safeMessage = redactSensitive(throwable.localizedMessage ?: throwable.message)
+        Log.w(TAG, "Recoverable error from $source: $safeMessage")
         _lastErrorState.value = RecoverableErrorEvent(
             source = source,
-            message = throwable.localizedMessage ?: "Operation interrupted. Tap Retry to recover.",
+            message = safeMessage,
             recoverable = true
         )
     }
@@ -87,10 +103,17 @@ object GlobalExceptionHandler : Thread.UncaughtExceptionHandler {
     }
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
-        Log.e(TAG, "Uncaught exception intercepted on ${thread.name}", throwable)
+        val safeMessage = redactSensitive(throwable.localizedMessage ?: throwable.message)
+        if (com.example.BuildConfig.DEBUG) {
+            // Debug builds keep the full stack trace for diagnosis; never shipped.
+            Log.e(TAG, "Uncaught exception intercepted on ${thread.name}: $safeMessage", throwable)
+        } else {
+            // Release: no throwable object, so no stack trace (and no embedded secrets) is logged.
+            Log.e(TAG, "Uncaught exception intercepted on ${thread.name}: ${throwable.javaClass.simpleName}: $safeMessage")
+        }
         _lastErrorState.value = RecoverableErrorEvent(
             source = thread.name,
-            message = throwable.localizedMessage ?: "Unexpected runtime error recovered safely.",
+            message = safeMessage,
             recoverable = true
         )
         val isMainThread = runCatching {

@@ -472,5 +472,91 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally. Runtime/build verificatio
 - Slash commands: none.
 - Mutation testing tooling: not run; guard conditions reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 4 OF 30 (2026-12-06): RBAC, portal shell, role gating, teacher scoping & state management
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `b29a379`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P4-1 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt:185-198` | The DataStore preferences collector overwrote `activePortalRole` from `PreferencesManager.selectedPortalRole` even while a portal session was authenticated. A stale emission (previous user's role) could temporarily re-scope data to the old role (e.g. ADMIN scoping for a student). | The persisted role is now applied only when `userProfile == null`; the authenticated session role is authoritative. |
+| P4-2 | `InstituteViewModel.kt:1528-1529` (`signOut`) | `PortalStateCacheManager` memory cache and `ReactiveUdfStateFlowManager` portal state were not cleared on sign-out (shared-device residue). | Both are cleared/reset on sign-out (cache reads were already UID-bound, so this is defense-in-depth). |
+| P4-3 | `app/src/main/java/com/waqar/institute/ui/state/ReactiveUdfStateFlowManager.kt:63-65` | Singleton portal state persisted across accounts with no reset path. | Added `resetState()` (used by sign-out). `SwitchPortalRole` remains a UI-state reducer, not an authorization source. |
+| P4-4 | `app/src/main/java/com/waqar/institute/utils/GlobalExceptionHandler.kt:56-68,73-81,91-99,105-113` | Crash handler logged raw throwable messages (possible tokens/PII) and attached full throwables in release. | Added credential/PII redaction (key=value patterns + JWT) and release logging of exception class + redacted message only; debug keeps the stack trace. |
+| P4-5 | `app/src/main/java/com/example/data/local/PreferencesManager.kt:47` | `selectedPortalRole` trust boundary undocumented. | Documented as a UI hint only (enforced by P4-1). |
+
+## Verified real (no change)
+
+- `RequireAccess.kt`: `evaluateAccess` fails closed on inactive/revoked sessions, blank roles and OpenFGA denial; the composable renders `denied()` while evaluation is pending (`allowed == null`). Real policy, covered by `RequireAccessSecurityTest`.
+- `RoleCapabilityGate.kt`: constant-time HMAC capability verification, known-role allowlist, JWT role parity check, and an Admin fallback requiring a verified owner/configured-admin email. It is wired into route authorization through `BrahmastraUnifiedWiringOrchestrator.verifyPortalRouteAndAction`.
+- `PortalShellScreen.kt`: per-role destination allowlists; every route change (drawer, rail, bottom bar, inbox, dashboard callbacks, back) passes `routeAllowed`, which requires both the role allowlist and the Brahmastra capability check with `getOrDefault(false)` (fail closed); route state resets on role change; teacher portal is wrapped in `TeacherBiometricGateOverlay`; Payroll, Audit/Security, Backup, Staff and Admin-conversion routes are absent from Student/Parent allowlists; teacher payroll data is scoped in the ViewModel (`scopedPayroll`, `scopedFees = emptyList()`).
+- `AppDrawer.kt`: pure destination metadata; `supportedRoles` is a coarse capability list and `isSupportedForRole` has no caller (documented, no security effect because the shell's allowlist is authoritative).
+- `TeacherScopeMatcher` (`InstituteViewModel.kt:3922-3959`): every match is guarded by `isNotBlank()`, so a blank teacher id/name/slug can never match all batches/students; empty key sets match nothing.
+- `PortalStateCacheManager.kt`: session cache is bound to both the Firebase UID and role; reads/writes return empty when the binding does not match; binding changes clear the cache.
+- `PreferencesManager.kt`: no tokens, secrets or authoritative privilege flags in DataStore (theme, language, UI tier, motion, biometric/flag-secure toggles, role hint, institute branding/GST only).
+- `TermsAndConditionsScreen.kt`: real 10-clause policy content, no placeholder text; read-only policy screen (no acceptance gate exists or is required by current code).
+
+## Needs follow-up (not fixed in Phase 4)
+
+- **N1 (Medium):** `RequireAccess` is unwired in production (only its unit test uses it). It depends on a live OpenFGA gateway, so wiring it into offline-first screens would lock users out; wire it in a later phase once the FGA model is deployed and an offline policy cache exists.
+- **N2 (Low):** `AppDrawer.isSupportedForRole` is unused (the shell allowlist is authoritative).
+- **N3 (Low):** `TeacherScopeMatcher` slug-based matching can collide for distinct teachers with the same normalized name (e.g. "Ravi Kumar" vs "Ravikumar"); ID-based matching is the primary path.
+- **N4 (Low):** `ReactiveUdfStateFlowManager.SwitchPortalRole` performs no authorization check; it is UI state only and must never become an access decision.
+- **N5 (Info):** `PortalShellScreen` grants teachers the Payroll route; the data shown is scoped in the ViewModel to their own slips, but the module UI itself relies on that scoping.
+- **N6 (Info):** `TermsAndConditionsScreen` has no explicit acceptance/consent state.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All Phase 4 files read in full | PASS | 2,679 lines + TeacherScopeMatcher + ViewModel role sections |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `b29a379` |
+| No Gradle/kotlinc/adb/Frida locally | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests (`RequireAccessSecurityTest`, `SecurityHardeningVerificationTest`, `BrahmastraShieldSuitesTest`) | NOT TESTED | deferred to CI |
+| RBAC denies by default (null/blank role, pending evaluation) | PASS (static) | `RequireAccess.kt:26-47,83-87` |
+| Every shell route passes role allowlist + capability check | PASS (static) | `PortalShellScreen.kt:297-313,567-577,681-684,722-726` |
+| Privileged routes absent for Student/Parent | PASS (static) | `PortalShellScreen.kt:109-169` |
+| Stale `selectedPortalRole` cannot override a live session | PASS (static) | `InstituteViewModel.kt:185-198` |
+| Teacher scope blank-string traps | PASS (static) | `InstituteViewModel.kt:3929-3958` |
+| Cross-account cache cleared on sign-out | PASS (static) | `InstituteViewModel.kt:1528-1529` |
+| No secrets in DataStore | PASS | `PreferencesManager.kt` key inventory |
+| Crash-log redaction | PASS (static) | `GlobalExceptionHandler.kt:56-68` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: `paperclip-security-reviewer` dispatched for an independent read-only review; no result was delivered in-session, so none of its output is claimed.
+- Slash commands: none.
+- Mutation testing tooling: not run; RBAC/scope guards reviewed manually.
+
+## Independent Paperclip review (delivered during Phase 4; its scope was the Phase 3 commit)
+
+The `paperclip-security-reviewer` subagent dispatched in Phase 3 finally returned a full report. Each material claim was re-checked against the source before being recorded here; none is accepted on the agent's word alone.
+
+| Reviewer ID | Sev | Claim | My independent check | Disposition |
+|---|---|---|---|---|
+| F1 | High | MFA gate is bypassed after credential login | Confirmed: `FirebaseAuthServiceProvider.kt:936` hardcodes `mfaEnabled = false` in the returned profile and `InstituteViewModel.kt:709` sets `mfaChallengePending` from it; the auth-listener hydration (`:1152`) is skipped once `userProfile != null` | **NEEDS FOLLOW-UP (highest priority):** needs client gate hydration + server-side TOTP enforcement before privileged custom tokens |
+| F2 | High | Admin username allowlist lets a Firebase account named `admin`/`waqar` overwrite the local Admin vault | Partially valid: authentication is still required (the derived Firebase password), so a name alone is not an escalation. The client-side role switch, hardcoded candidate names and local vault overwrite are real smells | NEEDS FOLLOW-UP |
+| F3 | Medium | Local cached credential wins over the server; role flags are only OR-ed | Confirmed; same as Phase 3 N6 | NEEDS FOLLOW-UP (already tracked) |
+| F4 | Medium | `SessionFingerprintManager` envelope is issued but never verified; `revokeSession` unwired | Confirmed by grep: zero call sites for `verifySessionEnvelope` and `readHardwareSessionToken` in `app/src/main` | NEEDS FOLLOW-UP (session architecture) |
+| F5 | Medium | Persisted revocation is never cleared on unrevoke; revocation lookup skipped when signed out | Confirmed by code reading (`DeviceRevocationGuard.kt:111-121,166-173,194`) | NEEDS FOLLOW-UP |
+| F6 | Medium | MFA disable without re-auth; rules do not constrain `mfaEnabled` | Confirmed in `InstituteViewModel.kt:1485-1504`; rules claim not re-audited in this phase | NEEDS FOLLOW-UP |
+| F7 | Medium | TOTP lockout/replay state is local and resettable by clearing app data | Confirmed by design (`Rfc6238TotpValidator.kt`) | NEEDS FOLLOW-UP (server-side counter) |
+| F8 | Low | Placeholder denylist has two entries; very short secrets accepted | Confirmed | NEEDS FOLLOW-UP |
+| F9 | Low | Argon2id parameters are 4 MiB/t=2/p=1 while the KDoc claims 64 MiB/3/2 | Confirmed (`Argon2CredentialHasher.kt:23-25` vs `FirebaseAuthServiceProvider.kt:71`) | NEEDS FOLLOW-UP (raise to >=19 MiB, fix docs) |
+| F10 | Low | Immutable `String` password copies | Confirmed; same as Phase 3 N1 | NEEDS FOLLOW-UP (already tracked) |
+| F11 | Low | `RoleCapabilityGate` is fed the client-selected role; hardcoded owner emails | Confirmed; same as Phase 3 N9 | NEEDS FOLLOW-UP (already tracked) |
+| F12 | Low | Hardcoded public OAuth client ID and owner identities | Confirmed; these are public identifiers, not secrets | INFO |
+| F13 | Low | UI lockout is cosmetic; `keepSignedIn` is dead state | Confirmed; same as Phase 3 N2 | NEEDS FOLLOW-UP (already tracked) |
+| F14 | Info | Blank bound device ID returns `true` | Confirmed; only pre-login state, documented in P3-4 | INFO |
+| F15 | Info | `PortalLoginViewModel` is unused | Confirmed by grep: no references outside its own file | NEEDS FOLLOW-UP (remove or wire) |
+
+Reviewer claims I did **not** confirm: none were rejected outright; F2 was downgraded from "any account can escalate" to "requires authentication, but client trust boundary is weak".
+
+
 
 
