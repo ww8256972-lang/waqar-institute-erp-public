@@ -45,19 +45,28 @@ object PdfMcqBankParser {
     )
 
     private const val FIRESTORE_QUESTIONS_JSON_SAFE_LIMIT = 19_500
+    private const val MAX_PDF_INPUT_BYTES = 25 * 1024 * 1024
+    private const val MAX_INFLATED_STREAM_BYTES = 8 * 1024 * 1024
+    private const val MAX_TOTAL_DECODED_BYTES = 24 * 1024 * 1024
 
     suspend fun extractMcqsFromDocumentUri(
         context: Context,
         uri: Uri,
         defaultCategory: String
     ): ParsedExamBankResult = withContext(Dispatchers.IO) {
-        val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: return@withContext ParsedExamBankResult(
+        val rawBytes = context.contentResolver.openInputStream(uri)?.use {
+            readBoundedBytes(it, MAX_PDF_INPUT_BYTES)
+        }
+        if (rawBytes == null) {
+            return@withContext ParsedExamBankResult(
                 questions = emptyList(),
                 questionsPerStudent = 0,
-                extractionMethod = "READ_ERROR",
-                warnings = listOf("Unable to open selected file.")
+                extractionMethod = "FILE_TOO_LARGE_OR_READ_ERROR",
+                warnings = listOf(
+                    "Selected file is unreadable or exceeds the ${MAX_PDF_INPUT_BYTES / (1024 * 1024)} MB limit."
+                )
             )
+        }
 
         val isPdfHeader = rawBytes.size >= 4 &&
             rawBytes[0] == '%'.code.toByte() &&
@@ -134,11 +143,30 @@ object PdfMcqBankParser {
     }
 
     /**
+     * Reads at most [maxBytes] from [input]; returns null instead of buffering an oversized file.
+     */
+    private fun readBoundedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    /**
      * Extracts readable text lines from PDF content streams (both compressed FlateDecode and raw streams).
      */
     fun extractTextFromPdfBytes(pdfBytes: ByteArray): String {
+        if (pdfBytes.isEmpty() || pdfBytes.size > MAX_PDF_INPUT_BYTES) return ""
         val rawStr = String(pdfBytes, StandardCharsets.ISO_8859_1)
         val collected = StringBuilder()
+        var totalDecodedBytes = 0
 
         // 1. Scan all stream ... endstream blocks
         var searchFrom = 0
@@ -161,7 +189,11 @@ object PdfMcqBankParser {
                 val slice = pdfBytes.copyOfRange(dataStart, dataEnd)
                 val headerWindow = rawStr.substring((streamIdx - 220).coerceAtLeast(0), streamIdx)
                 val decodedStreamBytes = if (headerWindow.contains("/FlateDecode")) {
-                    inflateZlibSafe(slice) ?: slice
+                    val remainingBudget = (MAX_TOTAL_DECODED_BYTES - totalDecodedBytes).coerceAtLeast(0)
+                    inflateZlibSafe(
+                        input = slice,
+                        maxOutputBytes = minOf(MAX_INFLATED_STREAM_BYTES, remainingBudget)
+                    )?.also { totalDecodedBytes += it.size } ?: slice
                 } else {
                     slice
                 }
@@ -170,6 +202,7 @@ object PdfMcqBankParser {
                     collected.append(extractPdfTextOperators(streamText)).append('\n')
                 }
             }
+            if (collected.length > MAX_TOTAL_DECODED_BYTES) break
             searchFrom = endStreamIdx + 9
         }
 
@@ -180,22 +213,31 @@ object PdfMcqBankParser {
         return collected.toString()
     }
 
-    private fun inflateZlibSafe(input: ByteArray): ByteArray? {
+    private fun inflateZlibSafe(
+        input: ByteArray,
+        maxOutputBytes: Int = MAX_INFLATED_STREAM_BYTES
+    ): ByteArray? {
+        if (maxOutputBytes <= 0) return null
         return runCatching {
             val inflater = Inflater()
-            inflater.setInput(input)
-            val buffer = ByteArray(8192)
-            val out = ByteArrayOutputStream()
-            while (!inflater.finished()) {
-                val count = inflater.inflate(buffer)
-                if (count == 0) {
-                    if (inflater.needsInput() || inflater.needsDictionary()) break
-                } else {
-                    out.write(buffer, 0, count)
+            try {
+                inflater.setInput(input)
+                val buffer = ByteArray(8192)
+                val out = ByteArrayOutputStream()
+                while (!inflater.finished()) {
+                    val count = inflater.inflate(buffer)
+                    if (count == 0) {
+                        if (inflater.needsInput() || inflater.needsDictionary()) break
+                    } else {
+                        // Reject decompression bombs before growing the heap.
+                        if (out.size() + count > maxOutputBytes) return null
+                        out.write(buffer, 0, count)
+                    }
                 }
+                out.toByteArray()
+            } finally {
+                inflater.end()
             }
-            inflater.end()
-            out.toByteArray()
         }.getOrNull()
     }
 
@@ -445,8 +487,13 @@ object PdfMcqBankParser {
             )
         }
 
-        val responseText = withTimeout(45_000L) {
-            model.generateContent(prompt).text.orEmpty()
+        val responseText = try {
+            withTimeout(45_000L) {
+                model.generateContent(prompt).text.orEmpty()
+            }
+        } finally {
+            // Release the rendered page bitmaps (up to 8 × ~7.8 MB) immediately.
+            pageBitmaps.forEach { bmp -> runCatching { bmp.recycle() } }
         }
         val jsonStart = responseText.indexOf('[')
         val jsonEnd = responseText.lastIndexOf(']')

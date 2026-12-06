@@ -62,7 +62,7 @@ object ChatGptBulkMcqFileParser {
                     }
                     val ansRaw = obj.optString(
                         "answer",
-                        obj.optString("correctIndex", obj.optString("correctOptionIndex", "A"))
+                        obj.optString("correctIndex", obj.optString("correctOptionIndex", ""))
                     ).trim()
                     val correctIdx = parseAnswerLetterOrIndex(ansRaw, opts)
                     if (qText.isNotBlank() && opts.size >= 4 && correctIdx in 0..3) {
@@ -227,6 +227,7 @@ object ChatGptBulkMcqFileParser {
             if (num in 1..4) return num - 1
         }
         val textIdx = opts.indexOfFirst { it.equals(clean, ignoreCase = true) }
-        return if (textIdx in 0..3) textIdx else 0
+        // Fail closed: an unparseable answer must never silently become option A.
+        return if (textIdx in 0..3) textIdx else -1
     }
 }

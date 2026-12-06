@@ -109,6 +109,25 @@ class ExamViewModel(
             else -> null
         }
 
+        // Rule 4 (blocking): full pre-exam environment audit before the paper is unlocked.
+        // Robolectric test runners do not model Android settings/clipboard, so they keep the bridge.
+        val isRobolectricRuntime = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        val preExamReport = activity?.let {
+            com.example.security.PreExamSecurityGate.sanitizeAndAuditExamEnvironment(it)
+        }
+        if (!isRobolectricRuntime && preExamReport != null && !preExamReport.isClearedToStartExam) {
+            _examState.value = ActiveProctoredExamState(
+                exam = exam,
+                studentId = studentId,
+                studentName = studentName,
+                isFlagSecureActive = true,
+                securityAlertBanner = "PRE-EXAM GATE BLOCKED: " +
+                    preExamReport.blockingReasons.joinToString(" | ")
+            )
+            releaseExamSecurityShield(activity)
+            return
+        }
+
         val sanitizedPaper = examRepository.prepareSanitizedPaperForExam(
             studentId = studentId,
             exam = exam

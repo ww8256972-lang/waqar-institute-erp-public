@@ -115,8 +115,22 @@ private object SealedAnswerKeyVault {
     private fun sessionKey(examId: String, studentId: String): String =
         "${examId.ifBlank { "exm_default" }}|${studentId.ifBlank { "stu_default" }}"
 
-    private fun resolvePepperString(): String =
-        BuildConfig.EXAM_ANSWER_HMAC_PEPPER.trim().ifBlank { FALLBACK_PEPPER }
+    /**
+     * Release builds without a provisioned pepper use a per-process CSPRNG pepper instead of the
+     * public constant. The sealed vault is in-memory and single-session, so a per-process value is
+     * sufficient there; the paper watermark becomes session-specific metadata. Debug/Robolectric
+     * keep the deterministic constant for reproducible tests.
+     */
+    private val ephemeralReleasePepper: String by lazy {
+        ByteArray(32).also { rng.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun resolvePepperString(): String {
+        val configured = BuildConfig.EXAM_ANSWER_HMAC_PEPPER.trim()
+        if (configured.isNotBlank()) return configured
+        val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        return if (isRobolectric || BuildConfig.DEBUG) FALLBACK_PEPPER else ephemeralReleasePepper
+    }
 
     private fun computeAnswerHmacTag(
         examId: String,

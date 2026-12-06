@@ -56,7 +56,17 @@ object QuestionBank {
             if (matching.size >= targetCount) matching else fullQuestionPool
         }
 
-        val combinedSeed = "$studentId|$examId|$sessionSalt".hashCode().toLong() xor (sessionSalt shl 16)
+        // SHA-256 seed over the student/exam/session tuple: collision-resistant and not the
+        // JVM-dependent String.hashCode() used previously.
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(
+                "${studentId.trim().lowercase()}|${examId.trim().lowercase()}|$sessionSalt"
+                    .toByteArray(Charsets.UTF_8)
+            )
+        var combinedSeed = 0L
+        for (b in 0 until 8) {
+            combinedSeed = (combinedSeed shl 8) or (digest[b].toLong() and 0xFFL)
+        }
         val rng = Random(combinedSeed)
 
         // 1. Copy pool to mutable array for in-place O(n) Fisher-Yates shuffle

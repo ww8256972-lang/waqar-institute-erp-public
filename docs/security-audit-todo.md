@@ -993,6 +993,79 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally. Runtime/build verificatio
 - Slash commands: none.
 - Mutation testing tooling: not run; cosine/NaN/liveness/challenge/step-up/gate guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 11 OF 30 (2026-12-06): Exams, CBT, anti-cheat, proctoring, kiosk, tamper-proof clock & answer-key vault
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `e3a2f35`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P11-1 | `app/src/main/java/com/example/exam/ExamRepository.kt:118-133` | **Phase 1 M2:** release builds fell back to the publicly committed `FALLBACK_PEPPER` when no pepper was provisioned. | Release uses a per-process CSPRNG pepper; debug/Robolectric keep the deterministic constant for tests. |
+| P11-2 | `app/src/main/java/com/example/exam/PdfMcqBankParser.kt:47-49,57-69,144-160` | Uploaded documents were read fully into memory with no input cap. | 25 MB bounded read; oversized/unreadable files return an explicit warning result. |
+| P11-3 | `PdfMcqBankParser.kt:191-199,216-242` | **Zlib/PDF bomb:** `inflateZlibSafe` had no decompressed-size cap, so a small stream could exhaust the heap. | 8 MB per-stream and 24 MB total decoded budgets; text accumulation also capped. |
+| P11-4 | `PdfMcqBankParser.kt:450-500` | Up to 8 rendered page bitmaps (~62 MB) were never recycled after the vision call. | Bitmaps recycled in `finally`. |
+| P11-5 | `app/src/main/java/com/waqar/institute/exam/ChatGptBulkMcqFileParser.kt:63-67,229-231` | An unparseable/missing answer silently became option A (`0`). | `parseAnswerLetterOrIndex` returns `-1`; all three callers already require `0..3`, so such questions are dropped instead of mis-keyed. |
+| P11-6 | `app/src/main/java/com/example/exam/ExamViewModel.kt:112-129` | `PreExamSecurityGate` (root/hook, emulator, ADB, developer options, VPN, external display, accessibility, Bluetooth earpiece, clipboard) was **never wired** into the exam start; only a non-blocking root banner existed. | Gate runs before the paper is unlocked and blocks on real devices; Robolectric keeps its bridge. |
+| P11-7 | `app/src/main/java/com/example/exam/QuestionBank.kt:59-70` | Shuffle seed used JVM `String.hashCode()` (predictable and collision-prone across students). | SHA-256 seed over student/exam/session (option remapping unchanged). |
+
+## Verified real (no change)
+
+- `ExamRepository`: `SanitizedExamQuestion` never carries `correctOptionIndex`/`explanation`; sealed answer keys live only in an ephemeral in-memory vault and are scrubbed; `safeAnswerCachePrefs` is Keystore-backed (null only under Robolectric); `startAuthoritativeExamSession` fails closed on real devices (no local authoritative fallback); request/response fields match `startExamSession`/`gradeExamSubmission`; locally graded results are never saved (`gradedByRemoteServer` required).
+- `ExamViewModel`: `FLAG_SECURE`, kiosk Lock Task, external-display watchdog, multi-window auto-submit, background-strike auto-submit, server-authoritative session binding, kiosk/watchdog re-arm on failed submission, full cleanup in `releaseExamSecurityShield`.
+- `StudentExamPortalViewModel`: monotonic timers, server-deadline binding, per-student shuffle wrapper.
+- `TamperProofExamClock`: monotonic anchor, encrypted persisted hard deadline, pinned time-sync client, strict 24-hour parsing, `Date` header parsing.
+- `ActiveExamAntiCheatGuard`: during an active exam all AI prompts are blocked (the token overlap loop is effectively superseded by the final `return true`, which is maximally strict).
+- `PreExamSecurityGate`: real ADB, developer-options, VPN transport, Bluetooth audio, clipboard scrub, external display and accessibility checks (now actually wired by P11-6).
+- `ExamDisplayAndKioskShield`: real `DisplayManager` listener with unregister, Lock Task engage/release.
+- `MicroVmExamSandboxManager`: JNI symbol matches `MicroVmExamSandboxEngine.cpp` (`Phase 20` audits internals), 64 KB payload cap, honest failure result.
+- `PerStudentExamShuffleEngine`: grading maps original option indices, so shuffling cannot cause grading errors; per-process `SecureRandom` seed.
+- `AdminExamSchedulerViewModel`: real scheduling with second-level durations and answer-key vaulting.
+- `AdminPdfQuestionBankSchema`: output respects `isValidExamPaper` bounds and the 19.5 KB `questionsJson` budget; `toFirestoreDocumentMap()` (answer-bearing) is referenced only by tests, while production publishing goes through `saveExam` (paper split into staff-only `/examPapers`).
+- `QuestionBank`: Fisher-Yates + option shuffle correctly remaps `correctOptionIndex`.
+
+## Needs follow-up (not fixed in Phase 11)
+
+- **N1 (Medium):** `ExamViewModel` does not enforce a successful kiosk engage; lock-task failure is best-effort.
+- **N2 (Low):** Window focus loss only warns; it does not auto-submit at a strike limit.
+- **N3 (Medium):** `ActiveExamAntiCheatGuard.isStudentExamActive` returns true for any user while any exam is active (`|| activeExamStudentId.isNotEmpty()`), and the session is not cleared on sign-out.
+- **N4 (Medium):** `QuestionBank.fullQuestionPool` has every correct answer as option A until shuffled; any unshuffled consumer is trivially guessable.
+- **N5 (Low):** `PerStudentExamShuffleEngine` KDoc claims deterministic HMAC seeding but uses a per-process `SecureRandom` seed (paper differs after a restart; grading is unaffected).
+- **N6 (Medium):** `parseSerialMcqText` still defaults a missing answer to option A (`ExamRepository.kt` sealed grading is separate; the admin must review imported banks).
+- **N7 (Medium):** after a device reboot the monotonic anchor is lost; wall-clock rollback can extend the *client* timer (the server hard deadline and `gradeExamSubmission` remain authoritative).
+- **N8 (Low):** time sync falls back to an unpinned `HttpURLConnection` `Date` header.
+- **N9 (Info):** `ExamSubmissionSyncWorker` always returns failure by design (legacy client-graded jobs are dropped).
+- **N10 (Info):** `AdminPdfQuestionBankService` has no client-side staff authorization (Firestore rules enforce it).
+- **N11 (Info):** exam face-auth is single-frame (Phase 10 N8).
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 14 Phase 11 files read in full | PASS | 3,895 lines + cross-check sections |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `e3a2f35` |
+| No Gradle/kotlinc/NDK/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests (`PdfMcq*`, `Phase4*`, `SecurityHardening*`, `EnterpriseAudit*`) | NOT TESTED | deferred to CI; inspected contracts preserved |
+| Answer key never in sanitized UI state | PASS (static) | `SanitizedExamQuestion` has no answer fields |
+| No saved client-graded result | PASS (static) | `submitSanitizedExamResult` requires `gradedByRemoteServer` |
+| Server deadline authoritative | PASS (static) | `gradeExamSubmission` rejects late submissions |
+| PDF/zlib bomb capped | PASS after P11-2/P11-3 | 25 MB input, 8 MB/stream, 24 MB total |
+| Missing answer no longer defaults to A (bulk parser) | PASS after P11-5 | returns `-1` |
+| Missing answer default in serial parser | FAIL (documented N6) | `resolvedAnswer ... ?: 0` |
+| Pre-exam gate genuinely wired | PASS after P11-6 | `ExamViewModel.kt:112-129` |
+| JNI parity (micro-VM) | PASS (symbol name) | `MicroVmExamSandboxEngine.cpp:11` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; deadline, strike, stripping, shuffle-remap and pre-exam guards reviewed manually.
+
+
 
 
 
