@@ -1675,6 +1675,77 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 - Slash commands: none.
 - Mutation testing tooling: not run; KEM open/seal, HKDF binding, DPoP signature format and authz fail-closed guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 22 OF 30 (2026-12-06): `security-gateway` (Ktor server, all routes, attestation, Postgres SQL & PQC enclave)
+
+Static-only pass: no Gradle/kotlinc/Postgres/adb/Frida locally. Gateway builds and `GatewayPipelineTest` are deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `90bf565`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P22-1 | `security-gateway/src/main/kotlin/com/institute/gateway/Main.kt:80-107` | `StatusPages` only mapped `Denied`; any other exception (SQL error, malformed JSON body, NPE) escaped to Ktor's default handler. | Sanitized 400 for `BadRequestException` and a sanitized JSON 500 for `Throwable` (logged server-side only). |
+| P22-2 | `Main.kt:118-124,174-180` | Pre-auth rate-limit buckets were keyed by attacker-controlled values (`idToken.takeLast(24)`, `deviceId`), trivially rotated to bypass. | Enroll keys on the client address; session exchange keeps its per-device bucket and adds a per-address bucket. |
+| P22-3 | `Gate.kt:548-554` | A route declaring an OpenFGA relation but failing to resolve its object skipped authorization entirely. | Denies (`403`) when the object is unresolved. |
+| P22-4 | `Gate.kt:345-357` | `InMemoryGatewayRateLimiter` kept one lock per bucket forever (unbounded memory). | Fixed 64-stripe lock array. |
+| P22-5 | `Enroll.kt:285-296,329-345` | Malformed certificate chains or attestation ASN.1 threw unchecked exceptions (500). | Mapped to `Denied(400)` / `Denied(403)`. |
+
+## Verified real (no change)
+
+- `Main.kt`: `/health` exposes only status/enforce (no secrets, DB URLs or stack traces); Admin routes (`device revoke`, `device-reset`) require OpenFGA `admin` on `institute:main` plus `STRONG` tier, hardware attestation and forced enforcement; fee edit/sealed require `STRONG` + `can_edit`; attendance requires `DEVICE` + `can_mark_attendance` + hardware; notes require `BASIC` + `can_view_content`; `/v1/authz/check` is gated before delegating to OpenFGA.
+- `Gate.kt`: HS256 with a mandatory ≥32-byte secret (shorter secrets are SHA-256 hashed), constant-time MAC verification, issuer/`exp`/`iat`/lifetime bounds; Firebase JWKS issuer/audience/expiry; RFC 9449 DPoP verifier (typ/alg, EC jwk without private material, thumbprint vs `cnf.jkt`, signature, `htm`/`htu`, ±120 s `iat`, atomic `jti` replay, constant-time `ath`); Postgres replay store uses `INSERT … ON CONFLICT DO NOTHING`; Postgres rate limiter is a `FOR UPDATE` transaction with parameterized SQL; gate fails closed on `Denied`, and shadow mode exists only when `ENFORCE=false` (default enforced, WOULD_DENY audited).
+- `Enroll.kt`: single-use atomic challenge consumption; real X.509 chain signature + self-signed root checks; Google attestation root SPKI pin; TEE/StrongBox security levels; challenge equality; `verifiedBootState == VERIFIED` and device locked; `attestationApplicationId` package + release-cert SHA-256 allowlist; DPoP JWK↔leaf key binding; every JDBC call is a parameterized `PreparedStatement` inside `.use`.
+- `IntegrityVerifier.kt`: strict package, signing-cert allowlist, device-recognition verdict, request-hash and freshness checks, revocation; direct-APK mode never bypasses cert/package/device checks; `fallbackDeviceBaseline` caps at `BASIC`; `STRONG` requires hardware attestation.
+- `EnclaveClient.kt`: `PqcEnvelopeService` performs real AAD parsing/context match, ±600 s window, nonce replay rejection, `kid` rotation lookup and `HybridKem.open`; `verifyFace` fails closed (`match=false`) on HTTP errors or exceptions.
+- `FgaClient.kt`: strict fail-closed `false` on any OpenFGA/network error or blank store/model; relation and object names match `authz/model.fga`.
+- `001_security_db.sql`: primary keys, `pubkey_jkt` uniqueness, `replay_nonces` PK, JSONB/INET column types, indexes, and no plaintext password columns.
+- `KeyTool.kt`: real CSPRNG `HybridKem.generateRecipient`; no hardcoded keys; private key written to a local file with an explicit shred instruction.
+- `settings.gradle.kts` / `build.gradle.kts`: `shared-crypto` and `tools` source dirs wired, pinned dependencies, no secrets.
+
+## Needs follow-up (not fixed in Phase 22)
+
+- **N1 (Medium):** shadow mode (`ENFORCE=false`) intentionally lets WOULD_DENY requests through (audited); `ENFORCE` defaults to true.
+- **N2 (Low):** `RiskEngine.lastIpByUser` is unbounded.
+- **N3 (Low):** without a DB, `InMemoryChallengeStore`/`InMemoryDeviceRepository` lose state on restart (development mode).
+- **N4 (Low):** `/v1/authz/check` accepts arbitrary relation/object from an authenticated client (OpenFGA is the decider).
+- **N5 (Low):** the leaf curve is not explicitly checked to be P-256 (`ECPoint` equality compares coordinates only).
+- **N6 (Info):** `EnclaveClient.verifyFace` trusts the enclave's match/score - the enclave is the trust boundary and no local cosine math exists here.
+- **N7 (Info):** `replay_nonces` needs the scheduled cleanup noted in the SQL.
+- **N8 (Info):** a missing `JWT_SIGNING_SECRET` produces a random per-process secret (no insecure default; tokens don't survive restart).
+- **N9 (Low):** rate-limit rows are not pruned.
+- **N10 (Info):** `GatewayPipelineTest` execution is deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 11 in-scope files read in full | PASS | 2,736 lines including cross-check test and FGA model |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `90bf565` |
+| No Gradle/kotlinc/Postgres/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin/SQL compile | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| `GatewayPipelineTest` | NOT TESTED | deferred to CI; contracts inspected (Policy positional calls, Deps defaults, limiter math) |
+| SQL injection | PASS (static) | every JDBC call is `PreparedStatement` |
+| Connection/statement/result-set closing | PASS (static) | `.use` everywhere |
+| Admin route authorization | PASS (static) | FGA `admin` + STRONG + attestation |
+| Attestation fail-closed | PASS (static) | chain/root/challenge/boot/locked/pkg/cert |
+| Integrity tier cannot be promoted from a failed verdict | PASS (static) | `tierFor`/`fallbackDeviceBaseline` |
+| PQC open real and bound | PASS (static) | AAD + nonce + `HybridKem.open` |
+| OpenFGA fail-closed | PASS (static) | catch → false |
+| Health leaks no secrets | PASS (static) | status/enforce only |
+| Error responses sanitized | PASS after P22-1 | no stack traces |
+| Rate-limit keys not spoofable | PASS after P22-2 | client address buckets |
+| Unresolved authz object fails closed | PASS after P22-3 | explicit deny |
+| Concurrent limiter safety | PASS after P22-4 | fixed stripes |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; tier policy, FGA check, attestation, replay nonce and rate-limiter guards reviewed manually.
+
+
 
 
 

@@ -344,12 +344,17 @@ class InMemoryGatewayRateLimiter(
 ) : GatewayRateLimiter {
     private data class Bucket(val count: Int, val windowStartMs: Long, val blockedUntilMs: Long)
     private val buckets = ConcurrentHashMap<String, Bucket>()
-    private val locks = ConcurrentHashMap<String, Any>()
+
+    // Fixed lock striping: bounded memory and a lock is never discarded while held.
+    private val lockStripes = Array(64) { Any() }
+
+    private fun lockFor(bucketKey: String): Any =
+        lockStripes[(bucketKey.hashCode() and 0x7FFFFFFF) % lockStripes.size]
 
     override fun checkAndConsume(bucketKey: String, nowMs: Long): GatewayRateLimitStatus {
         val now = if (nowMs > 0L) nowMs else clockMs()
         val effectiveMax = if (bucketKey.startsWith("session_exchange:")) 5 else maxRequestsPerWindow
-        val lock = locks.computeIfAbsent(bucketKey) { Any() }
+        val lock = lockFor(bucketKey)
         return synchronized(lock) {
             val current = buckets[bucketKey]
             if (current != null && now < current.blockedUntilMs) {
@@ -540,8 +545,10 @@ suspend fun ApplicationCall.gate(d: Deps, p: Policy): Principal {
 
         val riskSignals = d.risk.assess(claims.sub, device, ip)
 
-        if (p.relation != null && targetObj != null) {
-            if (!d.fga.check("user:${claims.sub}", p.relation, targetObj)) {
+        if (p.relation != null) {
+            // FAIL CLOSED: a route that declares a relation must resolve its target object.
+            val resolvedObject = targetObj ?: throw Denied(403, "authorization object unresolved")
+            if (!d.fga.check("user:${claims.sub}", p.relation, resolvedObject)) {
                 throw Denied(403, "no permission")
             }
         }

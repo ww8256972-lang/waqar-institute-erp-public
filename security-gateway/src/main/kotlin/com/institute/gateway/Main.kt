@@ -11,10 +11,13 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
+import io.ktor.server.application.log
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.origin
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receive
@@ -88,6 +91,19 @@ fun Application.securityGatewayModule(deps: Deps) {
                 ErrorResponse(error = cause.msg, status = cause.status),
             )
         }
+        exception<BadRequestException> { call, _ ->
+            call.response.header("Cache-Control", "no-store")
+            call.respond(HttpStatusCode.BadRequest, ErrorResponse(error = "invalid request", status = 400))
+        }
+        exception<Throwable> { call, cause ->
+            // Never leak stack traces or internal paths to clients.
+            call.application.log.error("Unhandled gateway error", cause)
+            call.response.header("Cache-Control", "no-store")
+            call.respond(
+                HttpStatusCode.InternalServerError,
+                ErrorResponse(error = "internal server error", status = 500),
+            )
+        }
     }
 
     routing {
@@ -101,7 +117,8 @@ fun Application.securityGatewayModule(deps: Deps) {
 
         post("/v1/device/enroll") {
             val req = call.receive<EnrollRequest>()
-            deps.rateLimiter.checkAndConsume("enroll:${req.idToken.takeLast(24)}")
+            // Key by client address: the idToken is attacker-controlled before verification.
+            deps.rateLimiter.checkAndConsume("enroll:${call.request.origin.remoteHost}")
             if (!deps.challenges.consume(req.nonce)) {
                 throw Denied(401, "invalid or expired challenge nonce")
             }
@@ -157,6 +174,8 @@ fun Application.securityGatewayModule(deps: Deps) {
         post("/v1/session/exchange") {
             val req = call.receive<SessionExchangeRequest>()
             deps.rateLimiter.checkAndConsume("session_exchange:${req.deviceId}")
+            // Second bucket per client address: deviceId is unverified and could be rotated to evade the limit.
+            deps.rateLimiter.checkAndConsume("session_exchange_ip:${call.request.origin.remoteHost}")
             val userId = deps.upstreamAuth.verifyUserId(req.idToken)
             val device = deps.devices.find(req.deviceId) ?: throw Denied(401, "unknown device")
             if (device.userId != userId) throw Denied(403, "device owner mismatch")

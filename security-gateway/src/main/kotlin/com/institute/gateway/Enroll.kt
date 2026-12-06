@@ -283,9 +283,16 @@ object AttestationVerifier {
         if (certChainBase64.isEmpty()) throw Denied(400, "empty certificate chain")
 
         val cf = CertificateFactory.getInstance("X.509")
-        val certs = certChainBase64.map { b64 ->
-            val der = runCatching { Base64.getDecoder().decode(b64) }.getOrElse { throw Denied(400, "bad cert base64") }
-            cf.generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+        val certs = try {
+            certChainBase64.map { b64 ->
+                val der = runCatching { Base64.getDecoder().decode(b64) }
+                    .getOrElse { throw Denied(400, "bad cert base64") }
+                cf.generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+            }
+        } catch (denied: Denied) {
+            throw denied
+        } catch (_: Throwable) {
+            throw Denied(400, "invalid certificate chain encoding")
         }
 
         // Verify signature chain from leaf up to root. Forged/invalid chain -> reject.
@@ -319,17 +326,27 @@ object AttestationVerifier {
         val extBytes = leaf.getExtensionValue(ANDROID_KEY_ATTESTATION_OID)
             ?: throw Denied(403, "missing Android key attestation extension")
 
-        val octets = ASN1InputStream(extBytes).use { (it.readObject() as ASN1OctetString).octets }
-        val keyDesc = ASN1InputStream(octets).use { it.readObject() as ASN1Sequence }
+        val octets = runCatching {
+            ASN1InputStream(extBytes).use { (it.readObject() as ASN1OctetString).octets }
+        }.getOrElse { throw Denied(403, "malformed attestation extension") }
+        val keyDesc = runCatching {
+            ASN1InputStream(octets).use { it.readObject() as ASN1Sequence }
+        }.getOrElse { throw Denied(403, "malformed attestation extension") }
         if (keyDesc.size() < 8) throw Denied(403, "malformed KeyDescription")
 
         // attestationSecurityLevel: 1=TEE, 2=StrongBox. Require hardware rootedness for this path.
-        val attSecLevel = (keyDesc.getObjectAt(1) as ASN1Enumerated).value.toInt()
+        val attSecLevel = runCatching {
+            (keyDesc.getObjectAt(1) as ASN1Enumerated).value.toInt()
+        }.getOrElse { throw Denied(403, "malformed attestationSecurityLevel") }
         if (attSecLevel != 1 && attSecLevel != 2) throw Denied(403, "hardware attestation required")
-        val keymasterSecurityLevel = (keyDesc.getObjectAt(3) as ASN1Enumerated).value.toInt()
+        val keymasterSecurityLevel = runCatching {
+            (keyDesc.getObjectAt(3) as ASN1Enumerated).value.toInt()
+        }.getOrElse { throw Denied(403, "malformed keymasterSecurityLevel") }
         if (keymasterSecurityLevel != 1 && keymasterSecurityLevel != 2) throw Denied(403, "hardware keymaster required")
 
-        val challenge = (keyDesc.getObjectAt(4) as ASN1OctetString).octets
+        val challenge = runCatching {
+            (keyDesc.getObjectAt(4) as ASN1OctetString).octets
+        }.getOrElse { throw Denied(403, "malformed attestationChallenge") }
         if (!challenge.contentEquals(expectedChallenge)) {
             throw Denied(403, "attestationChallenge mismatch")
         }
