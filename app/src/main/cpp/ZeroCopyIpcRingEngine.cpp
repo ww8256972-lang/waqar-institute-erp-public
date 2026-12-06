@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include <sys/mman.h>
 
 #ifndef MADV_DONTDUMP
@@ -35,7 +36,8 @@ SharedZeroCopyRingBuffer* getOrMapZeroCopyRing() noexcept {
     );
     if (mapped == MAP_FAILED) return nullptr;
     (void)madvise(mapped, sizeof(SharedZeroCopyRingBuffer), MADV_DONTDUMP);
-    auto* candidate = reinterpret_cast<SharedZeroCopyRingBuffer*>(mapped);
+    // Start the object lifetime in the mapped storage (value-init zeroes the atomics).
+    auto* candidate = new (mapped) SharedZeroCopyRingBuffer();
     candidate->writeSeq.store(0ULL, std::memory_order_relaxed);
     candidate->readSeq.store(0ULL, std::memory_order_relaxed);
 

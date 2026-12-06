@@ -1548,6 +1548,66 @@ Static-only pass: no CMake/NDK/clang++/adb/Frida locally. Native builds and adve
 - Slash commands: none.
 - Mutation testing tooling: not run; anti-Frida, TracerPid, CRC32, RWX-patch and JNI guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 20 OF 30 (2026-12-06): Native C++20 engine (Part 2: polymorphic, OLLVM, VM bytecode, FaceNet cosine, zero-copy IPC, micro-VM & 4 adversarial tests)
+
+Static-only pass: no CMake/NDK/clang++/adb/Frida locally. Native builds and adversarial tests are deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `d0ef4f3`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P20-1 | `app/src/main/cpp/VmBytecodeInterpreter.cpp:305-336` | **JNI ABI mismatch (critical):** Kotlin declares `executeVirtualizedCheck(ByteArray, Long): Boolean`, but the native wrapper took `(JNIEnv, jobject, jbyteArray, jbyteArray expectedMac32, jlong)`. The JVM passed the `jlong` where native expected a `jbyteArray`, so `GetArrayLength` ran on a non-pointer (crash/UB) whenever `verifyCriticalPayloadInVm` ran with the native library loaded. | Wrapper now matches the Kotlin signature exactly; `execute()` performs the VM's own integrity verification and `executeVerified()` stays available to the test harness. |
+| P20-2 | `app/src/main/cpp/ZeroCopyIpcRingEngine.cpp:4,38-41` | Atomics were used in raw `mmap` storage without starting the object lifetime (pedantic UB). | Placement-new constructs `SharedZeroCopyRingBuffer` (value-initializing the atomics) before use. |
+| P20-3 | `app/src/main/cpp/native-security.cpp:938-979` + `tests/native_security_adversarial_test.cpp:173-197` | The certificate-pin hex normalization/comparison was inline, and its adversarial test asserted nothing (tautological). | Extracted `normalizeHexLower`/`constantTimeHexEquals` (identical behavior, branchless XOR diff) and replaced the no-op test with real match/tamper/empty/length checks. |
+
+## Verified real (no change)
+
+- `PolymorphicShieldEngine.cpp`: unsigned shifts/rotations within width, volatile scrub + signal fence, `GetByteArrayElements` null-checked and released on every path, 1 MB input cap.
+- `OllvmControlFlowEngine.cpp`: MBA identities on unsigned types (wrap-around is defined), bounded flattened dispatcher, `GetStringUTFChars` released, 1 MB cap.
+- `VmBytecodeInterpreter.cpp`: real SHA-256/HMAC-SHA256, operand-stack/pc/max-step bounds, no division opcode, constant-time 32-byte compare, volatile zeroization, `GetByteArrayRegion` with exception clearing.
+- `MobileFaceNetCosineMatcher.cpp`: `GetFloatArrayRegion`, length validation, per-element `isfinite`, zero-norm and NaN/Inf guards returning `0.0f`, cosine clamped to [-1,1], volatile float zeroization.
+- `ZeroCopyIpcRingEngine.cpp`: `MAP_FAILED` checked (not `nullptr`), slot index bounded, 255-byte copy cap, memset before/after, exception-safe, atomic sequence.
+- `MicroVmExamSandboxEngine.cpp`: real `prctl`/`setrlimit` with post-verification; returns false when any step fails.
+- All 4 adversarial tests: real cases (identity/zero/orthogonal/opposite/NaN/truncated/null cosine; oversized/empty/garbage/re-execution/`executeVerified` tamper VM cases; mmap identity and slot bounds; SHA-256 KAT, maps tokens, clean-host scans, checksum mutation, RASP clean, APK fail-closed, null-env JNI, 64 KB micro-chunk parity).
+
+## Needs follow-up (not fixed in Phase 20)
+
+- **N1 (Medium):** the IPC ring is in-process only (`MAP_ANONYMOUS`) and has no consumer (`readSeq` is never used); it is a producer-side buffer, not real IPC.
+- **N2 (Medium):** `CustomStackVm.execute` verifies its accumulator against a reference derived from the same key and payload (self-consistency, not external authenticity); the `executeVerified` HMAC key is derivable from the caller-supplied `rollingSeed`, so it is not an independent trust anchor (documented in-source).
+- **N3 (Low):** instruction-pointer/DBI timing checks are heuristics with possible false positives under CPU load.
+- **N4 (Low):** `MicroVmExamSandboxEngine` applies process-wide `PR_SET_DUMPABLE`/`RLIMIT_CORE` (no per-thread isolation).
+- **N5 (Info):** the ring object is never destroyed (trivial destructor, process lifetime).
+- **N6 (Info):** native builds and the adversarial test binaries are deferred to Phases 28–30.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 10 in-scope files read in full | PASS | 1,375 lines (6 engines 785 + 4 tests 590) |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `d0ef4f3` |
+| No cmake/ndk-build/clang++/gradle/adb/frida | PASS | reads, greps, `git`, Python brace check only |
+| C++ compile / linking | NOT TESTED | deferred to Phases 28–30 |
+| Adversarial test execution | NOT TESTED | deferred to CI |
+| Brace/paren/bracket balance (static) | PASS | Python scan on all 4 modified files |
+| JNI signature parity | PASS after P20-1 | Kotlin `(ByteArray, Long)Z` vs native wrapper |
+| Get/Release pairing + null checks | PASS (static) | manual trace |
+| VM stack/pc/step bounds | PASS (static) | `sp >= stack.size()`, `pc >= bytecode.size()`, `maxSteps` |
+| NaN / zero-norm cosine guards | PASS (static) | `isfinite`, `denom < 1e-12`, clamp |
+| `MAP_FAILED` (not `nullptr`) | PASS (static) | mmap check |
+| Frame size cap / slot bounds | PASS (static) | 255-byte copy, `seq % 64` |
+| Object lifetime of mapped atomics | PASS after P20-2 | placement-new |
+| No tautological assertion in the modified test | PASS after P20-3 | real CHECKs |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; VM step/stack bounds, cosine guards, mmap failure, and constant-time compare reviewed manually.
+
+
 
 
 

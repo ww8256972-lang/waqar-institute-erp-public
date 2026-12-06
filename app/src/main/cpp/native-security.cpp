@@ -935,43 +935,43 @@ static jint JNICALL native_scanFridaAndHooks(JNIEnv* /* env */, jobject /* thiz 
     return static_cast<jint>(flags);
 }
 
+std::string normalizeHexLower(const char* raw) noexcept {
+    std::string out;
+    if (raw == nullptr) return out;
+    out.reserve(64);
+    for (size_t i = 0; raw[i] != '\0'; ++i) {
+        char c = raw[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+// Branchless comparison: equal length, non-empty, accumulated XOR diff.
+bool constantTimeHexEquals(const std::string& a, const std::string& b) noexcept {
+    if (a.empty() || a.size() != b.size()) return false;
+    uint8_t diff = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        diff |= static_cast<uint8_t>(
+            static_cast<uint8_t>(a[i]) ^ static_cast<uint8_t>(b[i])
+        );
+    }
+    return diff == 0;
+}
+
 static jboolean JNICALL native_verifyReleaseSigningCertPin(JNIEnv* env, jobject /* thiz */, jstring runtimeCertHexStr) {
     if (env == nullptr || runtimeCertHexStr == nullptr) return JNI_FALSE;
     const char* rawHex = env->GetStringUTFChars(runtimeCertHexStr, nullptr);
     if (rawHex == nullptr) return JNI_FALSE;
 
-    std::string normActual;
-    normActual.reserve(64);
-    for (size_t i = 0; rawHex[i] != '\0'; ++i) {
-        char c = rawHex[i];
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-            normActual.push_back(c);
-        }
-    }
+    const std::string normActual = normalizeHexLower(rawHex);
     env->ReleaseStringUTFChars(runtimeCertHexStr, rawHex);
 
-    std::string normExpected;
-    normExpected.reserve(64);
-    const char* expected = WCI_EXPECTED_CERT_SHA256;
-    if (expected != nullptr) {
-        for (size_t i = 0; expected[i] != '\0'; ++i) {
-            char c = expected[i];
-            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-                normExpected.push_back(c);
-            }
-        }
-    }
-
-    bool match = false;
-    if (normActual.size() == 64 && normExpected.size() == 64) {
-        uint8_t diff = 0;
-        for (size_t i = 0; i < 64; ++i) {
-            diff |= static_cast<uint8_t>(normActual[i] ^ normExpected[i]);
-        }
-        match = (diff == 0);
-    }
+    const std::string normExpected = normalizeHexLower(WCI_EXPECTED_CERT_SHA256);
+    const bool match = normActual.size() == 64 && normExpected.size() == 64 &&
+        constantTimeHexEquals(normActual, normExpected);
     if (!match) {
         g_tamperDetected.store(true, std::memory_order_release);
     }

@@ -171,19 +171,30 @@ void testFailClosedJniEntryPoints() {
 }
 
 /*********************************************************************************************
- * TEST 8 — DPoP-style constant-time compare helpers (exercised via native_* paths)
+ * TEST 8 — constant-time hex normalization/comparison used by the certificate pin check
  ********************************************************************************************/
 void testConstantTimeCompare() {
-    printf("\n--- constant-time comparison ---\n");
-    // Exercised through constantTimeHexEquals in functions/index.js; here verify the native
-    // hex-compare path used by cert pin via the same algorithm on a sample.
-    std::string pin = "2a92dc2ca40d67a8edbe6740e3ddcd288a0f7c3e5b7a62e0133a2ce986f111d5";
-    // Reuse the JNI-side logic by calling native_verifyReleaseSigningCertPin with nullptr env and
-    // a matching/non-matching hex string. env unused in that function; safe with nullptr.
-    jstring dummy = nullptr;
-    // (native_verifyReleaseSigningCertPin needs JNIString; skip direct call — logic covered by JS tests.)
-    (void)pin;
-    std::printf("  (constant-time compare covered by Node.js adversarial suite)\n");
+    printf("\n--- constant-time hex comparison ---\n");
+    const char* pin = WCI_EXPECTED_CERT_SHA256;
+    const std::string expected = normalizeHexLower(pin);
+    CHECK(expected.size() == 64);
+    CHECK(constantTimeHexEquals(expected, normalizeHexLower(pin)));
+
+    // Formatting (colons) and letter case are normalized before comparison.
+    std::string spaced;
+    for (size_t i = 0; i < expected.size(); ++i) {
+        if (i > 0 && i % 8 == 0) spaced.push_back(':');
+        const char c = expected[i];
+        spaced.push_back((i % 2 == 0) ? static_cast<char>(c - 'a' + 'A') : c);
+    }
+    CHECK(constantTimeHexEquals(expected, normalizeHexLower(spaced.c_str())));
+
+    // One-nibble change, empty inputs and length mismatch must all fail.
+    std::string tampered = expected;
+    tampered[5] = (tampered[5] == '0') ? '1' : '0';
+    CHECK(!constantTimeHexEquals(expected, tampered));
+    CHECK(!constantTimeHexEquals(std::string(""), std::string("")));
+    CHECK(!constantTimeHexEquals(std::string("abcd"), std::string("abcde")));
 }
 
 /*********************************************************************************************
