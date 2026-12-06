@@ -11,7 +11,6 @@ import android.view.WindowManager
 import com.example.BuildConfig
 import com.example.security.HardwareKeystoreVault
 import com.example.security.PreExamSecurityGate
-import com.waqar.institute.biometric.FaceLivenessManager
 import com.waqar.institute.biometric.TeacherGpsGeofenceVerifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -207,10 +206,13 @@ object ZeroHangSecurityGovernor {
             PreExamSecurityGate.sanitizeAndAuditExamEnvironment(appCtx).isClearedToStartExam
         } == true
 
-        // Face liveness (real evaluator; empty series fails closed, no fabricated frames)
+        // Face liveness: real screen/print spoof analysis when a live frame is supplied;
+        // fails closed when no frame is available (no fabricated frames).
         results["faceLiveness"] = runBoundedSecurityCheck(TIER2_CHECK_TIMEOUT_MS) {
-            val verdict = FaceLivenessManager.evaluateFrameTelemetrySeries(emptyList(), null)
-            verdict is FaceLivenessManager.LivenessSequenceVerdict.Passed
+            val frame = bitmap ?: return@runBoundedSecurityCheck false
+            com.waqar.institute.biometric.BiometricScreenSpoofDetector
+                .analyzeFrameForScreenOrPrintSpoof(frame, appCtx)
+                .isGenuinePhysicalFace
         } == true
 
         // Teacher GPS geofence (real location; null/missing permission fails closed)

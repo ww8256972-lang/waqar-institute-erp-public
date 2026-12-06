@@ -1274,6 +1274,81 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 - Slash commands: none.
 - Mutation testing tooling: not run; sandbox, timeout, CSV, FileProvider, PDF and WebView guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 16 OF 30 (2026-12-06): App RASP, anti-hook, overlay/window shields, attestation, Ed25519, hardware DPoP & native bridges
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `f3a2653`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P16-1 | `app/src/main/java/com/waqar/institute/security/NativeSecurityBridge.kt:200-210` | `expectedTalsecBase64CertHash` silently returned a hardcoded certificate hash when the pin was blank/malformed, defeating the fail-secure RASP path in `RaspAndRootShieldManager`. | Returns `""`; the RASP manager then records `RaspInitState.FAILED` (fail secure). |
+| P16-2 | `app/src/main/java/com/example/security/EnterpriseSecuritySuite.kt:995-1011` (`StringShield.unshieldToChars`) | Created an immutable plaintext `String` in the heap, defeating the char-array scrubbing design. | UTF-8 decoded via `CharsetDecoder` into a `CharArray`; intermediate buffers zeroed. |
+| P16-3 | `app/src/main/java/com/waqar/institute/security/ZeroHangSecurityGovernor.kt:210-217` | The `faceLiveness` Tier-2 check evaluated an **empty** frame series, so it was a permanently-false placeholder. | Runs the real `BiometricScreenSpoofDetector` on a supplied bitmap and fails closed without one; unused import removed. |
+
+## Verified real (no change)
+
+- `RaspAndRootShieldManager`: real Talsec/freeRASP + RootBeer, fail-secure init state, `isOfficialDirectApkSigned` fails closed on a blank pin and uses constant-time certificate comparison via `SignedDirectApkUpdateVerifier`.
+- `EnterpriseRaspGuard`: real native flag evaluation with a JVM fallback (RootBeer, `/proc` tracer, maps hooks, emulator markers, test-keys); `enforceStartupIntegrity` scrubs memory only on confirmed release compromise.
+- `EnterpriseRaspShield`: multi-signal gating before any destructive key wipe; native library unavailability is explicitly **not** tamper; JVM fallback performs real `/proc` checks.
+- `AntiHookManager`, `AppSelfHealingManager`, `VirtualSpaceShield`: real multi-layer checks with fail-secure defaults when native code is unavailable; no silent `return true`.
+- `PlayIntegrityEnforcer`: real standalone verdict (cert pin, hook scan, StrongBox/TEE posture, native tamper, RASP state); Play Integrity token issuance is labeled "pending server" instead of faking a verdict.
+- `ZeroTrustAttestationEngine`: real Keystore EC P-256 with attestation challenge, StrongBox → TEE → software fallback with an honest `hardwareBacked` flag and real ECDSA sign/verify.
+- `WindowSecureManager` + both `SecureWindowController`s: unified; the portal-enforced lock prevents a media/dialog disposal from downgrading FLAG_SECURE while a portal lock is active; real FLAG_SECURE, overlay suppression and Recents screenshot disabling.
+- `AntiOverlayShield`: real obscured-touch flags, `setHideOverlayWindows` (API 31+), secondary display detection and accessibility inspection.
+- `RecentAppsBlurController`: real lifecycle veil, FLAG_SECURE attach and Recents screenshot disable.
+- `BytecodeMutator`, `BinaryVirtualizationBridge`, `ZeroCopyIpcRingManager`: honest native-unavailable behavior (fail closed / explicit `-1`), real JVM transform fallbacks where documented.
+- `Ed25519DocumentSigner`: real BouncyCastle Ed25519 sign/verify, seed in Keystore-backed encrypted prefs (never plaintext on disk), fail-closed on malformed signatures.
+- `HardwareDpopRequestSigner`: real Keystore EC P-256 (StrongBox → TEE → JVM test fallback), claims `jti/iat/htm/htu/ath/deviceFp`, and DER ECDSA which is exactly what the Node `verifyDpopProof` accepts.
+- `SequentialTokenRelayQueue`: real Mutex serialization with concurrency metrics.
+- `SkiaGpuRenderOptimizer`, `Smooth120HzOptimizer`, `ZeroHangSecurityGovernor`: real performance configuration; the bounded dispatcher and timeouts never disable Tier0/Tier1; adaptive throttling applies only to optional physical sensors.
+- **JNI parity:** all 23 `external fun` names across the scoped files exist in `app/src/main/cpp/*.cpp` (scripted check, 23/23 OK).
+
+## Needs follow-up (not fixed in Phase 16)
+
+- **N1 (Medium):** `com.example.security.NativeSecurityBridge.getHardwareDerivedKeyMask` throws when the HMAC key is not hardware-backed; callers must handle it.
+- **N2 (Medium):** the `AdminBiometricGateOverlay` is a pass-through (the Admin face gate is disabled by configuration) - see Phase 10 N1.
+- **N3 (Medium):** Play Integrity tokens are never verified server-side (labels honestly say pending server).
+- **N4 (Medium):** `AntiOverlayShield` reports `isOverlayShieldApplied = true` unconditionally and treats every non-TalkBack accessibility service as suspicious (false positives for legitimate accessibility users).
+- **N5 (Low):** `RecentAppsBlurController`'s KDoc claims a hardware RenderEffect blur, but it only clears one; the Compose veil and FLAG_SECURE are the real protection.
+- **N6 (Medium):** a media/dialog `DisposableEffect` disposal can clear `FLAG_SECURE` when the portal-enforced lock is not set; student portals set it, but the exam flow sets FLAG_SECURE directly.
+- **N7 (Medium):** `HardwareDpopRequestSigner` is a custom two-part proof (no RFC 9449 `dpop+jwt` header/JWK). The Node verifier expects DER ECDSA, so DER must be kept (converting to raw R||S would break the server).
+- **N8 (Medium):** Ed25519 callers without a `Context` use a per-process ephemeral seed, so those signatures are not durable or verifiable in a later process (e.g., `CertificateGeneratorViewModel`).
+- **N9 (Low):** `SequentialTokenRelayQueue.run` is not reentrant; nested use deadlocks.
+- **N10 (Low):** `Smooth120HzOptimizer` diagnostics are partly hardcoded (`coilMemoryCacheConfigured = true` even if configuration failed; `sqlCipherWalModeActive` is not actually checked).
+- **N11 (Low):** `ZeroTrustAttestationEngine` token window uses wall-clock time, and `verifyTokenSignature` accepts the cached software key (the `hardwareBacked` flag is honest).
+- **N12 (Info):** `attachFrameJankMonitor` posts a perpetual Choreographer callback (app-lifetime).
+- **N13 (Info):** Phase 16 tests are deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 23 in-scope files read in full | PASS | 3,304 lines + `EnterpriseSecuritySuite` sections |
+| JNI symbol parity | PASS | scripted 23/23 external fun names found in `app/src/main/cpp` |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `f3a2653` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests (`DirectApk*`, `EliteSecurityLayers*`, `Brahmastra*`, `Phase4*`–`Phase6*`, `SecurityHardening*`, `StartupResilience*`) | NOT TESTED | deferred to CI |
+| No silent `return true` on native failure | PASS (static) | defaults are fail-secure (`getOrDefault(false/true-as-tamper)` inspected case by case) |
+| Certificate pin constant-time + empty-pin fail-closed | PASS (static) | `MessageDigest.isEqual`; blank pin rejected |
+| Ed25519 real crypto + no plaintext key storage | PASS (static) | BouncyCastle; encrypted prefs |
+| DPoP claim/header parity with the server | PASS (static) | jti/iat/htm/htu/ath/deviceFp; DER signature matches Node verifier |
+| FLAG_SECURE cannot be accidentally cleared | PARTIAL | Portal-enforced lock prevents downgrade for portals (N6) |
+| Overlay detection real | PASS (static) | obscured flags, hide-overlay API, display listener |
+| No fake attestation verdicts | PASS (static) | Play Integrity labels pending-server; hardwareBacked flag real |
+| Low-RAM OEM safety | PASS (static) | bounded dispatcher, per-check timeouts, optional-sensor throttle only |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; RASP, hook, overlay, FLAG_SECURE, attestation and DPoP guards reviewed manually.
+
+
 
 ---
 

@@ -199,13 +199,14 @@ object NativeSecurityBridge {
      */
     fun expectedTalsecBase64CertHash(sha256Hex: String = BuildConfig.EXPECTED_RELEASE_CERT_SHA256): String {
         val clean = sha256Hex.replace(":", "").trim()
-        if (clean.length != 64) return "KpLcLKQN96jtvmfA493NKIoPfD5beiLgEzostnG8EdU="
+        // Fail secure: a missing/malformed pin must NOT silently fall back to a hardcoded hash.
+        if (clean.length != 64) return ""
         return runCatching {
             val bytes = ByteArray(32) { i ->
                 clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
             }
             Base64.encodeToString(bytes, Base64.NO_WRAP)
-        }.getOrDefault("KpLcLKQN96jtvmfA493NKIoPfD5beiLgEzostnG8EdU=")
+        }.getOrDefault("")
     }
 
     /**

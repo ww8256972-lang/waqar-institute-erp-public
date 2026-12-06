@@ -1000,7 +1000,11 @@ object StringShield {
             val k = ((keyMask xor (i * 0x1F)) and 0xFF).toByte()
             out[i] = (encodedBytes[i].toInt() xor k.toInt()).toByte()
         }
-        val chars = String(out, Charsets.UTF_8).toCharArray()
+        // Decode UTF-8 without creating an immutable plaintext String in the heap.
+        val charBuffer = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out))
+        val chars = CharArray(charBuffer.remaining())
+        charBuffer.get(chars)
+        if (charBuffer.hasArray()) Arrays.fill(charBuffer.array(), '\u0000')
         Arrays.fill(out, 0.toByte())
         MemoryScrubberLifecycleObserver.registerSensitiveChars(chars)
         return chars
