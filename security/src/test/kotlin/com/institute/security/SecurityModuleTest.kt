@@ -10,6 +10,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.KeyPairGenerator
@@ -104,5 +105,22 @@ class SecurityModuleTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun dpopDerToRaw_rejectsMalformedDer_andProduces64ByteRawSignature() {
+        // Truncated / wrong-tag DER must throw a clean IllegalArgumentException, never an OOB access.
+        assertThrows(IllegalArgumentException::class.java) {
+            DpopSigner.derToRaw(byteArrayOf(0x30, 0x06, 0x02, 0x01))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DpopSigner.derToRaw(byteArrayOf(0x31, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01))
+        }
+        // r/s carrying ASN.1 sign-padding zeros normalize to exactly 32 bytes each (64 total).
+        val r = byteArrayOf(0x00) + ByteArray(31) { 1 }
+        val s = byteArrayOf(0x00) + ByteArray(31) { 2 }
+        val der = byteArrayOf(0x30, (4 + r.size + s.size).toByte(), 0x02, r.size.toByte()) + r +
+            byteArrayOf(0x02, s.size.toByte()) + s
+        assertEquals(64, DpopSigner.derToRaw(der).size)
     }
 }

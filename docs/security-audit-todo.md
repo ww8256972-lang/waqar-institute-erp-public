@@ -2076,6 +2076,68 @@ Static-only pass: no Gradle/npm/pnpm/kotlinc/adb/Frida locally. Python cross-che
 - Slash commands: none.
 - Mutation testing tooling: not run; ProGuard keep rules and debug-vs-release dependency boundaries reviewed manually plus a scripted JNI keep cross-check.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 27 OF 30 (2026-12-06): Full test-suite real-logic audit, stale-test alignment & regression hardening (pre-CI)
+
+Static-only pass: no Gradle/emulator/vitest/tsc locally. `node --check` on the two JS test files was the only executable check. All real test execution is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `7e9eb5c`.
+
+## Test-Suite Audit & Upgrade
+
+| # | Suite | Status | Stale / tautological / break issue | Change |
+|---|---|---|---|---|
+| 1 | `firestore.test.js` | **FIXED** | Tests 2 and 11 still expected the pre-hardening behavior (`linkedEntityId` on self-create, unverified `waqar@` Admin bootstrap) | Test 2 now asserts the linked self-create is DENIED and the unlinked one succeeds; test 11 asserts unverified `waqar@` writes are DENIED and provisions via a verified Admin. `node --check` OK. |
+| 2 | `functions/test/security_adversarial.test.js` | **ENHANCED** | Missing regression coverage for Phase 6 fixes | +3 tests: `stripCorrectOptionIndex` also strips `explanation`/answer aliases; `validateDpopClaims` rejects a cross-host `htu` and accepts the real host; `verifyAttendanceQrPayload` rejects a wrong signing key and a future window. `node --check` OK. |
+| 3 | `app/src/test/java/**` (~35 Kotlin files) | **VERIFIED REAL** | No `assertTrue(true)`-style tautologies and no compile-time breaks against APIs changed in Phases 1–25 | Static scan + targeted API-reference grep (`Rfc6238`, `Tally`, `Brahmastra`, `OpenAiSse`, `Remediation`). `TallyAccountingEngineTest` ENHANCED with same-ledger rejection, ceiling rejection and exact/bounded rupee parsing. |
+| 4 | `app/src/androidTest/java/**` (2 files) | **VERIFIED REAL** | Instrumented example + startup/scroll benchmark; no stale API references found | No change |
+| 5 | `security/src/test/**` | **ENHANCED** | `derToRaw` had no malformed-DER coverage | `SecurityModuleTest` + test asserting malformed DER throws `IllegalArgumentException` and sign-padded r/s yields 64 bytes. |
+| 6 | `security-gateway/src/test/**` | **ENHANCED** | No test for an OpenFGA denial on a gated route | + `enforcedMode_deniesWhenOpenFgaDenies` expecting HTTP 403. |
+| 7 | `mcp-orchestrator/test/*.test.ts` (6 files) | **ENHANCED** | No coverage for Phase 24 fixes | `policy.test.ts`: uppercase `SERVER__EXECUTE`/`Delete_File` denied; `secrets.test.ts`: circular object does not throw; `audit.test.ts`: head/count anchor detects truncation. |
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P27-1 | `firestore.test.js` (test 2) | Self-create with `linkedEntityId` expected to succeed although rules deny it (that link grants reads of the linked record). | Asserts DENY for the linked profile and SUCCESS for the unlinked one. |
+| P27-2 | `firestore.test.js` (test 11) | Unverified `waqar@` token expected to bootstrap Admin; hardened `isBootstrappedAdminEmail` denies it. | Asserts DENY for unverified `waqar@`; student provisioning now uses a verified Admin context. |
+| P27-3 | `functions/test/security_adversarial.test.js` | No regression tests for the Phase 6 answer-strip, DPoP host binding or QR window/key checks. | Three focused `_pure` tests added. |
+| P27-4 | `app/src/test/java/com/waqar/institute/tally/TallyAccountingEngineTest.kt` | No coverage for the Phase 13 distinct-ledger/ceiling or exact parser. | Two tests added. |
+| P27-5 | `security/src/test/kotlin/com/institute/security/SecurityModuleTest.kt` | No malformed-DER coverage for the Phase 21 bounds fix. | One test added. |
+| P27-6 | `security-gateway/src/test/kotlin/com/institute/gateway/GatewayPipelineTest.kt` | No FGA-deny route coverage. | One test added (403). |
+| P27-7 | `mcp-orchestrator/test/{policy,secrets,audit}.test.ts` | No coverage for the Phase 24 case-insensitive deny, cycle-safe redaction or anchored chain verify. | One test per file added. |
+
+## Needs follow-up (not fixed in Phase 27)
+
+- **N1 (Medium):** roughly 27 Kotlin test files were not read line-by-line in this pass (API-reference grep + tautology scan were run); real execution is Phases 28–30.
+- **N2 (Low):** `DocumentExportHelper.sanitizeCsvField` is private, so its whitespace-formula fix is only covered indirectly through the export functions.
+- **N3 (Info):** the `AuthzClient` cache bound is private and not directly assertable.
+- **N4 (Info):** the unresolved-authz-object branch is unreachable with the current `Policy` type (`objectOf` returns non-null `String`), so the FGA-deny path is the regression test.
+- **N5 (Info):** `firestore.test.js` needs the Firestore emulator (not run locally).
+- **N6 (Low):** tautology detection is regex-based; a human review of the remaining suites is still recommended.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Test files inventoried | PASS | 43 files (Kotlin/TS/Vitest + JS suites) |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `7e9eb5c` |
+| No Gradle/emulator/vitest/tsc/adb/frida | PASS | reads, greps, `git`, `node --check` only |
+| `firestore.test.js` syntax | PASS | `node --check` |
+| `security_adversarial.test.js` syntax | PASS | `node --check` |
+| Gradle/Robolectric/emulator/vitest execution | NOT TESTED | deferred to Phases 28–30 |
+| Tautological tests | PASS (static) | regex scan found no `assertTrue(true)`-style assertions |
+| Compile-time breaks against changed APIs | PASS (static) | targeted grep; all references compatible |
+| Production rules/guards loosened | PASS (none) | only test files changed |
+| Regression tests added | PASS | 10 new tests across 5 files + 2 stale rules tests corrected |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; assertions were reviewed for whether they would fail if the guarded behavior were removed or inverted.
+
+
 
 
 

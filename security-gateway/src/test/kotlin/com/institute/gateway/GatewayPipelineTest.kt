@@ -588,4 +588,37 @@ class GatewayPipelineTest {
         assertTrue(afterExpiry.allowed)
         assertEquals(1, afterExpiry.countInWindow)
     }
+
+    @Test
+    fun enforcedMode_deniesWhenOpenFgaDenies() = testApplication {
+        val devices = InMemoryDeviceRepository()
+        val deps = testDeps(enforce = true, fgaAllowed = false, devices = devices)
+        val devKey = ECKeyGenerator(Curve.P_256).generate()
+        val jkt = devKey.computeThumbprint().toString()
+        val deviceId = UUID.randomUUID().toString()
+        devices.upsert(
+            EnrolledDevice(
+                id = deviceId,
+                userId = "rahul",
+                pubkeyJkt = jkt,
+                pubkeyJwkJson = devKey.toPublicJWK().toJSONString(),
+                attestationLevel = AttestationLevel.TRUSTED_ENVIRONMENT,
+                osPatchLevel = "2026-10-05",
+                enrolledAt = Instant.now(),
+                lastSeen = Instant.now(),
+                revokedAt = null,
+                releaseCertSha256 = TEST_RELEASE_CERT_SHA256,
+            ),
+        )
+        val (accessToken, _) = deps.jwt.issue("rahul", deviceId, jkt)
+        application { securityGatewayModule(deps) }
+
+        val url = "http://localhost/v1/fees/rahul_nov"
+        val resp = client.get("/v1/fees/rahul_nov") {
+            header("Authorization", "DPoP $accessToken")
+            header("DPoP", dpopProof(devKey, "GET", url, accessToken))
+            header("X-Integrity", "valid-integrity-token")
+        }
+        assertEquals(HttpStatusCode.Forbidden, resp.status)
+    }
 }

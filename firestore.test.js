@@ -94,7 +94,9 @@ test('2. User profile & username reservation creation succeeds with valid schema
 
   const now = new Date(Date.now() - 2000);
 
-  await assertSucceeds(
+  // Hardened rule: a self-created profile may NOT claim a linked entity (that would grant
+  // reads of the linked student's records), so the same profile with a link is DENIED.
+  await assertFails(
     aliceDb.collection('users').doc('alice_uid').set({
       uid: 'alice_uid',
       email: 'alice@waqarinstitute.edu',
@@ -105,6 +107,22 @@ test('2. User profile & username reservation creation succeeds with valid schema
       mfaEnabled: false,
       totpSecret: '',
       linkedEntityId: 'stu_101',
+      createdAt: now,
+    })
+  );
+
+  // A self-created profile without a linked entity is allowed.
+  await assertSucceeds(
+    aliceDb.collection('users').doc('alice_uid').set({
+      uid: 'alice_uid',
+      email: 'alice@waqarinstitute.edu',
+      displayName: 'Alice Sharma',
+      role: 'student',
+      username: 'alice_sharma',
+      phone: '+919876543210',
+      mfaEnabled: false,
+      totpSecret: '',
+      linkedEntityId: '',
       createdAt: now,
     })
   );
@@ -959,7 +977,7 @@ test('10. Elite Security Layers: device_pubkeys, dpop_nonces, examSessions, revo
   await assertFails(unauthDb.collection('server_audit_chain_meta').doc('head').get());
 });
 
-test('11. Spark-Plan Native Firebase Auth: waqar@portal.waqarinstitute.in Admin bootstrap & one-time student examResults write', async () => {
+test('11. Spark-Plan Native Firebase Auth: unverified waqar@ bootstrap is DENIED; verified Admin provisions; student cannot self-grade', async () => {
   const waqarSparkAdminDb = testEnv.authenticatedContext('waqar_spark_uid', {
     email: 'waqar@portal.waqarinstitute.in',
     email_verified: false,
@@ -970,10 +988,16 @@ test('11. Spark-Plan Native Firebase Auth: waqar@portal.waqarinstitute.in Admin 
     email_verified: false,
   }).firestore(DATABASE_ID);
 
+  const verifiedAdminDb = testEnv.authenticatedContext('admin_uid_11', {
+    email: 'samdkhan8256972@gmail.com',
+    email_verified: true,
+    role: 'admin',
+  }).firestore(DATABASE_ID);
+
   const now = new Date(Date.now() - 2000);
 
-  // 1. waqar@portal.waqarinstitute.in can immediately write /users/{uid} and /portalCredentials/waqar on first login
-  await assertSucceeds(
+  // 1. HARDENED: an unverified waqar@portal token without the admin role must NOT bootstrap Admin.
+  await assertFails(
     waqarSparkAdminDb.collection('users').doc('waqar_spark_uid').set({
       uid: 'waqar_spark_uid',
       email: 'waqar@portal.waqarinstitute.in',
@@ -990,7 +1014,7 @@ test('11. Spark-Plan Native Firebase Auth: waqar@portal.waqarinstitute.in Admin 
     })
   );
 
-  await assertSucceeds(
+  await assertFails(
     waqarSparkAdminDb.collection('portalCredentials').doc('waqar').set({
       username: 'waqar',
       passwordHash: '3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b',
@@ -1006,9 +1030,9 @@ test('11. Spark-Plan Native Firebase Auth: waqar@portal.waqarinstitute.in Admin 
     })
   );
 
-  // 2. Admin provisions student /users/{stu_spark_uid} with linkedEntityId = 'stu_spark_001'
+  // 2. A verified Admin provisions student /users/{stu_spark_uid} with linkedEntityId = 'stu_spark_001'
   await assertSucceeds(
-    waqarSparkAdminDb.collection('users').doc('stu_spark_uid').set({
+    verifiedAdminDb.collection('users').doc('stu_spark_uid').set({
       uid: 'stu_spark_uid',
       email: 'aarav@portal.waqarinstitute.in',
       displayName: 'Aarav Spark',

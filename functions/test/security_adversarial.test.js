@@ -450,3 +450,39 @@ test('Cloud Function 500 responses never echo raw err.message', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
   assert.equal(/error:\s*err\??\.message/.test(src), false);
 });
+
+test('stripCorrectOptionIndex also strips explanation and answer aliases', () => {
+  const input = JSON.stringify({
+    questions: [
+      { id: 'Q1', questionText: 'q', options: ['a', 'b'], correctOptionIndex: 1, correctAnswer: 'b', answerKey: 'B', explanation: 'Because b is right' },
+    ],
+  });
+  const out = JSON.parse(P.stripCorrectOptionIndex(input));
+  for (const k of ['correctOptionIndex', 'correctAnswer', 'answerKey', 'explanation']) {
+    assert.equal(k in out.questions[0], false, `student paper must strip ${k}`);
+  }
+});
+
+test('validateDpopClaims rejects a proof minted for another host and accepts the real host', () => {
+  const now = Math.floor(Date.now() / 1000);
+  const realHost = 'asia-east1-gen-lang-client-0309263247.cloudfunctions.net';
+  const base = { jti: 'nonce_host_1', iat: now, htm: 'POST', deviceFp: 'DEV_FP_1' };
+  const crossHost = P.validateDpopClaims({ ...base, htu: `https://evil.example/startExamSession` }, 'POST', '/startExamSession', now, '', realHost);
+  assert.equal(crossHost.ok, false);
+  assert.equal(crossHost.status, 401);
+  assert.match(crossHost.error, /host mismatch/);
+  const sameHost = P.validateDpopClaims({ ...base, htu: `https://${realHost}/startExamSession` }, 'POST', '/startExamSession', now, '', realHost);
+  assert.equal(sameHost.ok, true);
+});
+
+test('verifyAttendanceQrPayload rejects a wrong signing key and a future window', () => {
+  const key = Buffer.alloc(32, 9);
+  const wrongKey = Buffer.alloc(32, 10);
+  const now = 1_800_000_000_000;
+  const win = Math.floor(now / 15000);
+  const nonce = 'c'.repeat(16);
+  const sign = (k, w) => nodeCrypto.createHmac('sha256', k).update(`bat_03|${w}|${nonce}`).digest('hex');
+  assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_03|${win}|${nonce}|${sign(key, win)}`, key, now).ok, true);
+  assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_03|${win}|${nonce}|${sign(wrongKey, win)}`, key, now).ok, false);
+  assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_03|${win + 2}|${nonce}|${sign(key, win + 2)}`, key, now).ok, false);
+});

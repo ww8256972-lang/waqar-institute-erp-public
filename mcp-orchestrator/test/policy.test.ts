@@ -104,4 +104,17 @@ describe("matchPattern globs (shared; shipped policy works)", () => {
     // @ts-expect-error intentionally malformed
     expect(isToolAllowed({ allowedTools: null }, { server: "s", tool: "x", agent: "a" })).toBe(false);
   });
+  it("deny globs are case-insensitive (SERVER__EXECUTE / Delete_File)", async () => {
+    const { isToolAllowed } = await import("../src/security/policy.js");
+    const p = {
+      readOnlyDefault: false,
+      allowedTools: ["s.*"],
+      deniedTools: ["*execute*", "*delete*"],
+      dangerousTools: { mode: "allow" as const, requireApproval: false },
+      agentPolicies: {},
+    };
+    expect(isToolAllowed(p, { server: "s", tool: "SERVER__EXECUTE", agent: "a" })).toBe(false);
+    expect(isToolAllowed(p, { server: "s", tool: "Delete_File", agent: "a" })).toBe(false);
+    expect(isToolAllowed(p, { server: "s", tool: "read_file", agent: "a" })).toBe(true);
+  });
 });

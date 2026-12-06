@@ -112,3 +112,17 @@ describe("collectSecretValues", () => {
     expect(vals).not.toContain("stdio");
   });
 });
+
+describe("stripSecretKeys", () => {
+  it("drops secret-named keys at every depth and survives circular objects", async () => {
+    const { stripSecretKeys } = await import("../src/security/secrets.js");
+    const root: Record<string, unknown> = { keep: "v", API_KEY: "leak", nested: { token: "leak2", ok: 1 } };
+    root.self = root;
+    const out = stripSecretKeys(root) as Record<string, unknown>;
+    expect(out.keep).toBe("v");
+    expect(out.API_KEY).toBeUndefined();
+    expect((out.nested as Record<string, unknown>).token).toBeUndefined();
+    expect((out.nested as Record<string, unknown>).ok).toBe(1);
+    expect(out.self).toBe("[Circular]");
+  });
+});

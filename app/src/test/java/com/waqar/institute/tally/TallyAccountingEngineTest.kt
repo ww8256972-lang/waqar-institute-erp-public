@@ -173,4 +173,33 @@ class TallyAccountingEngineTest {
             assertEquals("Terms & Conditions", last.title)
         }
     }
+
+    @Test
+    fun doubleEntryValidation_rejectsSameLedgerBothSides_andOversizedLine() {
+        val sameLedger = TallyAccountingEngine.validateDoubleEntry(
+            listOf(
+                TallyAccountingEngine.VoucherDraftLine(1L, "Cash", "DR", 100_000L),
+                TallyAccountingEngine.VoucherDraftLine(1L, "Cash", "CR", 100_000L)
+            )
+        )
+        assertFalse("Same ledger on both Dr and Cr must be rejected", sameLedger.isValid)
+
+        val oversized = TallyAccountingEngine.validateDoubleEntry(
+            listOf(
+                TallyAccountingEngine.VoucherDraftLine(1L, "Cash", "DR", TallyAccountingEngine.MAX_VOUCHER_LINE_PAISE + 1L),
+                TallyAccountingEngine.VoucherDraftLine(2L, "Fee Income", "CR", TallyAccountingEngine.MAX_VOUCHER_LINE_PAISE + 1L)
+            )
+        )
+        assertFalse("Line above the permitted ceiling must be rejected", oversized.isValid)
+    }
+
+    @Test
+    fun parseRupeesToPaise_isExactAndBounded() {
+        assertEquals(125_050L, TallyAccountingEngine.parseRupeesToPaise("1250.50"))
+        assertEquals(125_050L, TallyAccountingEngine.parseRupeesToPaise("₹1,250.50"))
+        assertEquals(125_100L, TallyAccountingEngine.parseRupeesToPaise("1250.999")) // half-up rounding
+        assertEquals(0L, TallyAccountingEngine.parseRupeesToPaise("-5"))
+        assertEquals(0L, TallyAccountingEngine.parseRupeesToPaise("1e9"))
+        assertEquals(0L, TallyAccountingEngine.parseRupeesToPaise("999999999999")) // above the ceiling
+    }
 }

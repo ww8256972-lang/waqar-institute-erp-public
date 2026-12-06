@@ -43,4 +43,17 @@ describe("AuditLog (append-only, hash-chained)", () => {
     const [e] = await log.read();
     expect(JSON.stringify(e)).not.toContain("leak");
   });
+
+  it("head/count anchor detects a truncated log", async () => {
+    const log = new AuditLog(tmpLog(), { secretValues: [] });
+    await log.append({ type: "a", ok: true });
+    await log.append({ type: "b", ok: true });
+    const events = await log.read();
+    const head = log.head();
+    expect(verifyChain(events, { headHash: head.hash, count: head.count })).toEqual({ ok: true, brokenAt: null });
+    const truncated = events.slice(0, 1);
+    const res = verifyChain(truncated, { headHash: head.hash, count: head.count });
+    expect(res.ok).toBe(false);
+    expect(res.brokenAt).toBe(1);
+  });
 });
