@@ -76,11 +76,15 @@ class MainActivity : ComponentActivity() {
 
     private fun extractVerifyUri(targetIntent: Intent?): Uri? {
         val data = targetIntent?.data ?: return null
+        // MainActivity is exported (launcher + app links), so any app can send an explicit intent.
+        // The manifest intent-filter is not a runtime guarantee: re-validate every component here.
+        val scheme = data.scheme?.lowercase().orEmpty()
         val host = data.host?.lowercase().orEmpty()
         val path = data.path.orEmpty()
         val allowedHost = host == "gen-lang-client-0309263247.web.app" ||
             host == "waqar-institute-erp.web.app"
-        return if (allowedHost && path.startsWith("/verify")) data else null
+        val allowedPath = path == "/verify" || path.startsWith("/verify/")
+        return if (scheme == "https" && allowedHost && allowedPath) data else null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -482,6 +486,10 @@ private fun ForceUpdateLockdownScreen(
     val context = LocalContext.current
     var showUpdaterDialog by remember { mutableStateOf(false) }
 
+    androidx.activity.compose.BackHandler(enabled = true) {
+        // Non-dismissible security lockdown: ignore hardware Back presses.
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxSize()
@@ -526,8 +534,8 @@ private fun ForceUpdateLockdownScreen(
                             showUpdaterDialog = true
                         } else {
                             runCatching {
-                                val owner = BuildConfig.GITHUB_OTA_OWNER.ifBlank { "waqarinstitute" }
-                                val repo = BuildConfig.GITHUB_OTA_REPO.ifBlank { "waqar-institute-erp" }
+                                val owner = BuildConfig.GITHUB_OTA_OWNER.ifBlank { "ww8256972-lang" }
+                                val repo = BuildConfig.GITHUB_OTA_REPO.ifBlank { "waqar-institute-erp-secure" }
                                 val intent = Intent(
                                     Intent.ACTION_VIEW,
                                     Uri.parse("https://github.com/$owner/$repo/releases/latest")
@@ -561,6 +569,9 @@ private fun RevokedDeviceLockdownScreen(
     reason: String,
     onExitApp: () -> Unit
 ) {
+    androidx.activity.compose.BackHandler(enabled = true) {
+        // Non-dismissible security lockdown: ignore hardware Back presses.
+    }
     Surface(
         modifier = Modifier
             .fillMaxSize()
@@ -619,7 +630,9 @@ private fun CertificateVerificationDeepLinkDialog(
     onDismiss: () -> Unit
 ) {
     val dialogContext = androidx.compose.ui.platform.LocalContext.current
-    val certId = verifyUri.getQueryParameter("cert_id") ?: verifyUri.getQueryParameter("id") ?: ""
+    val rawCertId = verifyUri.getQueryParameter("cert_id") ?: verifyUri.getQueryParameter("id") ?: ""
+    val certId = sanitizeCertificateId(rawCertId)
+    val certIdRejected = rawCertId.isNotBlank() && certId.isBlank()
     val rollNo = verifyUri.getQueryParameter("roll") ?: verifyUri.getQueryParameter("r") ?: ""
     val qrName = verifyUri.getQueryParameter("name").orEmpty()
     val qrCourse = verifyUri.getQueryParameter("course").orEmpty()
@@ -636,7 +649,18 @@ private fun CertificateVerificationDeepLinkDialog(
     var isRevoked by remember(certId) { mutableStateOf(false) }
     var isVerified by remember(certId) { mutableStateOf(false) }
 
-    LaunchedEffect(certId, localCertificates) {
+    LaunchedEffect(certId, certIdRejected, localCertificates) {
+        if (certId.isBlank()) {
+            // Rejected or absent ID: never reach Firestore with attacker-controlled path segments.
+            cloudStatus = if (certIdRejected) {
+                "Invalid certificate ID in verification link"
+            } else {
+                "No certificate ID in verification link"
+            }
+            isVerified = false
+            isRevoked = false
+            return@LaunchedEffect
+        }
         val localMatch = localCertificates.firstOrNull {
             it.serialNo.equals(certId, ignoreCase = true) || it.id.equals(certId, ignoreCase = true)
         }
@@ -664,7 +688,7 @@ private fun CertificateVerificationDeepLinkDialog(
 
         if (certId.isNotBlank()) {
             runCatching {
-                val db = Firebase.firestore("ai-studio-android-waqarins-b07db193-f2b2-469a-b782-7cb127ebd6a1")
+                val db = Firebase.firestore(dialogContext.getString(R.string.firestore_database_id))
                 val snap = db.collection("certificates").document(certId).get().await()
                 if (snap.exists()) {
                     cloudName = snap.getString("studentName")?.ifBlank { cloudName } ?: cloudName
@@ -748,4 +772,16 @@ private fun CertificateVerificationDeepLinkDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+}
+
+private val CERTIFICATE_ID_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}$")
+
+/**
+ * Certificate IDs become Firestore document IDs in [CertificateVerificationDeepLinkDialog].
+ * Only a short, flat, opaque ID is accepted, so a crafted deep link can never steer the lookup
+ * into another collection, a subcollection, or an unexpected path segment.
+ */
+private fun sanitizeCertificateId(raw: String): String {
+    val trimmed = raw.trim()
+    return if (CERTIFICATE_ID_PATTERN.matches(trimmed)) trimmed else ""
 }

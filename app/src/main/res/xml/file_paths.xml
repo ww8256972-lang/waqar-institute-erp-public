@@ -1,7 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Only the directories that are actually shared through FileProvider are exposed.
+    Verified call sites (2026-12-06):
+      - cacheDir/exports/   -> DocumentExportHelper, TallyAccountingEngine, InstituteEncryptedBackupManager
+      - cacheDir/ota_apks/  -> GitHubOtaUpdater (verified release APK)
+      - cacheDir/documents/ -> AcademicProSuiteEngine (ID card / admit card PDFs)
+      - filesDir/documents/ -> existing file-based exports
+    The former cache-path "." (whole cache: sandbox, coil cache, ...) is intentionally removed.
+-->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="exports" path="exports/" />
     <cache-path name="ota_apks" path="ota_apks/" />
+    <cache-path name="cache_documents" path="documents/" />
     <files-path name="documents" path="documents/" />
-    <cache-path name="cache_root" path="." />
 </paths>

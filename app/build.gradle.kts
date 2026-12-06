@@ -4,6 +4,23 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.time.Duration
 
+// Release signing material comes from the environment (CI) or a local keystore.properties
+// (never committed). No hardcoded password fallback exists.
+val localKeystoreProps = java.util.Properties().apply {
+  val propsFile = rootProject.file("keystore.properties")
+  propsFile.takeIf { it.isFile }?.inputStream()?.use(::load)
+}
+
+fun releaseSecret(envName: String, propName: String): String? =
+  System.getenv(envName)?.takeIf { it.isNotBlank() }
+    ?: localKeystoreProps.getProperty(propName)?.takeIf { it.isNotBlank() }
+
+fun configuredKeystoreFile(): File = file(
+  System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    ?: localKeystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+    ?: "${rootDir}/my-upload-key.jks"
+)
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -49,9 +66,8 @@ android {
         } else {
           val storePass = (
             project.findProperty("android.injected.signing.store.password")?.toString()?.takeIf { it.isNotBlank() }
-              ?: System.getenv("STORE_PASSWORD")?.takeIf { it.isNotBlank() }
-              ?: "waqar_release_pass"
-            ).toCharArray()
+              ?: releaseSecret("STORE_PASSWORD", "storePassword")
+            )?.toCharArray() ?: return@runCatching null
           val preferredAlias = project.findProperty("android.injected.signing.key.alias")?.toString()?.takeIf { it.isNotBlank() }
             ?: "upload"
           val ks = KeyStore.getInstance(KeyStore.getDefaultType())
@@ -155,11 +171,10 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      storeFile = configuredKeystoreFile()
+      storePassword = releaseSecret("STORE_PASSWORD", "storePassword")
+      keyAlias = localKeystoreProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() } ?: "upload"
+      keyPassword = releaseSecret("KEY_PASSWORD", "keyPassword")
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -317,6 +332,39 @@ tasks.withType<Test>().configureEach {
   failFast = false
   timeout.set(Duration.ofMinutes(2))
   testLogging { events("passed", "failed", "skipped") }
+}
+
+// Fail fast: a release build without signing material must never proceed with an empty key.
+// Debug builds are unaffected, so local/CI debug assembly keeps working without secrets.
+gradle.taskGraph.whenReady {
+  val releaseRequested = allTasks.any {
+    it.project == project &&
+      (it.name == "assembleRelease" || it.name == "bundleRelease" || it.name.startsWith("packageRelease"))
+  }
+  if (releaseRequested) {
+    val keystore = configuredKeystoreFile()
+    val missing = buildList {
+      if (releaseSecret("STORE_PASSWORD", "storePassword") == null) add("STORE_PASSWORD")
+      if (releaseSecret("KEY_PASSWORD", "keyPassword") == null) add("KEY_PASSWORD")
+      if (!keystore.isFile) add("KEYSTORE_PATH (file not found: $keystore)")
+    }
+    if (missing.isNotEmpty()) {
+      error(
+        "Release signing is not configured. Missing: ${missing.joinToString()}. " +
+          "Set them as environment variables in CI or in an untracked keystore.properties."
+      )
+    }
+    val dexPin = (
+      System.getenv("EXPECTED_DEX_CRC32")
+        ?: project.findProperty("EXPECTED_DEX_CRC32")?.toString()
+      ).orEmpty().trim()
+    if (dexPin.isBlank() || dexPin.equals("AUTO_BASELINE", ignoreCase = true) || dexPin == "unset") {
+      logger.warn(
+        "EXPECTED_DEX_CRC32 is not pinned: the classes.dex CRC32 integrity check will be skipped " +
+          "in this release (documented defense-in-depth gap)."
+      )
+    }
+  }
 }
 
 

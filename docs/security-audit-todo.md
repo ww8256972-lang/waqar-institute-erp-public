@@ -253,3 +253,76 @@ Rule: no unverified PASS. Every item gets evidence (file:line, test output) or s
 - Open a PR from `security-phase-3-hardening` to `main` (main was 11 commits ahead; the branch was pushed separately to avoid rewriting remote history).
 - Firestore emulator rules suite (`firestore.test.js`, incl. new Phase 2/3 tests) is not triggered on the feature branch; the committed `full-app-e2e-test.yml` workflow runs it on main/PR once merged.
 - Provision `ATTENDANCE_QR_HMAC_KEY`, deploy `firestore.rules` + `functions` together, migrate legacy documents, then ship the app update.
+
+---
+
+# 30-PHASE PROGRAM — PHASE 1 OF 30 (2026-12-06): App entry, manifest, bootstrap, core config & build hygiene
+
+Static-only pass on a 3.5 GB RAM Android device: **no** Gradle, kotlinc, NDK, adb or Frida was run locally.
+All build/lint/unit/runtime verification is deferred to GitHub Actions in Phases 28–30.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| F1 | `app/src/main/java/com/example/MainActivity.kt` (`extractVerifyUri`) | Deep-link intent accepted **any scheme** (`http`, custom) and matched `/verify` only as a loose prefix (`/verifyevil`, `/verify/../x`). MainActivity is exported, so the manifest filter is not a runtime guarantee. | Requires `https` + exact host allowlist + path exactly `/verify` or `/verify/…`. |
+| F2 | `MainActivity.kt` (`CertificateVerificationDeepLinkDialog`) | Attacker-controlled `cert_id`/`id` query param used **directly as a Firestore document ID** (path-segment steering into subcollections, no validation). | Allowlist `^[A-Za-z0-9._-]{1,128}$` via `sanitizeCertificateId`; invalid/blank IDs never reach Firestore and show an explicit status. |
+| F3 | `MainActivity.kt` | Hardcoded Firestore database ID duplicated `firebase_applet_config.xml`; a config change would make the dialog query the wrong database. | Reads `R.string.firestore_database_id` (single source of truth, same value). |
+| F4 | `MainActivity.kt` (`ForceUpdateLockdownScreen`, `RevokedDeviceLockdownScreen`) | Lockdown screens lacked the `BackHandler` that the tamper screen has; Back finished the activity instead of keeping the lockdown non-dismissible. | Added `BackHandler(enabled = true) { }` to both, matching the tamper screen. |
+| F5 | `MainActivity.kt` OTA fallback | Fallback `waqarinstitute/waqar-institute-erp` matched neither the git remote nor `.env.example`. | Aligned fallbacks to the actual remote `ww8256972-lang/waqar-institute-erp-secure`. |
+| F6 | `app/src/main/res/xml/file_paths.xml` | `<cache-path name="cache_root" path="." />` exposed the **entire cache** (sandbox, Coil cache, …) through FileProvider. | Removed. Scoped to `exports/`, `ota_apks/`, `documents/` (cache) + `documents/` (files). Every `FileProvider.getUriForFile` call site was cross-checked and lives in one of these directories (academic PDFs use `cacheDir/documents`, which previously only worked because of the whole-cache entry). |
+| F7 | `app/src/main/res/xml/backup_rules.xml`, `data_extraction_rules.xml` | Partial deny-list: missing `waqar_ai_tutor_cache_encrypted.db`, `wci_tally_practice_simulator.db`, `wci_sw_sealed_vault_prefs`, `wci_hardware_security_vault_prefs`, `wci_brahmastra_sandbox_lock_prefs`, `wci_teacher_24h_biometric_gate_prefs`, `wci_admin_face_vault_prefs`, `wci_teacher_biometric_enrollment`, `wci_zero_fee_upi_hmac_vault`, legacy stores. | Deny-all for every domain in cloud backup **and** device transfer; the audited store inventory is documented in the XML comment. `allowBackup=false` remains. |
+| F8 | `app/build.gradle.kts` | Hardcoded keystore password fallback `"waqar_release_pass"` when deriving the cert pin. | Removed. Signing material comes only from env or untracked `keystore.properties`; absent → cert pin resolution returns null (pin stays fail-closed). |
+| F9 | `app/build.gradle.kts` | Release builds did not fail fast when signing secrets were absent. | `gradle.taskGraph.whenReady` validation fails release tasks with an explicit error listing missing values; debug builds unaffected. Warns when `EXPECTED_DEX_CRC32` is not pinned. |
+| F10 | `.gitignore` | `google-services.json` and `keystore.properties` were not ignored. | Added both (plus nested google-services). Keystores, `.env*`, service accounts were already ignored. |
+| F11 | `security/security.properties` + `security/src/main/kotlin/com/institute/security/pqc/SecureEnvelope.kt` | Empty PQC public keys reached `HybridKem.require(...)` with a generic message. | Documented empty = disabled; `SecureEnvelope.sealFor` now raises an explicit fail-closed configuration error. No placeholder key is ever used. |
+| F12 | `app/src/main/AndroidManifest.xml` | Cleartext blocking relied only on the network security config. | Added `android:usesCleartextTraffic="false"` (matches the NSC policy). |
+| F13 | `app/src/main/java/com/waqar/institute/universal/WaqarUniversalAppBootstrapper.kt` | Several `runCatching` blocks around security startup steps swallowed failures with no trace (silent). | Added `Log.w` on failure for every guarded step; resilience unchanged, failures now visible. |
+
+## Verified real (no change)
+
+- **Dual Application class:** the manifest declares `WaqarUniversalAppBootstrapper`; `WaqarInstituteApplication` is `@Deprecated`, referenced nowhere (checked Kotlin/XML), and contains only a **subset** of the bootstrapper's startup steps (exception handler, Firebase init, ZeroHang Tier-0, maintenance worker). No critical initialization is stranded; no double initialization at runtime.
+- **Lockdown reachability:** `TamperSecurityLockdownScreen` (fatal RASP/native tamper), `ForceUpdateLockdownScreen` and `RevokedDeviceLockdownScreen` (including `RevocationUnverified` fail-closed) are all rendered from the root composable and early-return before any portal UI. Wired to `RaspAndRootShieldManager`, `NativeSecurityBridge`, `DeviceRevocationGuard`; `OtaDynamicManager` is consumed by `DeviceRevocationGuard` and the portal shell.
+- **Tapjacking:** `dispatchTouchEvent` calls `BrahmastraUnifiedWiringOrchestrator.inspectGlobalActivityTouch`, which detects `FLAG_WINDOW_IS_OBSCURED` and returns `false` (touch swallowed), tracks partial obscuring, and feeds `ComposePhantomTouchGuard`/`HoneypotSentinel`. `AntiOverlayShield` is wired in the exam and UPI flows.
+- **Manifest:** `allowBackup=false`, explicit `exported` on activity/provider, FileProvider `exported=false` + `grantUriPermissions=true`, UPI package queries limited to known apps.
+- **PQC empty keys:** `SecurityInitializer` only stores the config (no startup crash); the first `sealFor` now fails closed explicitly.
+- **OTA Ed25519 pin empty:** `SignedDirectApkUpdateVerifier` returns `Rejected("Pinned official Ed25519 public key not configured")` — fail closed.
+- **Network security:** cleartext blocked globally, system trust anchors only (no user CAs), certificate transparency enabled, SPKI pins present.
+- **No-secret files:** `settings.gradle.kts`, `gradle.properties`, root `build.gradle.kts`, `metadata.json`, `strings.xml`, `firebase_applet_config.xml`, `security/src/main/AndroidManifest.xml` contain only public identifiers/configuration.
+- Debug App Check token preference is `BuildConfig.DEBUG`-gated only.
+
+## Needs follow-up (not fixed in Phase 1)
+
+- **M1 (Medium):** `EXPECTED_DEX_CRC32` defaults to empty/`AUTO_BASELINE`, so the DEX CRC integrity check is silently skipped in release builds unless the CI secret is set. Documented as optional; build now warns. Provision the pin.
+- **M2 (Medium, outside Phase 1 file scope):** `EXAM_ANSWER_HMAC_PEPPER` has a public default in `.env.example` **and** `ExamRepository.FALLBACK_PEPPER` in code. Production must set a real secret; remove the code fallback in the exam phase.
+- **M3 (Medium):** `DeviceRevocationGuard.lockdownState` starts as `Allowed` until async evaluation completes, so a revoked device sees the UI briefly on launch/offline. Consider a fail-closed `Checking` initial state in a later phase.
+- **M4 (Low, policy):** `WindowSecureManager` clears `FLAG_SECURE` on the unauthenticated login screen (`isAuthenticated=false`), so credentials typed there are not screenshot-protected.
+- **M5 (Low):** `dispatchTouchEvent` falls back to **allow** if the Brahmastra orchestrator throws. No known throwing path, but the fallback is fail-open.
+- **M6 (Info):** `baseline-prof.txt` wildcard rules (`**(**)`) could not be validated locally; baseline profiles are performance-only and carry no security data.
+- **M7 (Info):** No Gradle dependency verification/checksums configured in `settings.gradle.kts` (supply-chain hardening for a later phase).
+- **M8 (Info):** `autoVerify` app links require `assetlinks.json` for both hosts at deployment time (not verifiable from the repo).
+- **M9 (Process):** Two Paperclip reviewer subagents were dispatched, but the environment server restarted and no review result was delivered in-session. Nothing from them is claimed; all findings above are my own verified static evidence.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 19 Phase 1 files read in full before editing | PASS | file reads in session; 1,539 lines total |
+| Correct branch | PASS | `git branch --show-current` → `security-phase-3-hardening` |
+| No Gradle/kotlinc/NDK/adb/Frida run locally | PASS | static reading/editing only |
+| Kotlin/XML/Gradle syntax and unresolved references | NOT TESTED | deferred to GitHub Actions (Phases 28–30); files manually re-read |
+| Unit/instrumentation tests | NOT TESTED | deferred |
+| Deep-link/runtime behavior | NOT TESTED | deferred; static taint trace only |
+| Backup/device-transfer behavior | NOT TESTED | static config review only |
+| Firestore emulator / rules suite | NOT TESTED | deferred |
+| Static secret scan of changed files | PASS | no secret introduced; public Firebase/Agro identifiers only |
+| FileProvider call-site coverage vs `file_paths.xml` | PASS | all call sites in `exports/`, `ota_apks/`, `documents/` |
+| Backup exclusions vs all discovered DB/prefs names | PASS (by construction) | deny-all domains, inventory documented |
+
+## Skills / agents / commands used
+
+- OpenCode skills loaded: `using-superpowers` (already active), `android-pt` (+ `android-pt/SKILL.md` read), `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagents: `paperclip-security-reviewer`, `paperclip-architect` (dispatched; results lost to server restart).
+- Slash commands: none invoked (the `android-pt/commands/*` prompts are for full APK scans; this was source-level static review).
+- Mutation testing tooling (`mewt`/`muton`) was **not** run (needs a build/test environment); the mutation-testing lens was applied manually to guard conditions.
+

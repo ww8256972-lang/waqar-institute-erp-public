@@ -41,6 +41,13 @@ object SecureEnvelope {
         nonce: String = UUID.randomUUID().toString(),
     ): JSONObject {
         val cfg = SecurityKit.config
+        if (cfg.pqcMlKemPub.isEmpty() || cfg.pqcX25519Pub.size != 32) {
+            // Explicit configuration error: never fall back to a placeholder key.
+            error(
+                "PQC recipient keys are not configured. Set pqc.mlkem.pub and pqc.x25519.pub " +
+                    "in security/security.properties (public values only)."
+            )
+        }
         val recipient = HybridKem.RecipientPublic(
             kid = cfg.pqcKid,
             mlkem = cfg.pqcMlKemPub,
