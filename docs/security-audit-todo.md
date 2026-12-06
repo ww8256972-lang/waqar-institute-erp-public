@@ -1065,6 +1065,75 @@ Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verific
 - Slash commands: none.
 - Mutation testing tooling: not run; deadline, strike, stripping, shuffle-remap and pre-exam guards reviewed manually.
 
+---
+
+# 30-PHASE PROGRAM — PHASE 12 OF 30 (2026-12-06): Fees, zero-fee UPI, Auto-EMI, payroll, immutable ledger & financial crypto guards
+
+Static-only pass: no Gradle/kotlinc/NDK/adb/Frida locally. Runtime/build verification is deferred to GitHub Actions (Phases 28–30). Starting checkpoint: `4fb0b1e`.
+
+## Fixes applied (file:line at time of edit)
+
+| # | File | Real issue found | Fix applied |
+|---|---|---|---|
+| P12-1 | `app/src/main/java/com/waqar/institute/upi/ZeroFeeUpiPaymentEngine.kt:1180-1182` | `observeUpiTransactions` dropped `prev_record_hash`, `record_sha256_hash` and `chain_index`, so the SHA-256 fee hash chain could never be verified from cloud reads (`verifyFeeLedgerHashChain` silently skipped blank hashes). | The three chain fields are now parsed from Firestore docs. |
+| P12-2 | `app/src/main/java/com/waqar/institute/ledger/ImmutableEventSourcedLedger.kt:65-88` | Two divergent schemas were written to `immutableLedger`; the ledger's schema could not be read by `InstituteRepository.observeImmutableLedger`/`appendImmutableLedgerRecord`. | Unified to the `ImmutableLedgerRecord` field set (`sequenceNumber`, `previousHash`, `currentHash`, `action`, `actorUid`, `payloadJson`, `timestampEpochMs`, `createdAt`) while keeping the hash-based doc ID. |
+| P12-3 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt` (guards at `:2766-2767`, `:2854-2855`, `:2911-2912`, `:2734-2735`) | Admin-only financial mutations lacked a role guard: Auto-EMI config, EMI billing notice, ledger entry, merchant-alert reconciliation. | `requireAdminRole(...)` added after the active-session check. |
+| P12-4 | `InstituteViewModel.kt:47,125,2435-2438,2486,2781-2782,2915-2916,3355-3358` | `INR * 100` on unbounded `Long` inputs can overflow negative, corrupting paid amounts and payroll. | `safeInrToPaise()` with a ₹10 crore ceiling used for fee invoices, fee updates, payroll, ledger and Auto-EMI configuration. |
+
+## Verified real (no change)
+
+- `ZeroFeeUpiPaymentEngine`: the `upi://pay` URI is built with `Uri.Builder.appendQueryParameter` (no parameter injection); merchant VPA and amount are validated (`validateUpiVpa`, `validateUpiAmountPaise`); the 5-layer challenge uses a Keystore-backed HMAC secret, CSPRNG nonce, constant-time `MessageDigest.isEqual`, 120 s window, `txnRef` binding and nonce replay rejection; the UTR claim is an atomic batch bound by `firestore.rules` `existsAfter/getAfter`; RASP/overlay checks lockdown the flow; students cannot self-approve (`VERIFIED_PAID`/`verified_by_uid` are Admin-only in rules); `toFirestoreMap` satisfies the rule validator's required fields.
+- `UpiAndAutoEmiPortalScreen`: the Admin command section is role-gated; Student/Parent sections render the ViewModel-scoped ledger only; no hardcoded dummy rows; approval goes through the hardware-biometric `CryptoObject` path.
+- `ImmutableEventSourcedLedger`: real SHA-256 chaining, constant-time digest comparison, external chain verification.
+- `HomomorphicLedgerGuard`: real affine homomorphic masking over the 2^127−1 Mersenne prime with modular inverse, homomorphic addition, HMAC batch seal and constant-time verification; wired in `BrahmastraUnifiedWiringOrchestrator` and covered by `BrahmastraShieldSuitesTest`.
+- `ZkpAndCrdtConsensusEngine`: real Schnorr Fiat–Shamir proof over a 768-bit safe prime with subgroup membership checks, bounds checks and challenge recomputation; vector-clock merge is real.
+- `EnterpriseInputUploadValidator`: strict Base64, magic-byte and format bounds; `validateUpiVpa` rejects URI metacharacters; `validateUpiAmountPaise` requires `> 0` and a cap.
+
+## Needs follow-up (not fixed in Phase 12)
+
+- **N1 (High, operational):** the merchant VPA `9235528409@ptyes` is a hardcoded constant. Confirm it belongs to the institute and move it to server-controlled configuration.
+- **N2 (Medium):** `resolveApkSignatureSha256` returns `"UNAVAILABLE_SIGNATURE"` (and a hardcoded default when `context == null`) instead of failing closed; normal release builds use the configured pin.
+- **N3 (Medium):** the returning-intent UTR parser accepts 6+ alphanumeric characters without a strict 12-digit NPCI check before locking (Admin 1-tap approval remains the gate).
+- **N4 (Medium):** the fee hash-chain head/index are per-process and never reconciled with Firestore; `verifyFeeLedgerHashChain` only proves internal consistency.
+- **N5 (Low):** `localUtrLocks`, `consumedNonces` and chain state are not cleared on sign-out (intentional for global UTR uniqueness).
+- **N6 (Low):** homomorphic unmask returns a signed `Long`; sums above p/2 would misreport (bounded in practice by the fee caps).
+- **N7 (Low):** `HomomorphicLedgerGuard` falls back to an in-memory software HMAC key if the Keystore key cannot be created.
+- **N8 (Info):** the ZKP engine's KDoc claims an LWW-Element-Set CRDT, but only vector clocks are implemented; `mergeVectorClocks` mutates global state.
+- **N9 (Info):** `parseSerialMcqText` still defaults missing answers to A (Phase 11 N6).
+- **N10 (Info):** Admin approval re-reads only the UPI document in its transaction (concurrent approvals can lose a `paidFeePaise` update - Phase 8 N5).
+- **N11 (Info):** the approval UI can fall back to a non-biometric Keystore signature when the biometric prompt fails.
+- **N12 (Info):** `issueSignedPaymentChallenge` uses an ephemeral JVM HMAC key when `context == null` (test-only).
+- **N13 (Info):** Phase 4/5/Brahmastra/EnterpriseAudit financial tests are deferred to CI.
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| All 5 in-scope files read in full | PASS | 3,153 lines (`ZeroFeeUpiPaymentEngine` 1,330; portal 1,423; ledger 142; homomorphic 148; ZKP 110) + validator 330 |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `4fb0b1e` |
+| No Gradle/kotlinc/adb/frida | PASS | reads, greps, `git` only |
+| Kotlin compile / unresolved references | NOT TESTED | deferred to Phases 28–30; modified regions re-read |
+| Unit tests | NOT TESTED | deferred to CI |
+| UPI URI parameter injection | PASS (static) | `Uri.Builder.appendQueryParameter` |
+| Amount positive and bounded | PASS (static) | `validateUpiAmountPaise`, engine `require` |
+| Atomic UTR replay lock | PASS (static) | batch + rules `existsAfter/getAfter` (Phase 5) |
+| Student self-approval blocked | PASS (static) | `upi_transactions` rules (Phase 5) |
+| Constant-time HMAC | PASS (static) | `MessageDigest.isEqual` |
+| No hardcoded crypto key | PASS | HMAC secret from EncryptedSharedPreferences/Keystore; the merchant VPA is an address, not a key (N1) |
+| Homomorphic math real (not stub) | PASS (static) | affine mod p with inverse and homomorphic add |
+| ZKP math real (not stub) | PASS (static) | Schnorr verify with subgroup + Fiat–Shamir checks |
+| Ledger SHA-256 chain real | PASS (static) | append/verify both recompute hashes |
+| Integer-overflow guards | PASS after P12-4 | `safeInrToPaise` ceiling |
+| Negative-amount bypass | PASS (static) | `coerceIn(0, MAX)` + rules `isNonNegativeInt` |
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result was delivered in this phase; earlier reviewer reports were integrated only after independent verification.
+- Slash commands: none.
+- Mutation testing tooling: not run; paise bounds, UTR lock, Admin guard and homomorphic/ZKP conditions reviewed manually.
+
+
 
 
 

@@ -43,6 +43,9 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** ₹10 crore ceiling for any single INR input, preventing Long overflow when converting to paise. */
+private const val MAX_INR_INPUT = 100_000_000L
+
 enum class ProvisioningStatus {
     IDLE,
     PENDING,
@@ -117,6 +120,9 @@ class InstituteViewModel(
             password.any(Char::isDigit) &&
             password.any { !it.isLetterOrDigit() }
     }
+
+    /** Converts an INR input to paise with a hard ceiling, preventing Long overflow on `* 100`. */
+    private fun safeInrToPaise(inr: Long): Long = inr.coerceIn(0L, MAX_INR_INPUT) * 100L
 
     private val appContext: Context? = authServiceProvider.context?.applicationContext
     private val _uiState = MutableStateFlow(InstituteUiState(currentUser = auth.currentUser))
@@ -2426,10 +2432,10 @@ class InstituteViewModel(
         val uid = currentActorUid() ?: return
         val id = "fee_${UUID.randomUUID().toString().take(8)}"
         val receiptNo = "RCPT-2026-${(1000..9999).random()}"
-        val totalPaise = totalAmountInr.coerceAtLeast(0L) * 100L
-        val paidPaise = paidAmountInr.coerceAtLeast(0L) * 100L
-        val discountPaise = discountInr.coerceAtLeast(0L) * 100L
-        val finePaise = fineInr.coerceAtLeast(0L) * 100L
+        val totalPaise = safeInrToPaise(totalAmountInr)
+        val paidPaise = safeInrToPaise(paidAmountInr)
+        val discountPaise = safeInrToPaise(discountInr)
+        val finePaise = safeInrToPaise(fineInr)
         val netPayable = (totalPaise - discountPaise + finePaise).coerceAtLeast(0L)
         val status = when {
             paidPaise >= netPayable && netPayable > 0L -> "PAID"
@@ -2477,7 +2483,7 @@ class InstituteViewModel(
         val existing = _uiState.value.fees.firstOrNull { it.id == invoiceId }
             ?: rawFees.firstOrNull { it.id == invoiceId }
             ?: return
-        val addPaise = additionalPaidInr.coerceAtLeast(0L) * 100L
+        val addPaise = safeInrToPaise(additionalPaidInr)
         val netPayable = (existing.totalAmountPaise - existing.discountPaise + existing.finePaise).coerceAtLeast(0L)
         val newPaidPaise = (existing.paidAmountPaise + addPaise).coerceAtMost(netPayable.coerceAtLeast(existing.paidAmountPaise + addPaise))
         val newStatus = when {
@@ -2728,6 +2734,8 @@ class InstituteViewModel(
      * and auto-approves the matching `PENDING_APPROVAL` UPI transaction.
      */
     fun adminReconcileMerchantAlertText(rawAlertText: String) {
+        if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("reconcile merchant payment alerts")) return
         val parsed = ZeroFeeUpiPaymentEngine.extractMerchantAlertUtrAndAmount(rawAlertText)
         if (parsed == null) {
             postMessage("Could not find a valid 12-digit UTR in the notification text.")
@@ -2759,6 +2767,7 @@ class InstituteViewModel(
         billingDayOfMonth: Int
     ) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("configure Auto-EMI and monthly fees")) return
         val uid = currentActorUid() ?: "admin_root"
         val existingLedger = _uiState.value.studentFeesLedger.firstOrNull { it.student_id == studentId }
         val student = (InstituteRepository.localStudentsCache.values + rawStudents).firstOrNull { it.id == studentId }
@@ -2769,8 +2778,8 @@ class InstituteViewModel(
 
         val cleanDay = billingDayOfMonth.coerceIn(1, 28)
         val cleanOverdue = overdueMonths.coerceIn(0, 120)
-        val monthlyPaise = (monthlyFeeInr.coerceAtLeast(100L)) * 100L
-        val emiPaise = (emiInstallmentInr.coerceAtLeast(100L)) * 100L
+        val monthlyPaise = safeInrToPaise(monthlyFeeInr).coerceAtLeast(10_000L)
+        val emiPaise = safeInrToPaise(emiInstallmentInr).coerceAtLeast(10_000L)
         val nextDueIso = ZeroFeeUpiPaymentEngine.computeNextBillingDateIso(cleanDay)
 
         val base = if (student != null) {
@@ -2846,6 +2855,7 @@ class InstituteViewModel(
      */
     fun triggerMonthlyEmiDeductionNotice(ledger: StudentFeesLedgerRecord) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("send Auto-EMI billing alerts")) return
         val uid = currentActorUid() ?: "admin_root"
         val installmentInr = (ledger.emi_installment_paise / 100L).coerceAtLeast(100L)
         val noticeMsg = "Auto-EMI Deduction Due Today (Day ${ledger.emi_billing_date}): Please complete ₹$installmentInr UPI Intent payment to ${ZeroFeeUpiPaymentEngine.MERCHANT_NAME} (${ZeroFeeUpiPaymentEngine.MERCHANT_VPA})."
@@ -2893,6 +2903,7 @@ class InstituteViewModel(
         referenceNo: String
     ) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (!requireAdminRole("add ledger entries")) return
         val uid = currentActorUid() ?: return
         val id = "led_${UUID.randomUUID().toString().take(8)}"
         val entry = LedgerEntry(
@@ -2901,8 +2912,8 @@ class InstituteViewModel(
             category = category.ifBlank { "Operations" },
             title = title.trim(),
             vendorName = vendorName.trim(),
-            amountPaise = amountInr.coerceAtLeast(0L) * 100L,
-            gstAmountPaise = gstInr.coerceAtLeast(0L) * 100L,
+            amountPaise = safeInrToPaise(amountInr),
+            gstAmountPaise = safeInrToPaise(gstInr),
             paymentMode = paymentMode.ifBlank { "UPI" },
             referenceNo = referenceNo.ifBlank { "REF-${(100..999).random()}" },
             dateIso = todayIso(),
@@ -3341,10 +3352,10 @@ class InstituteViewModel(
             staffId = staffId.ifBlank { "stf_general" },
             staffName = staffName.trim(),
             monthYear = monthYear.ifBlank { "Nov 2026" },
-            basicPaise = basicInr.coerceAtLeast(0L) * 100L,
-            allowancesPaise = allowancesInr.coerceAtLeast(0L) * 100L,
-            deductionsPaise = deductionsInr.coerceAtLeast(0L) * 100L,
-            netPayPaise = netInr * 100L,
+            basicPaise = safeInrToPaise(basicInr),
+            allowancesPaise = safeInrToPaise(allowancesInr),
+            deductionsPaise = safeInrToPaise(deductionsInr),
+            netPayPaise = safeInrToPaise(netInr),
             status = "DISBURSED",
             leaveDays = leaveDays.coerceAtLeast(0),
             ownerUid = uid,

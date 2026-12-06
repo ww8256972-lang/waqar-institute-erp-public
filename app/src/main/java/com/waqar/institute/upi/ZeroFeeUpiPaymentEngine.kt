@@ -1174,6 +1174,9 @@ object ZeroFeeUpiPaymentEngine {
                             expires_at_ms = doc.getLong("expires_at_ms") ?: 0L,
                             status = doc.getString("status") ?: "PENDING_APPROVAL",
                             verified_by_uid = doc.getString("verified_by_uid").orEmpty(),
+                            prev_record_hash = doc.getString("prev_record_hash") ?: "GENESIS_WCI_FEE_LEDGER_2026",
+                            record_sha256_hash = doc.getString("record_sha256_hash").orEmpty(),
+                            chain_index = doc.getLong("chain_index") ?: 0L,
                             createdAt = doc.getTimestamp("createdAt") ?: Timestamp.now()
                         )
                     }.getOrNull()

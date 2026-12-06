@@ -61,20 +61,25 @@ object ImmutableEventSourcedLedger {
         headHash = currentHash
         chain.add(entry)
 
-        // Sync immutable Merkle block to Cloud Firestore `/immutableLedger`
+        // Sync immutable Merkle block to Cloud Firestore `/immutableLedger` using the same
+        // ImmutableLedgerRecord schema that InstituteRepository reads back (observeImmutableLedger).
         runCatching {
             com.example.data.firestore.InstituteRepository.getConfiguredFirestore()
                 .collection("immutableLedger")
                 .document("EVT_${seq}_${currentHash.take(12)}")
                 .set(
                     mapOf(
-                        "sequenceIndex" to seq,
-                        "eventType" to eventType,
-                        "actorId" to actorId,
-                        "payloadSummary" to payloadSummary,
-                        "prevEventHash" to entry.prevEventHash,
-                        "currentEventHash" to entry.currentEventHash,
-                        "timestampMs" to now
+                        "id" to "EVT_${seq}_${currentHash.take(12)}",
+                        "sequenceNumber" to seq,
+                        "previousHash" to entry.prevEventHash,
+                        "currentHash" to entry.currentEventHash,
+                        "action" to eventType,
+                        "module" to "EVENT_SOURCED_LEDGER",
+                        "actorUid" to actorId,
+                        "actorName" to actorId,
+                        "payloadJson" to payloadSummary,
+                        "timestampEpochMs" to now,
+                        "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                     )
                 )
         }
