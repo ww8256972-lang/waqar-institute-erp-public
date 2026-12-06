@@ -227,3 +227,29 @@ Rule: no unverified PASS. Every item gets evidence (file:line, test output) or s
 2. Legacy data migrate/re-save karen: `exams.questionsJson`, `teachers.faceEmbedding`, `users.totpSecret`.
 3. App update same release mein ship karen (purane clients naye UTR/attendance rules par reject honge).
 4. Emulator rules suite + chhota real-device smoke test pass hone ke baad hi sab users ke liye enable karen.
+
+## CI verification (self-healing loop, branch `security-phase-3-hardening`)
+- Run `47617449737`: **FAILED** at `:app:compileDebugKotlin` (`DocumentSnapshot.exists` property misuse in the new vault readers).
+- Root-cause fix: `snap.exists()` in `InstituteRepository.getMfaSecret` / `getExamPaper`.
+- Run `47617779045`: **PASSED** — Android CI (Kotlin compile, Android Lint, `:app` + `:security` unit tests, security-gateway/shared-crypto tests, debug+release APK assembly, APK verification) and Firebase Hosting deploy.
+
+## Final Phase 1-3 completion matrix
+| Area | Phase | Status |
+|---|---|---|
+| Exam self-grading loop | 1 | FIXED — server-only writes (Admin manual marksheet is the one validated exception) |
+| Exam paper / questionsJson leak | 1 | FIXED — staff-only `examPapers`, server-delivered paper, answer key stripped, batch scoping |
+| Role isolation (Admin/Teacher/Parent/Student) | 1 | FIXED — parent exam block, server-derived identity, rules ownership |
+| Secret scan | 1 | DONE — no live secrets found; placeholder TOTP centralized |
+| MFA TOTP isolation | 2 | FIXED — owner-only `mfaSecrets`, no seed in `/users` |
+| Biometric template isolation | 2 | FIXED — `teacherBiometricVault`, admin/owner only |
+| QR attendance | 2 | FIXED — server HMAC/window/batch/geofence/anti-replay; student writes denied |
+| UPI UTR double-spend | 2 | FIXED — atomic lock+payment binding; enumeration tightened |
+| Functions fail-closed | 3 | FIXED — DPoP/device revocation 503, sanitized errors, bounded fallback |
+| Adversarial Node suite | 3 | PASS — 31/31 |
+| Custom crypto / native C++ review | 3 | DONE — no critical issue; custom crypto is advisory, not authoritative |
+| Android CI | 3 | GREEN on `security-phase-3-hardening` |
+
+## Remaining operational items
+- Open a PR from `security-phase-3-hardening` to `main` (main was 11 commits ahead; the branch was pushed separately to avoid rewriting remote history).
+- Firestore emulator rules suite (`firestore.test.js`, incl. new Phase 2/3 tests) is not triggered on the feature branch; the committed `full-app-e2e-test.yml` workflow runs it on main/PR once merged.
+- Provision `ATTENDANCE_QR_HMAC_KEY`, deploy `firestore.rules` + `functions` together, migrate legacy documents, then ship the app update.
