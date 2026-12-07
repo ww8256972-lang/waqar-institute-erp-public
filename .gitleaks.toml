@@ -1,0 +1,11 @@
+[[allowlist]]
+  description = "FirestoreEmulatorTestBase emulator dummy placeholder"
+  ruleId = "gitleaks:gcp-api-key"
+  startLine = 101
+  endLine = 101
+  startColumn = 1
+  endColumn = 100
+  paths = [
+    'app/src/test/java/com/example/FirestoreEmulatorTestBase.kt',
+    '**/FirestoreEmulatorTestBase.kt',
+  ]
