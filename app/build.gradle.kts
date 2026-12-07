@@ -35,6 +35,9 @@ plugins {
 android {
   namespace = "com.example"
   compileSdk = 36
+  // Pinned to the NDK that CI installs explicitly (see .github/workflows/*.yml), so the
+  // native C++20 build no longer depends on whichever NDK the runner image happens to ship.
+  ndkVersion = "27.0.12077973"
 
   defaultConfig {
     applicationId = "com.aistudio.waqarinstitute.wciapp"
