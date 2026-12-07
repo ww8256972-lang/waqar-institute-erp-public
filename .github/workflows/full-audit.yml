@@ -1,0 +1,88 @@
+name: Full Security Audit
+
+on:
+  push:
+    branches: [main, security-phase-3-hardening]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  gitleaks-secret-scan:
+    name: gitleaks-secret-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Attach eBPF Runtime Guard
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+          disable-sudo: true
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_ENABLE_SUMMARY: "true"
+
+  trivy-vuln-and-misconfig-scan:
+    name: trivy-vuln-and-misconfig-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Attach eBPF Runtime Guard
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+          disable-sudo: true
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Run Trivy Vulnerability & Misconfiguration Scan
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          vuln-type: 'config,vuln'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+
+  dependency-audit-and-rbac-gate:
+    name: dependency-audit-and-rbac-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Attach eBPF Runtime Guard
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+          disable-sudo: true
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Audit Functions Dependencies
+        run: |
+          cd functions
+          npm ci --ignore-scripts
+          npm audit --audit-level=high
+      - name: Audit MCP Orchestrator Dependencies
+        run: |
+          cd mcp-orchestrator
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm audit --audit-level=high
+      - name: Audit E2E Web Dependencies
+        run: |
+          cd e2e-web
+          npm install --package-lock-only
+          npm audit --audit-level=high
+      - name: Static RBAC Gate — Firestore Rules
+        run: |
+          grep -q "allow read, write: if false;" firestore.rules
+          ! grep -q "allow read, write: if true;" firestore.rules
+      - name: Static RBAC Gate — Admin Routes Admin-Only
+        run: |
+          grep -A5 'normalized.startsWith("A0")' app/src/main/java/com/waqar/institute/security/BrahmastraUnifiedWiringOrchestrator.kt | grep -q 'setOf("ADMIN")'
