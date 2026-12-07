@@ -85,7 +85,7 @@ class ScaleAndFtsRegressionTest {
         val original = listOf(1, 2, 3)
         val immutable = original.toStableImmutableList()
         assertEquals(listOf(1, 2, 3), immutable)
-        val extended = immutable.add(4)
+        val extended = immutable + 4
         // Persistent structure: the original snapshot is never mutated.
         assertEquals(3, immutable.size)
         assertEquals(4, extended.size)
