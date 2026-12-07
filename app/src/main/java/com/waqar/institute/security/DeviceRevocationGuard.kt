@@ -145,9 +145,18 @@ object DeviceRevocationGuard {
         val appCtx = context.applicationContext ?: context
         if (backgroundRetryJob?.isActive == true) return
         backgroundRetryJob = backgroundScope.launch {
-            delay(BACKGROUND_RETRY_DELAY_MS)
-            if (isNetworkAvailable(appCtx) && FirebaseAuth.getInstance().currentUser != null) {
-                runCatching { evaluateStartupAndResume(appCtx) }
+            // Bounded backoff while the revocation state stays unverified: 15s, 30s, 45s,
+            // 60s, 75s (~3.75 min total), stopping as soon as a check resolves Allowed or
+            // a confirmed revocation.
+            var attempt = 0
+            while (attempt < 5 &&
+                _lockdownState.value is DeviceLockdownState.RevocationUnverified
+            ) {
+                attempt++
+                delay(BACKGROUND_RETRY_DELAY_MS * attempt)
+                if (isNetworkAvailable(appCtx) && FirebaseAuth.getInstance().currentUser != null) {
+                    runCatching { evaluateStartupAndResume(appCtx) }
+                }
             }
         }
     }

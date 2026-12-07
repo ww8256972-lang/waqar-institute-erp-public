@@ -1303,13 +1303,22 @@ class InstituteViewModel(
                     }
                 }
 
-                internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedLocalSession(
-                    context = appContext,
-                    userId = profile.uid,
-                    activeRole = roleEnum.key,
-                    isAdmin = profile.isAdmin || roleEnum == PortalRole.ADMIN
-                )
-                internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(resolvedRole.uppercase())
+                // SECURITY: only bind a role that came from a verified source (explicit caller
+                // role, bootstrapped owner e-mail, or the persisted profile). Never bind the
+                // capability gate from `_uiState.activePortalRole`, whose ADMIN default could
+                // otherwise authorize a profile-less Firebase user.
+                val verifiedRoleForGate: String? = requestedRole?.key
+                    ?: if (isOwnerEmail) PortalRole.ADMIN.key else existing?.role
+                if (!verifiedRoleForGate.isNullOrBlank()) {
+                    val gateRole = PortalRole.fromKey(verifiedRoleForGate)
+                    internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedLocalSession(
+                        context = appContext,
+                        userId = profile.uid,
+                        activeRole = gateRole.key,
+                        isAdmin = existing?.isAdmin == true || gateRole == PortalRole.ADMIN && isOwnerEmail
+                    )
+                    internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(gateRole.key.uppercase())
+                }
                 internal_compose_brahmastra.RoleCapabilityGate.refreshVerifiedJwtRoleFromFirebase()
 
                 _uiState.update {

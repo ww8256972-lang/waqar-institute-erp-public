@@ -520,10 +520,12 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
             normalized.startsWith("S0") ||
                 normalized.matches(Regex("^S\\d{2}_.*")) ->
                 setOf("ADMIN", "STUDENT")
-            // Explicit shared modules & future M01..M99 modules.
-            normalized in SHARED_PORTAL_ROUTES ||
-                normalized.matches(MODULE_PREFIX_REGEX) ->
+            // Explicit shared modules.
+            normalized in SHARED_PORTAL_ROUTES ->
                 setOf("ADMIN", "TEACHER", "STAFF", "STUDENT", "PARENT")
+            // Unknown future M## modules fail closed to Admin-only; non-admin access must be
+            // opted in explicitly via SHARED_PORTAL_ROUTES (never default-open).
+            normalized.matches(MODULE_PREFIX_REGEX) -> setOf("ADMIN")
             else -> emptySet() // Fail closed for unrecognized routes without explicit policy
         }
     }
