@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
