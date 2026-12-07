@@ -1,6 +1,5 @@
 package com.example.ui.designsystem
 
-import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -101,7 +100,7 @@ fun shouldUseHeavyGlassEffects(uiTier: UiTier): Boolean =
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = WciRadius.lg,
+    cornerRadius: Dp = WciGlass.CornerRadius,
     glowColor: Color? = null,
     strongSurface: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(WciSpacing.md),
@@ -183,13 +182,14 @@ fun GlassCard(
                 )
             }
             else -> {
-                // Admin Liquid Glass: Deep indigo base, lens-like panels with violet & cyan glow
+                // Liquid Glass: translucent frosted obsidian fill over the deep backdrop,
+                // with a restrained violet & cyan role refraction.
                 Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFF182254).copy(alpha = if (strongSurface) 0.88f else 0.78f),
-                        accentStart.copy(alpha = if (strongSurface) 0.28f else 0.18f),
-                        accentEnd.copy(alpha = if (strongSurface) 0.22f else 0.14f),
-                        Color(0xFF10173D).copy(alpha = if (strongSurface) 0.88f else 0.80f)
+                        Color(0xFF0F172A).copy(alpha = if (strongSurface) 0.84f else WciGlass.SurfaceAlpha),
+                        accentStart.copy(alpha = if (strongSurface) 0.26f else 0.16f),
+                        accentEnd.copy(alpha = if (strongSurface) 0.18f else 0.10f),
+                        Color(0xFF0B1120).copy(alpha = if (strongSurface) 0.84f else WciGlass.SurfaceAlpha)
                     ),
                     start = Offset(0f, 0f),
                     end = Offset(1000f, 650f)
@@ -219,24 +219,13 @@ fun GlassCard(
                 start = Offset(0f, 0f),
                 end = Offset(700f, 700f)
             )
-            isTeacherGlass -> Brush.linearGradient(
+            else -> Brush.verticalGradient(
+                // Crisp Apple-style specular rim: bright at the top edge, fading to a
+                // barely-there bottom edge.
                 colors = listOf(
-                    Color.White.copy(alpha = 0.55f),
-                    Color(0xFF10F596).copy(alpha = 0.55f),
-                    Color.White.copy(alpha = 0.25f)
-                ),
-                start = Offset(0f, 0f),
-                end = Offset(700f, 700f)
-            )
-            else -> Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.60f),
-                    accentStart.copy(alpha = 0.70f),
-                    accentEnd.copy(alpha = 0.55f),
-                    Color.White.copy(alpha = 0.22f)
-                ),
-                start = Offset(0f, 0f),
-                end = Offset(700f, 700f)
+                    Color.White.copy(alpha = WciGlass.RimTopAlpha),
+                    Color.White.copy(alpha = WciGlass.RimBottomAlpha)
+                )
             )
         }
     }
@@ -321,7 +310,7 @@ fun GlassCard(
                     )
                 }
             }
-            .border(width = if (isStudentClay) 2.2.dp else 1.2.dp, brush = borderBrush, shape = shape)
+            .border(width = if (isStudentClay) 2.2.dp else 1.dp, brush = borderBrush, shape = shape)
             .then(clickMod)
             .padding(contentPadding)
     ) {
@@ -377,10 +366,11 @@ fun LiquidPill(
             )
         )
     } else if (isDark) {
+        // Frosted Liquid Glass pill matching the card surface treatment.
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFF1B255E).copy(alpha = 0.78f),
-                palette.start.copy(alpha = 0.14f)
+                Color(0xFF0F172A).copy(alpha = WciGlass.SurfaceAlpha),
+                palette.start.copy(alpha = 0.16f)
             )
         )
     } else {
@@ -479,14 +469,15 @@ fun ClayActionTile(
         animationSpec = WciMotion.bouncySpring(),
         label = "clayScale"
     )
-    val shape = RoundedCornerShape(WciRadius.xl)
+    val shape = RoundedCornerShape(WciGlass.CornerRadius)
 
-    val clayBrush = if (isDark) {
+    val glassBrush = if (isDark) {
+        // Translucent frosted dark glass with the accent color as a soft refraction.
         Brush.linearGradient(
             colors = listOf(
-                accentColor.copy(alpha = 0.36f),
-                Color(0xFF1A255C).copy(alpha = 0.92f),
-                accentColor.copy(alpha = 0.22f)
+                accentColor.copy(alpha = 0.20f),
+                Color(0xFF0F172A).copy(alpha = WciGlass.SurfaceAlpha),
+                accentColor.copy(alpha = 0.12f)
             ),
             start = Offset(0f, 0f),
             end = Offset(500f, 400f)
@@ -494,9 +485,9 @@ fun ClayActionTile(
     } else {
         Brush.linearGradient(
             colors = listOf(
-                Color.White,
-                accentColor.copy(alpha = 0.14f),
-                Color(0xFFF8FAFC)
+                Color.White.copy(alpha = 0.96f),
+                accentColor.copy(alpha = 0.12f),
+                Color(0xFFF8FAFC).copy(alpha = 0.94f)
             ),
             start = Offset(0f, 0f),
             end = Offset(500f, 400f)
@@ -507,31 +498,31 @@ fun ClayActionTile(
         modifier = modifier
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .scale(scale)
-            .heightIn(min = 64.dp)
+            .heightIn(min = 60.dp)
             .shadow(
-                elevation = if (isDark) 14.dp else 8.dp,
+                elevation = if (isDark) 6.dp else 4.dp,
                 shape = shape,
-                ambientColor = accentColor.copy(alpha = 0.42f),
-                spotColor = accentColor.copy(alpha = 0.42f)
+                ambientColor = accentColor.copy(alpha = 0.30f),
+                spotColor = accentColor.copy(alpha = 0.30f)
             )
             .clip(shape)
-            .background(clayBrush, shape)
+            .background(glassBrush, shape)
             .drawBehind {
-                // Top-left 3D clay specular rim
-                drawRoundRect(
-                    color = Color.White.copy(alpha = if (isDark) 0.25f else 0.75f),
-                    topLeft = Offset(2.dp.toPx(), 2.dp.toPx()),
-                    size = Size(size.width - 4.dp.toPx(), size.height - 4.dp.toPx()),
-                    cornerRadius = CornerRadius(WciRadius.xl.toPx(), WciRadius.xl.toPx()),
-                    style = Stroke(width = 2.5.dp.toPx())
+                // Subtle inner top sheen (no heavy per-frame blur).
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                        startY = 0f,
+                        endY = size.height * 0.45f
+                    )
                 )
             }
             .border(
-                width = 1.5.dp,
-                brush = Brush.linearGradient(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
                     colors = listOf(
-                        if (isDark) Color.White.copy(alpha = 0.6f) else Color(0x260F172A),
-                        accentColor.copy(alpha = 0.7f)
+                        Color.White.copy(alpha = WciGlass.RimTopAlpha),
+                        Color.White.copy(alpha = WciGlass.RimBottomAlpha)
                     )
                 ),
                 shape = shape
@@ -543,15 +534,15 @@ fun ClayActionTile(
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onClick()
             }
-            .padding(WciSpacing.md)
+            .padding(12.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(40.dp)
                     .background(
                         brush = Brush.linearGradient(
                             colors = listOf(
@@ -559,16 +550,16 @@ fun ClayActionTile(
                                 accentColor.copy(alpha = 0.65f)
                             )
                         ),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(12.dp)
                     )
-                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
+                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = title,
                     tint = Color(0xFF060919),
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -576,15 +567,19 @@ fun ClayActionTile(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(
                         color = WciColors.textPrimary,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        lineHeight = 15.sp
                     ),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall.copy(
-                        color = WciColors.textSecondary
+                        color = WciColors.textSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -723,36 +718,10 @@ fun ShimmerButton(
 }
 
 // ============================================================================
-// 4. MULTI-COLOR LIQUID AURORA & SINE WAVE BACKGROUND ENGINE
+// 4. CALM LIQUID GLASS AMBIENT BACKDROP ENGINE
 //    (Used on Login AND inside the Portal Shell with Per-Tab Color Shifting)
+//    Static by design: no flowing wave lines, no shader, zero per-frame redraws.
 // ============================================================================
-
-private const val NEON_AURORA_AGSL = """
-    uniform float2 uResolution;
-    uniform float uTime;
-    uniform float4 uColorStart;
-    uniform float4 uColorEnd;
-
-    half4 main(float2 fragCoord) {
-        float2 uv = fragCoord / uResolution.xy;
-        // Rich sapphire-violet base (never pitch black!)
-        float3 baseBg = float3(0.055, 0.082, 0.225);
-
-        float w1 = sin(uv.x * 4.5 + uTime * 1.3) * 0.14 + 0.30;
-        float w2 = cos(uv.x * 3.6 - uTime * 0.95 + 1.4) * 0.14 + 0.56;
-        float w3 = sin(uv.x * 5.8 + uTime * 1.6 + 2.8) * 0.11 + 0.78;
-
-        float g1 = smoothstep(0.28, 0.0, abs(uv.y - w1));
-        float g2 = smoothstep(0.30, 0.0, abs(uv.y - w2));
-        float g3 = smoothstep(0.25, 0.0, abs(uv.y - w3));
-
-        float3 col = baseBg;
-        col += uColorStart.rgb * (g1 * 0.58 + g3 * 0.28);
-        col += uColorEnd.rgb * (g2 * 0.54 + g3 * 0.26);
-        col += float3(0.0, 0.85, 1.0) * (g3 * 0.22);
-        return half4(col, 1.0);
-    }
-"""
 
 @Composable
 fun NeonWaveBackground(
@@ -760,45 +729,18 @@ fun NeonWaveBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit = {}
 ) {
-    val uiTier = LocalUiTier.current
     val isDark = LocalIsDarkTheme.current
-    val animateWaves = shouldAnimateNeonWaves(uiTier)
-    val phase = if (animateWaves) {
-        val infiniteTransition = rememberInfiniteTransition(label = "waveBgTransition")
-        infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2f * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(
-                    durationMillis = 8000,
-                    easing = LinearEasing
-                ),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "wavePhase"
-        ).value
-    } else {
-        0.6f
-    }
-
-    val animStartColor by animateColorAsState(
+    // Only the palette change animates (180 ms); the backdrop itself is static.
+    val ambientStartColor by animateColorAsState(
         targetValue = palette.start,
-        animationSpec = tween(durationMillis = if (animateWaves) 550 else 180, easing = FastOutSlowInEasing),
-        label = "bgWaveStartColor"
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "bgAmbientStartColor"
     )
-    val animEndColor by animateColorAsState(
+    val ambientEndColor by animateColorAsState(
         targetValue = palette.end,
-        animationSpec = tween(durationMillis = if (animateWaves) 550 else 180, easing = FastOutSlowInEasing),
-        label = "bgWaveEndColor"
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "bgAmbientEndColor"
     )
-
-    val rememberedShader = remember(animateWaves) {
-        if (animateWaves && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(NEON_AURORA_AGSL) }.getOrNull()
-        } else {
-            null
-        }
-    }
 
     Box(
         modifier = modifier
@@ -806,120 +748,58 @@ fun NeonWaveBackground(
             .background(
                 brush = Brush.verticalGradient(
                     colors = if (isDark) {
+                        // Deep luxury obsidian / midnight glass.
                         listOf(
-                            Color(0xFF0B1130),
-                            Color(0xFF131B47),
-                            Color(0xFF090E28)
+                            Color(0xFF080C16),
+                            Color(0xFF0F172A),
+                            Color(0xFF0B1120)
                         )
                     } else {
+                        // Crisp alabaster / ice glass.
                         listOf(
-                            Color(0xFFEEF2FF),
                             Color(0xFFF8FAFC),
+                            Color(0xFFEEF2FF),
                             Color(0xFFE0F2FE)
                         )
                     }
                 )
             )
     ) {
-        if (animateWaves) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                if (w <= 1f || h <= 1f) return@Canvas
-
-                val shader = rememberedShader
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && uiTier == UiTier.ULTRA && isDark && shader != null) {
-                    shader.setFloatUniform("uResolution", w, h)
-                    shader.setFloatUniform("uTime", phase)
-                    shader.setFloatUniform(
-                        "uColorStart",
-                        animStartColor.red,
-                        animStartColor.green,
-                        animStartColor.blue,
-                        1f
-                    )
-                    shader.setFloatUniform(
-                        "uColorEnd",
-                        animEndColor.red,
-                        animEndColor.green,
-                        animEndColor.blue,
-                        1f
-                    )
-                    drawRect(brush = ShaderBrush(shader))
-                } else {
-                    // Multi-color radial aurora blooms + 4 flowing liquid sine waves
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(animStartColor.copy(alpha = 0.34f), Color.Transparent),
-                            center = Offset(w * (0.22f + 0.08f * sin(phase)), h * 0.20f),
-                            radius = w * 0.78f
-                        )
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(animEndColor.copy(alpha = 0.30f), Color.Transparent),
-                            center = Offset(w * (0.80f - 0.08f * cos(phase)), h * 0.55f),
-                            radius = w * 0.75f
-                        )
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(WciColors.Info.copy(alpha = 0.22f), Color.Transparent),
-                            center = Offset(w * 0.45f, h * 0.85f),
-                            radius = w * 0.70f
-                        )
-                    )
-
-                    val waveColors = listOf(
-                        animStartColor,
-                        animEndColor,
-                        WciColors.Info,
-                        Color(0xFFA855F7)
-                    )
-
-                    for (waveIndex in 0..3) {
-                        val path = Path()
-                        val yBase = h * (0.22f + waveIndex * 0.20f)
-                        val amp = h * (0.045f - waveIndex * 0.006f)
-                        path.moveTo(0f, yBase)
-                        val step = (w / 36f).coerceAtLeast(8f)
-                        var x = 0f
-                        while (x <= w + step) {
-                            val angle = (x / w) * 2.2f * PI.toFloat() + phase * (1f + waveIndex * 0.25f) + waveIndex * 1.1f
-                            val y = yBase + sin(angle) * amp
-                            path.lineTo(x, y)
-                            x += step
-                        }
-                        val c1 = waveColors[waveIndex % waveColors.size]
-                        val c2 = waveColors[(waveIndex + 1) % waveColors.size]
-                        drawPath(
-                            path = path,
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    c1.copy(alpha = 0.42f),
-                                    c2.copy(alpha = 0.48f),
-                                    c1.copy(alpha = 0.35f)
-                                )
-                            ),
-                            style = Stroke(width = (3.5f - waveIndex * 0.4f).dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
-                }
-            }
-        } else if (uiTier == UiTier.STANDARD) {
-            // Static lightweight accent tint for <4GB RAM phones: zero per-frame wave Path/sin/blur redraws
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                animStartColor.copy(alpha = if (isDark) 0.14f else 0.07f),
-                                Color.Transparent,
-                                animEndColor.copy(alpha = if (isDark) 0.12f else 0.06f)
-                            )
-                        )
-                    )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 1f || h <= 1f) return@Canvas
+            // At most 3 static, ultra-subtle ambient glow pools (alpha <= 0.14) anchored
+            // at the screen corners. No wave paths, no strokes crossing cards or text.
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        ambientStartColor.copy(alpha = if (isDark) WciGlass.AmbientGlowMaxAlpha else 0.10f),
+                        Color.Transparent
+                    ),
+                    center = Offset(0f, 0f),
+                    radius = w * 0.85f
+                )
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        ambientEndColor.copy(alpha = if (isDark) 0.12f else 0.08f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w, h * 0.55f),
+                    radius = w * 0.80f
+                )
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        WciColors.Info.copy(alpha = if (isDark) 0.08f else 0.06f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.45f, h),
+                    radius = w * 0.75f
+                )
             )
         }
         content()

@@ -301,6 +301,18 @@ object WciRadius {
     val pill: Dp = 999.dp
 }
 
+/**
+ * Liquid Glass surface tokens (Sprint Phase 3 of 5): calm, static, Apple-style depth.
+ * The ambient backdrop is intentionally static - no per-frame wave or shader work.
+ */
+object WciGlass {
+    val CornerRadius: Dp = 20.dp
+    const val SurfaceAlpha: Float = 0.72f
+    const val RimTopAlpha: Float = 0.22f
+    const val RimBottomAlpha: Float = 0.06f
+    const val AmbientGlowMaxAlpha: Float = 0.14f
+}
+
 object WciSpacing {
     val xxs: Dp = 4.dp
     val xs: Dp = 8.dp

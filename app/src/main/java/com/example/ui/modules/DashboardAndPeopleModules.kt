@@ -790,7 +790,7 @@ fun AdminDashboardModule(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ClayActionTile(
-                        title = "+ Add Student",
+                        title = "Add Student",
                         subtitle = "Admission & Photo",
                         icon = Icons.Default.PersonAdd,
                         accentColor = WciColors.Info,
@@ -814,7 +814,7 @@ fun AdminDashboardModule(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ClayActionTile(
-                        title = "Roll Call & QR",
+                        title = "Roll Call",
                         subtitle = "Batch Attendance",
                         icon = Icons.Default.QrCodeScanner,
                         accentColor = WciColors.PurpleVibrant,
@@ -823,7 +823,7 @@ fun AdminDashboardModule(
                         testTag = "quick_attendance_tile"
                     )
                     ClayActionTile(
-                        title = "Exams & CBT",
+                        title = "Exams",
                         subtitle = "24h Schedule & Qs",
                         icon = Icons.Default.Quiz,
                         accentColor = WciColors.NeonMagenta,
@@ -847,7 +847,7 @@ fun AdminDashboardModule(
                         testTag = "quick_add_teacher_tile"
                     )
                     ClayActionTile(
-                        title = "Manage Parents",
+                        title = "Parents",
                         subtitle = "Add Parent User & PTM",
                         icon = Icons.Default.FamilyRestroom,
                         accentColor = WciColors.AmberWarm,
@@ -862,7 +862,7 @@ fun AdminDashboardModule(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ClayActionTile(
-                        title = "Mark Attendance",
+                        title = "Attendance",
                         subtitle = "Roster & QR Scan",
                         icon = Icons.AutoMirrored.Filled.FactCheck,
                         accentColor = WciColors.SuccessNeon,
@@ -870,7 +870,7 @@ fun AdminDashboardModule(
                         modifier = Modifier.weight(1f)
                     )
                     ClayActionTile(
-                        title = "Exams & Marks",
+                        title = "Exams",
                         subtitle = "CBT & Marksheets",
                         icon = Icons.Default.Quiz,
                         accentColor = WciColors.PurpleVibrant,
@@ -884,7 +884,7 @@ fun AdminDashboardModule(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ClayActionTile(
-                        title = "Study Material",
+                        title = "Materials",
                         subtitle = "Notes & Labs",
                         icon = Icons.AutoMirrored.Filled.LibraryBooks,
                         accentColor = WciColors.Info,
@@ -892,7 +892,7 @@ fun AdminDashboardModule(
                         modifier = Modifier.weight(1f)
                     )
                     ClayActionTile(
-                        title = "Gemini AI Hub",
+                        title = "AI Hub",
                         subtitle = "Quiz & Lesson Plan",
                         icon = Icons.Default.AutoAwesome,
                         accentColor = WciColors.NeonMagenta,
@@ -907,7 +907,7 @@ fun AdminDashboardModule(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ClayActionTile(
-                        title = "Mark Sheets",
+                        title = "Marksheets",
                         subtitle = "Grades & Rank Card",
                         icon = Icons.Default.EmojiEvents,
                         accentColor = WciColors.PurpleVibrant,
@@ -929,7 +929,7 @@ fun AdminDashboardModule(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ClayActionTile(
-                        title = if (isParent) "QR Certificates" else "Online CBT Exam",
+                        title = if (isParent) "Certificates" else "CBT Exam",
                         subtitle = if (isParent) "Verified Diploma" else "Practice & Tests",
                         icon = if (isParent) Icons.Default.WorkspacePremium else Icons.Default.Quiz,
                         accentColor = WciColors.Info,
@@ -937,7 +937,7 @@ fun AdminDashboardModule(
                         modifier = Modifier.weight(1f)
                     )
                     ClayActionTile(
-                        title = if (isParent) "Notices & PTM" else "AI Doubt Tutor",
+                        title = if (isParent) "Notices" else "AI Tutor",
                         subtitle = if (isParent) "Institute Alerts" else "24x7 Gemini Help",
                         icon = if (isParent) Icons.Default.Campaign else Icons.Default.AutoAwesome,
                         accentColor = WciColors.SuccessNeon,
