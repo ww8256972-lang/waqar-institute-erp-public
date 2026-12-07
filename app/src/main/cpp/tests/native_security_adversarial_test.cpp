@@ -184,8 +184,11 @@ void testConstantTimeCompare() {
     std::string spaced;
     for (size_t i = 0; i < expected.size(); ++i) {
         if (i > 0 && i % 8 == 0) spaced.push_back(':');
-        const char c = expected[i];
-        spaced.push_back((i % 2 == 0) ? static_cast<char>(c - 'a' + 'A') : c);
+        char c = expected[i];
+        // Only letters a-f get the case flip; digits must pass through unchanged
+        // (c - 'a' + 'A' on a digit would produce a non-hex control character).
+        if (i % 2 == 0 && c >= 'a' && c <= 'f') c = static_cast<char>(c - 'a' + 'A');
+        spaced.push_back(c);
     }
     CHECK(constantTimeHexEquals(expected, normalizeHexLower(spaced.c_str())));
 
