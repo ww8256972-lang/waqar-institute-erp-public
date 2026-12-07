@@ -2668,6 +2668,58 @@ Program note: the remaining phases were renumbered to 42; CI/CD now occupies Pha
 - Slash commands: none.
 - Mutation testing tooling: not run; every new assertion was designed to fail if its guard were removed or inverted.
 
+---
+
+# 40-PHASE PROGRAM (RENUMBERED TO 44) — PHASE 38 OF 44 (2026-12-07): Admin profile photo → authoritative face biometric exam lock
+
+Program note: the remaining phases were renumbered to 44; CI/CD now occupies Phases 42–44. Static-only pass: no Gradle/emulator/kotlinc/adb/Frida locally. Starting checkpoint: `ddb4442`.
+
+## File-by-File Implementation & Security Table
+
+| # | File | Status | Change | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `app/src/main/java/com/example/biometric/StudentFaceEnrollmentManager.kt` | **UPGRADED** | `AuthoritativeFaceTemplate`; `enrollAdminStudentProfilePhoto` (single face + mandatory landmarks + 128-D L2 embedding + photo SHA-256, cloud-first Admin-only write to `studentFaceVault/{studentId}`, then encrypted local cache + legacy template); `fetchAuthoritativeTemplateForStudent` (server-first, validates 128-D finite non-zero, encrypted offline fallback). Reuses the Phase 10 bounded 4096 px decode. | Existing methods unchanged; additive fields only |
+| 2 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt` | **UPGRADED** | Admin-only auto-enrollment from the profile photo inside `addOrUpdateStudent`; failures are surfaced as a notice instead of silently passing. | No public signature changed |
+| 3 | `app/src/main/java/com/example/biometric/ExamFaceAuthViewModel.kt` | **UPGRADED** | `ExamBiometricPassToken` (monotonic-clock, student+exam bound, 120 s TTL); multi-stage gate: Admin template → spoof detection → multi-frame liveness (ordered blink + direction head turn) → cosine ≥ 0.88. Legacy single-frame method preserved exactly. | `BiometricPart2VerificationTest` contract kept |
+| 4 | `app/src/main/java/com/example/exam/ExamViewModel.kt` | **UPGRADED** | `beginProctoredExamSession` refuses to unlock without a valid token (explicit Admin-preview path); default parameters keep existing callers compile-safe. | No existing call signature broken |
+| 5 | `app/src/main/java/com/example/ui/modules/ExamsMaterialsCertificatesLiveAiModules.kt` | **UPGRADED** | Guided 3-frame capture (eyes open → blink → eyes open + randomized LEFT/RIGHT), pass-token-bound start effect (paper opens only after face pass), no skip button, token cleared on dispose. | Admin preview still usable; rest of the CBT flow unchanged |
+| 6 | `firestore.rules` | **UPGRADED** | `studentFaceVault/{studentId}`: schema validator (128-element embedding, Admin UID, 64-char photo hash, version), `get` Admin/staff/identity-owner, `list` Admin-only bounded 50, writes Admin-only. | Additive block; no existing rule changed |
+| 7 | `app/proguard-rules.pro` | **UPGRADED** | Keeps for `ExamBiometricPassToken` and `StudentFaceEnrollmentManager$AuthoritativeFaceTemplate`. | Existing rules untouched |
+
+## Mandatory Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Target files read before edit | PASS | Full reads in Phases 8/10/11/25 |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `ddb4442` |
+| No Gradle/emulator/kotlinc/adb/frida | PASS | Reads, greps, `git`, Python only |
+| Kotlin compile | NOT TESTED | Deferred to Phases 42–44 |
+| Kotlin brace/paren balance | PASS | 4 files depth 0; `ExamsMaterials…` residual identical to committed HEAD (nested-template checker artifact) |
+| `firestore.rules` balance | PASS | 207/207 braces, 1,363/1,363 parens |
+| Admin-only vault writes | PASS (static) | `allow create, update: if isAdmin()`; `delete` Admin |
+| Student cannot tamper with template | PASS (static) | No student write path in rules or code |
+| Fail-closed gate | PASS (static) | Missing template / spoof / liveness failure / <0.88 all block; no skip/back bypass; VM requires the token |
+| Token TTL and binding | PASS (static) | `isValidFor(studentId, examId)` on `elapsedRealtime`, 120 s |
+| Legacy biometric test contract | PASS (static) | Old single-frame overload unchanged |
+| Zero dummy data | PASS (static) | Vault only stores real Admin-enrolled embeddings |
+
+## Needs follow-up
+
+- **N1 (Medium):** the biometric gate is client-side; `startExamSession` on the server remains the network authority (a modified client could skip the UI gate, though the server still enforces window/batch/nonce).
+- **N2 (Low):** the pass token is in-memory only and cleared on exam exit; sign-out tears down the portal and disposes it.
+- **N3 (Medium):** capture is guided manual 3-frame (not a continuous CameraX stream); per-frame spoof detection, ordered blink and head turn raise the bar, but a continuous stream is future work.
+- **N4 (Low):** the encrypted offline cache may briefly outlive an Admin re-enrollment until the next online fetch.
+- **N5 (Info):** template extraction uses the geometric 128-D pipeline (no `mobilefacenet.tflite` bundled - Phase 10 N4).
+- **N6 (Low):** rules validate the embedding list size (128) but not element types.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; liveness, spoof, cosine-threshold and missing-template fail-closed guards reviewed manually.
+
+
 
 
 

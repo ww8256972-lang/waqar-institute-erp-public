@@ -1992,6 +1992,11 @@ fun ExamsMaterialsCertificatesModuleScreen(
         var faceStatusText by remember {
             mutableStateOf("Facial Biometric Gate: Verify Registered Student Identity (${livenessChallenge.instruction})")
         }
+        val biometricPassToken by faceAuthViewModel.passToken.collectAsState()
+        val requiredHeadTurnDirection = remember(exam.id) {
+            if (java.security.SecureRandom().nextBoolean()) "LEFT" else "RIGHT"
+        }
+        var capturedFrames by remember(exam.id) { mutableStateOf(listOf<android.graphics.Bitmap>()) }
         var remainingSeconds by remember(exam.id) {
             mutableIntStateOf(exam.effectiveDurationSeconds)
         }
@@ -2017,17 +2022,25 @@ fun ExamsMaterialsCertificatesModuleScreen(
                         secondaryDisplayAlert = activation.reason
                     }
                 }
-                if (examSandboxActivated) {
-                    val activity = com.example.media.SecureWindowController.tailrecFindActivity(context)
-                    proctoredExamViewModel.beginProctoredExamSession(
-                        activity = activity,
-                        exam = exam,
-                        studentId = studentId,
-                        studentName = studentName,
-                        questionCount = 50
-                    )
-                }
             }
+        }
+
+        // HARD BIOMETRIC GATE: the paper can only open after the face gate issues a fresh,
+        // exam-bound pass token (or for an explicit Admin preview).
+        LaunchedEffect(exam.id, examSandboxActivated, faceVerified, biometricPassToken, isAdminPreview) {
+            if (!examSandboxActivated || !faceVerified) return@LaunchedEffect
+            if (!isAdminPreview && biometricPassToken?.isValidFor(studentId, exam.id) != true) return@LaunchedEffect
+            val activity = com.example.media.SecureWindowController.tailrecFindActivity(context)
+            proctoredExamViewModel.beginProctoredExamSession(
+                activity = activity,
+                exam = exam,
+                studentId = studentId,
+                studentName = studentName,
+                questionCount = 50,
+                biometricPassToken = biometricPassToken,
+                isAdminPreview = isAdminPreview
+            )
+            faceAuthViewModel.clearPassToken()
         }
 
         // Maha Brahmastra #4: Continuous 2-Second Native C++ Anti-Frida / ptrace / /proc/self/maps Watchdog
@@ -2180,23 +2193,37 @@ fun ExamsMaterialsCertificatesModuleScreen(
                 lifecycleOwner.lifecycle.removeObserver(observer)
                 proctoredExamViewModel.releaseExamSecurityShield(activity)
                 AntiOverlayShield.applyWindowOverlayShield(activity, false)
+                faceAuthViewModel.clearPassToken()
             }
         }
 
-        // Preserve Face Biometric capture workflow cleanly
+        // Guided multi-frame capture: open eyes -> blink -> open eyes + randomized head turn.
         val selfieCameraLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.TakePicturePreview()
         ) { capturedBitmap ->
-            val photoUri = studentRecord?.photoUri.orEmpty()
-            faceAuthViewModel.verifyStudentFaceForExam(
-                context = context,
-                studentId = studentId,
-                admissionPhotoDataUri = photoUri,
-                liveSelfieBitmap = capturedBitmap,
-                onVerifiedSuccess = {
-                    faceVerified = true
+            if (capturedBitmap == null) {
+                faceStatusText = "Live camera capture was cancelled. The exam remains locked."
+            } else {
+                capturedFrames = capturedFrames + capturedBitmap
+                if (capturedFrames.size >= com.example.biometric.ExamFaceAuthViewModel.MIN_LIVENESS_FRAMES) {
+                    faceAuthViewModel.verifyStudentFaceForExam(
+                        context = context,
+                        studentId = studentId,
+                        examId = exam.id,
+                        liveFrames = capturedFrames,
+                        requiredHeadTurnDirection = requiredHeadTurnDirection,
+                        onVerifiedSuccess = {
+                            faceVerified = true
+                        }
+                    )
+                    capturedFrames = emptyList()
+                } else {
+                    faceStatusText = "Captured ${capturedFrames.size}/3. Next: " + when (capturedFrames.size) {
+                        1 -> "BLINK now (eyes closed)."
+                        else -> "eyes OPEN and turn your head $requiredHeadTurnDirection."
+                    }
                 }
-            )
+            }
         }
 
         LaunchedEffect(proctoredState.isSubmitted, proctoredState.submittedResult, proctoredState.lastGradingOutcome) {
@@ -2339,7 +2366,7 @@ fun ExamsMaterialsCertificatesModuleScreen(
                             text = examSandboxFailure ?: "Required exam sandbox activation is pending. The exam cannot start until it is active.",
                             style = MaterialTheme.typography.bodyMedium.copy(color = WciColors.Danger)
                         )
-                    } else if (!faceVerified) {
+                    } else if (!faceVerified && !isAdminPreview) {
                         if (!frontCameraCheck.hasPhysicalFrontCamera && !isAdminPreview) {
                             Text(
                                 text = "Hardware Camera Warning: ${frontCameraCheck.reason}",
@@ -2347,7 +2374,14 @@ fun ExamsMaterialsCertificatesModuleScreen(
                             )
                         }
                         ShimmerButton(
-                            text = "Verify Student Face (${livenessChallenge.label})",
+                            text = if (capturedFrames.isEmpty()) {
+                                "Verify Student Face - Capture 1/3 (eyes open)"
+                            } else {
+                                "Capture ${capturedFrames.size + 1}/3 - " + when (capturedFrames.size) {
+                                    1 -> "BLINK (eyes closed)"
+                                    else -> "eyes OPEN + turn head $requiredHeadTurnDirection"
+                                }
+                            },
                             icon = Icons.Default.FaceRetouchingNatural,
                             onClick = {
                                 if (!frontCameraCheck.hasPhysicalFrontCamera && !isAdminPreview) {

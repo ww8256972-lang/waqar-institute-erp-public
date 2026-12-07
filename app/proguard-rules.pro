@@ -175,3 +175,7 @@
 # 14. Broad safety net for every enterprise *Models file across Student/Teacher/Admin
 # (individual @Keep-annotated model classes are additionally protected by androidx.annotation.Keep).
 -keep class com.waqar.institute.enterprise.*Models** { *; }
+
+# 15. Exam biometric pass token + authoritative Admin face-vault template
+-keep class com.example.biometric.ExamBiometricPassToken { *; }
+-keep class com.example.biometric.StudentFaceEnrollmentManager$AuthoritativeFaceTemplate { *; }

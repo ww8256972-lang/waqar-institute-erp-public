@@ -1425,6 +1425,27 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
+    // ===============================================================
+    // [ADMIN-ENROLLED FACE VAULT] Authoritative 128-D template. Student read-own only;
+    // only Admin can enroll/overwrite (a student can never tamper with their template).
+    // ===============================================================
+    function isValidStudentFaceVault(data, studentId) {
+      return data.keys().hasAll(['studentId', 'embedding', 'enrolledByAdminUid', 'photoSha256', 'enrolledAtMillis', 'version']) &&
+        data.studentId == studentId &&
+        data.embedding is list && data.embedding.size() == 128 &&
+        isValidString(data.enrolledByAdminUid, 1, 128) &&
+        isValidString(data.photoSha256, 64, 64) &&
+        data.enrolledAtMillis is int && data.enrolledAtMillis > 0 &&
+        data.version is int && data.version >= 1;
+    }
+
+    match /studentFaceVault/{studentId} {
+      allow get: if isAdmin() || isStaff() || (isSignedIn() && matchesAuthenticatedIdentity(studentId));
+      allow list: if isAdmin() && isBoundedListQuery(50);
+      allow create, update: if isAdmin() && isValidStudentFaceVault(request.resource.data, studentId);
+      allow delete: if isAdmin();
+    }
+
     // Explicit global default-deny catch-all (defense-in-depth; Firestore denies by default).
     match /{document=**} {
       allow read, write: if false;

@@ -69,8 +69,23 @@ class ExamViewModel(
         exam: ExamRecord,
         studentId: String,
         studentName: String,
-        questionCount: Int = 50
+        questionCount: Int = 50,
+        biometricPassToken: com.example.biometric.ExamBiometricPassToken? = null,
+        isAdminPreview: Boolean = false
     ) {
+        // HARD BIOMETRIC GATE: the paper never unlocks without a fresh, exam-bound pass token
+        // issued by ExamFaceAuthViewModel after Admin-template + liveness + spoof + 0.88 match.
+        if (!isAdminPreview && (biometricPassToken == null ||
+                !biometricPassToken.isValidFor(studentId, exam.id))
+        ) {
+            _examState.value = ActiveProctoredExamState(
+                exam = exam,
+                studentId = studentId,
+                studentName = studentName,
+                securityAlertBanner = "BIOMETRIC VERIFICATION REQUIRED: Admin-enrolled profile photo, live multi-frame liveness and a 0.88+ face match must pass before this exam can open."
+            )
+            return
+        }
         activeExamActivityRef = activity?.let { WeakReference(it) }
 
         // Rule 2: Enforce FLAG_SECURE screenshot & screen-recording shield

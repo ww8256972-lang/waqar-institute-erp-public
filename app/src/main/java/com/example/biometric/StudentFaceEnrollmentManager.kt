@@ -36,6 +36,8 @@ data class EnrolledFaceTemplate(
 
 object StudentFaceEnrollmentManager {
     private const val SECURE_KEY_PREFIX = "stu_bio_face_v2_"
+    private const val FACE_VAULT_COLLECTION = "studentFaceVault"
+    private const val FACE_VAULT_PREF_PREFIX = "stu_face_vault_v1_"
     private const val MAX_HEAD_EULER_DEGREES = 22.0f
     private const val MIN_LIVE_EYE_OPEN = 0.45f
     private const val MAX_ENCODED_IMAGE_CHARS = 12_000_000
@@ -305,4 +307,199 @@ object StudentFaceEnrollmentManager {
         }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }.getOrNull()
+
+    // =========================================================================
+    // Admin-enrolled authoritative face vault (studentFaceVault/{studentId})
+    // =========================================================================
+
+    data class AuthoritativeFaceTemplate(
+        val studentId: String,
+        val embedding: FloatArray,
+        val enrolledByAdminUid: String,
+        val photoSha256: String,
+        val enrolledAtMillis: Long,
+        val version: Int,
+        val fromCloud: Boolean
+    )
+
+    /**
+     * Enrolls a student's authoritative face template from the Admin-uploaded profile photo.
+     * Admin-only (Firestore rules enforce the write); a student can never overwrite it.
+     * Rejects zero-face, multi-face and landmark-less photos so Admin gets an immediate error.
+     */
+    suspend fun enrollAdminStudentProfilePhoto(
+        context: Context,
+        studentId: String,
+        photoDataUri: String,
+        adminUid: String
+    ): Result<AuthoritativeFaceTemplate> = runCatching {
+        require(studentId.isNotBlank()) { "Student ID is required." }
+        require(adminUid.isNotBlank()) { "Admin UID is required." }
+        require(photoDataUri.isNotBlank()) { "Student profile photo is required." }
+
+        val bitmap = decodeDataUriToBitmap(photoDataUri)
+            ?: throw IllegalArgumentException("Student profile photo could not be decoded.")
+
+        val detector = FaceDetection.getClient(detectorOptions)
+        val faces = detector.process(InputImage.fromBitmap(bitmap, 0)).await()
+        require(faces.isNotEmpty()) { "No face detected in the Admin profile photo." }
+        require(faces.size == 1) { "Multiple faces (${faces.size}) detected - upload a single-student portrait." }
+        val face = faces.first()
+        require(hasMandatoryLandmarks(face)) { "Facial landmarks unclear in the Admin profile photo." }
+
+        val embedding = com.waqar.institute.biometric.FaceBiometricVerificationEngine
+            .extractUnified128DFaceIdentityEmbedding(bitmap, face)
+            .takeIf { com.waqar.institute.biometric.FaceBiometricVerificationEngine.isValidEmbeddingVector(it) }
+            ?: throw IllegalStateException("Could not extract a valid 128-D face template from the profile photo.")
+        require(embedding.size == 128) { "Face template must be exactly 128 dimensions." }
+        val normSq = embedding.sumOf { it.toDouble() * it.toDouble() }
+        require(normSq.isFinite() && normSq > 1e-8) { "Face template has zero norm." }
+
+        val base64Payload = photoDataUri.substringAfter("base64,", photoDataUri)
+        val imageBytes = Base64.decode(base64Payload, Base64.DEFAULT)
+        val photoSha = try {
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(imageBytes)
+                .joinToString("") { "%02x".format(it) }
+        } finally {
+            java.util.Arrays.fill(imageBytes, 0.toByte())
+        }
+
+        // Cloud vault first (Admin-only write); only then cache locally.
+        val firestore = com.example.data.firestore.InstituteRepository.getConfiguredFirestore(context)
+        val docRef = firestore.collection(FACE_VAULT_COLLECTION).document(studentId)
+        val existingVersion = runCatching { docRef.get().await().getLong("version") ?: 0L }.getOrDefault(0L)
+        val version = (existingVersion + 1L).toInt()
+        val enrolledAt = System.currentTimeMillis()
+        val payload = mapOf(
+            "studentId" to studentId,
+            "embedding" to embedding.map { it.toDouble() },
+            "enrolledByAdminUid" to adminUid,
+            "photoSha256" to photoSha,
+            "enrolledAtMillis" to enrolledAt,
+            "version" to version,
+            "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+        )
+        val cloudSynced = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+            docRef.set(payload).await()
+            true
+        } ?: false
+        check(cloudSynced) { "Could not sync the face template to the cloud vault. Retry when online." }
+
+        val template = AuthoritativeFaceTemplate(
+            studentId = studentId,
+            embedding = embedding,
+            enrolledByAdminUid = adminUid,
+            photoSha256 = photoSha,
+            enrolledAtMillis = enrolledAt,
+            version = version,
+            fromCloud = true
+        )
+        cacheAuthoritativeTemplateLocally(context, template)
+        // Preserve the legacy local template used by the single-frame fallback flow.
+        saveTemplateToVault(
+            context,
+            EnrolledFaceTemplate(
+                studentId = studentId,
+                featureVector = embedding,
+                leftEyeOpenProb = face.leftEyeOpenProbability ?: 0.85f,
+                rightEyeOpenProb = face.rightEyeOpenProbability ?: 0.85f,
+                smilingProb = face.smilingProbability ?: 0.5f,
+                enrolledAtEpochMs = enrolledAt
+            )
+        )
+        template
+    }
+
+    /**
+     * Loads the Admin-enrolled template from `studentFaceVault/{studentId}` with a validated
+     * 128-D finite, non-zero vector. Falls back to the encrypted local cache only when the
+     * cloud is unreachable and a previous Admin-synced copy exists.
+     */
+    suspend fun fetchAuthoritativeTemplateForStudent(
+        context: Context,
+        studentId: String
+    ): AuthoritativeFaceTemplate? {
+        if (studentId.isBlank()) return null
+        val cloud = runCatching {
+            val snap = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                com.example.data.firestore.InstituteRepository.getConfiguredFirestore(context)
+                    .collection(FACE_VAULT_COLLECTION)
+                    .document(studentId)
+                    .get(com.google.firebase.firestore.Source.SERVER)
+                    .await()
+            } ?: return@runCatching null
+            parseAuthoritativeTemplate(studentId, snap, fromCloud = true)
+        }.getOrNull()
+        if (cloud != null) {
+            runCatching { cacheAuthoritativeTemplateLocally(context, cloud) }
+            return cloud
+        }
+        return readCachedAuthoritativeTemplate(context, studentId)
+    }
+
+    private fun parseAuthoritativeTemplate(
+        studentId: String,
+        snap: com.google.firebase.firestore.DocumentSnapshot,
+        fromCloud: Boolean
+    ): AuthoritativeFaceTemplate? {
+        if (!snap.exists()) return null
+        val rawList = snap.get("embedding") as? List<*> ?: return null
+        val vec = rawList.mapNotNull { (it as? Number)?.toFloat() }.toFloatArray()
+        if (vec.size != 128 ||
+            !com.waqar.institute.biometric.FaceBiometricVerificationEngine.isValidEmbeddingVector(vec)
+        ) {
+            return null
+        }
+        val adminUid = snap.getString("enrolledByAdminUid").orEmpty()
+        if (adminUid.isBlank()) return null
+        return AuthoritativeFaceTemplate(
+            studentId = studentId,
+            embedding = vec,
+            enrolledByAdminUid = adminUid,
+            photoSha256 = snap.getString("photoSha256").orEmpty(),
+            enrolledAtMillis = snap.getLong("enrolledAtMillis") ?: 0L,
+            version = (snap.getLong("version") ?: 0L).toInt(),
+            fromCloud = fromCloud
+        )
+    }
+
+    private fun cacheAuthoritativeTemplateLocally(context: Context, template: AuthoritativeFaceTemplate) {
+        val prefs = openSecurePrefs(context)
+            ?: throw SecurityException("Encrypted face vault unavailable; refusing plaintext template storage.")
+        val json = org.json.JSONObject().apply {
+            put("studentId", template.studentId)
+            put("embedding", template.embedding.joinToString(",") { "%.7f".format(java.util.Locale.US, it) })
+            put("enrolledByAdminUid", template.enrolledByAdminUid)
+            put("photoSha256", template.photoSha256)
+            put("enrolledAtMillis", template.enrolledAtMillis)
+            put("version", template.version)
+        }.toString()
+        if (!prefs.edit().putString(FACE_VAULT_PREF_PREFIX + template.studentId, json).commit()) {
+            throw SecurityException("Failed to persist the authoritative face template locally.")
+        }
+    }
+
+    private fun readCachedAuthoritativeTemplate(context: Context, studentId: String): AuthoritativeFaceTemplate? {
+        val prefs = openSecurePrefs(context) ?: return null
+        val raw = prefs.getString(FACE_VAULT_PREF_PREFIX + studentId, null) ?: return null
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            val vec = obj.getString("embedding").split(",").mapNotNull { it.toFloatOrNull() }.toFloatArray()
+            if (vec.size != 128 ||
+                !com.waqar.institute.biometric.FaceBiometricVerificationEngine.isValidEmbeddingVector(vec)
+            ) {
+                return null
+            }
+            AuthoritativeFaceTemplate(
+                studentId = studentId,
+                embedding = vec,
+                enrolledByAdminUid = obj.optString("enrolledByAdminUid"),
+                photoSha256 = obj.optString("photoSha256"),
+                enrolledAtMillis = obj.optLong("enrolledAtMillis"),
+                version = obj.optInt("version"),
+                fromCloud = false
+            )
+        }.getOrNull()
+    }
 }

@@ -1971,15 +1971,19 @@ class InstituteViewModel(
                     rawGuardians = listOf(guardianLink) + rawGuardians.filterNot { it.id == guardianLink.id }
                 }
 
-                // 5. Pre-enroll student biometric face template if Admin uploaded a portrait photo
-                if (record.photoUri.isNotBlank()) {
+                // 5. Admin-only authoritative face enrollment from the profile photo
+                //    (studentFaceVault + encrypted local cache; rejects blurry/group photos).
+                if (record.photoUri.isNotBlank() && _uiState.value.activePortalRole == PortalRole.ADMIN) {
                     appContext?.let { ctx ->
                         runCatching {
-                            com.example.biometric.StudentFaceEnrollmentManager.enrollFaceFromPhotoDataUri(
+                            com.example.biometric.StudentFaceEnrollmentManager.enrollAdminStudentProfilePhoto(
                                 context = ctx,
                                 studentId = record.id,
-                                photoDataUri = record.photoUri
-                            )
+                                photoDataUri = record.photoUri,
+                                adminUid = uid
+                            ).getOrThrow()
+                        }.onFailure { err ->
+                            postMessage("Face enrollment notice: ${err.localizedMessage ?: "profile photo not usable for biometrics"}")
                         }
                     }
                 }
