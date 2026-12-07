@@ -1,0 +1,73 @@
+name: CodeQL Security Analysis
+
+on:
+  push:
+    branches: [main, security-phase-3-hardening]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: Analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ['javascript-typescript', 'java-kotlin', 'cpp']
+        queries:
+          - 'security-extended,security-and-quality'
+          - 'security-extended'
+          - 'security-extended'
+    steps:
+      - name: Attach eBPF Runtime Guard
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+          disable-sudo: true
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: ${{ matrix.queries }}
+      - name: Autobuild (javascript-typescript / java-kotlin)
+        if: matrix.language != 'cpp'
+        uses: github/codeql-action/autobuild@v3
+      - name: Build C++20 adversarial tests (cpp)
+        if: matrix.language == 'cpp'
+        run: |
+          clang++ -std=c++20 -O2 -pthread \
+            -I app/src/main/cpp \
+            app/src/main/cpp/tests/cosine_adversarial_test.cpp \
+            -o /tmp/cosine_adversarial_test
+          clang++ -std=c++20 -O2 -pthread \
+            -I app/src/main/cpp \
+            app/src/main/cpp/tests/native_security_adversarial_test.cpp \
+            -o /tmp/native_security_adversarial_test
+          clang++ -std=c++20 -O2 -pthread \
+            -I app/src/main/cpp \
+            app/src/main/cpp/tests/vault_ring_adversarial_test.cpp \
+            -o /tmp/vault_ring_adversarial_test
+          clang++ -std=c++20 -O2 -pthread \
+            -I app/src/main/cpp \
+            app/src/main/cpp/tests/vm_bytecode_adversarial_test.cpp \
+            -o /tmp/vm_bytecode_adversarial_test
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: /language/${{ matrix.language }}
+          upload: true
