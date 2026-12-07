@@ -1,0 +1,72 @@
+name: OWASP ZAP DAST
+
+on:
+  push:
+    branches: [main, security-phase-3-hardening]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  zap-baseline-hosting-dast:
+    name: OWASP ZAP Baseline DAST
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Attach eBPF Runtime Guard
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+          disable-sudo: true
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Start CI local HTTP server (firebase/hosting-prod)
+        run: |
+          python3 scripts/ci_hosting_server.py --port 4173 --dir firebase/hosting-prod &
+          SERVER_PID=$!
+          echo "SERVER_PID=$SERVER_PID" >> $GITHUB_ENV
+      - name: Wait for local HTTP server to be ready
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:4173/index.html > /dev/null 2>&1; then
+              echo "HTTP server ready on http://127.0.0.1:4173"
+              exit 0
+            fi
+            echo "Waiting for server... ($i/30)"
+            sleep 1
+          done
+          echo "ERROR: HTTP server did not start within 30 seconds" >&2
+          exit 1
+      - name: Run OWASP ZAP Baseline DAST
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: 'http://127.0.0.1:4173'
+          fail_action: true
+          allow_issue_writing: false
+          cmd_options: '-a'
+      - name: Upload ZAP reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-reports
+          path: |
+            zap-report.html
+            zap-report.md
+            zap-report.json
+          retention-days: 14
+      - name: Stop CI local HTTP server
+        if: always()
+        run: |
+          if [ -n "${{ env.SERVER_PID }}" ]; then
+            kill "$SERVER_PID" 2>/dev/null || true
+            echo "Stopped CI local HTTP server (PID $SERVER_PID)"
+          fi

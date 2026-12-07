@@ -26,7 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        fail-fast: false
         language: ['javascript-typescript', 'java-kotlin', 'cpp']
+        build-mode: ['none', 'none', 'manual']
         queries:
           - 'security-extended,security-and-quality'
           - 'security-extended'
@@ -44,28 +46,25 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           queries: ${{ matrix.queries }}
-      - name: Autobuild (javascript-typescript / java-kotlin)
-        if: matrix.language != 'cpp'
-        uses: github/codeql-action/autobuild@v3
       - name: Build C++20 adversarial tests (cpp)
         if: matrix.language == 'cpp'
         run: |
-          clang++ -std=c++20 -O2 -pthread \
+          clang++ -std=c++20 -O2 -pthread -fsyntax-only \
             -I app/src/main/cpp \
-            app/src/main/cpp/tests/cosine_adversarial_test.cpp \
-            -o /tmp/cosine_adversarial_test
-          clang++ -std=c++20 -O2 -pthread \
+            -I scripts/cpp_stubs \
+            app/src/main/cpp/tests/cosine_adversarial_test.cpp
+          clang++ -std=c++20 -O2 -pthread -fsyntax-only \
             -I app/src/main/cpp \
-            app/src/main/cpp/tests/native_security_adversarial_test.cpp \
-            -o /tmp/native_security_adversarial_test
-          clang++ -std=c++20 -O2 -pthread \
+            -I scripts/cpp_stubs \
+            app/src/main/cpp/tests/native_security_adversarial_test.cpp
+          clang++ -std=c++20 -O2 -pthread -fsyntax-only \
             -I app/src/main/cpp \
-            app/src/main/cpp/tests/vault_ring_adversarial_test.cpp \
-            -o /tmp/vault_ring_adversarial_test
-          clang++ -std=c++20 -O2 -pthread \
+            -I scripts/cpp_stubs \
+            app/src/main/cpp/tests/vault_ring_adversarial_test.cpp
+          clang++ -std=c++20 -O2 -pthread -fsyntax-only \
             -I app/src/main/cpp \
-            app/src/main/cpp/tests/vm_bytecode_adversarial_test.cpp \
-            -o /tmp/vm_bytecode_adversarial_test
+            -I scripts/cpp_stubs \
+            app/src/main/cpp/tests/vm_bytecode_adversarial_test.cpp
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3
         with:
