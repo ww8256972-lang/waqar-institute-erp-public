@@ -311,8 +311,11 @@ object ExcelMcqBankParser {
     }
 
     private fun looksLikeHeader(row: List<String>): Boolean {
-        val joined = row.joinToString(" ").lowercase()
-        return joined.contains("question") && (joined.contains("answer") || joined.contains("option"))
+        // Exact-token match only: a real first question such as
+        // "Question number 1?" with an "Option A1" cell must NOT be eaten as a header.
+        val cells = row.map { it.trim().lowercase().trimEnd(':') }
+        return cells.contains("question") &&
+            cells.any { it == "answer" || it.startsWith("option") }
     }
 
     private fun stripOptionPrefix(raw: String): String =

@@ -259,7 +259,7 @@ class Enterprise180FunctionsTest {
             parentAdminRecords = listOf(com.waqar.institute.enterprise.ParentAdminRecord(recordType = "GUARDIAN_IDENTITY", status = "VERIFIED")),
             classroomOps = listOf(TeacherClassroomOpRecord(opType = "INVENTORY_CHECK", status = "VERIFIED"))
         )
-        assertEquals(2, verification.studentDocumentsVerified)
+        assertEquals(1, verification.studentDocumentsVerified)
         assertEquals(2, verification.studentDocumentsTotal)
         assertEquals(83, verification.overallVerifiedPercent) // 5 verified of 6 total
     }

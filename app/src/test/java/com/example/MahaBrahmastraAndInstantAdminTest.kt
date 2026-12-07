@@ -532,7 +532,24 @@ class MahaBrahmastraAndInstantAdminTest {
         )
         assertEquals("Aarav Sharma", assignedPc.assignedStudentName)
         val pct0 = com.waqar.institute.academic.AcademicProSuiteEngine.computeCourseCompletionPercent("ADCA")
-        assertTrue("Initial ADCA completion % should be > 0", pct0 > 0)
+        // Seed syllabus is a template only: no topic is pre-completed (zero dummy data),
+        // so completion starts at exactly 0 until a faculty member marks a topic done.
+        assertEquals(0, pct0)
+        val firstAdcaTopic = com.waqar.institute.academic.AcademicProSuiteEngine
+            .getSyllabusTopics("ADCA").first()
+        com.waqar.institute.academic.AcademicProSuiteEngine.toggleSyllabusTopicCompletion(
+            topicId = firstAdcaTopic.id,
+            completed = true,
+            teacherName = "Test Faculty"
+        )
+        val pct1 = com.waqar.institute.academic.AcademicProSuiteEngine.computeCourseCompletionPercent("ADCA")
+        assertTrue("ADCA completion % should be > 0 after a faculty-marked topic", pct1 > 0)
+        // Restore the pristine template so sibling tests sharing this singleton see 0% again.
+        com.waqar.institute.academic.AcademicProSuiteEngine.toggleSyllabusTopicCompletion(
+            topicId = firstAdcaTopic.id,
+            completed = false,
+            teacherName = "Test Faculty"
+        )
 
         // 8. Feature 3: PDF ID Card & Exam Admit Card Studio
         val idPdf = com.waqar.institute.academic.AcademicProSuiteEngine.generateStudentIdCardPdf(
