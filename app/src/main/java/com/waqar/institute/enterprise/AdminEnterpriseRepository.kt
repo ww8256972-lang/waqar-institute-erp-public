@@ -202,6 +202,12 @@ class AdminEnterpriseRepository(
             db.collection(COLLECTION_INSTITUTIONAL).document(record.id).set(record.toMap()).await()
         }
 
+    suspend fun upsertCalendarEvent(event: AcademicCalendarEvent): Result<Unit> =
+        writeGuarded(COLLECTION_CALENDAR) {
+            require(event.id.isNotBlank()) { "Calendar event id is required." }
+            db.collection(COLLECTION_CALENDAR).document(event.id).set(event.toMap()).await()
+        }
+
     private fun requireUid(): String =
         auth.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw SecurityException("Admin authentication required.")
@@ -247,6 +253,7 @@ class AdminEnterpriseRepository(
         const val COLLECTION_PARENT_ADMIN = "parentAdminRecords"
         const val COLLECTION_PARENT_SERVICE = "parentServiceRecords"
         const val COLLECTION_INSTITUTIONAL = "institutionalAdminRecords"
+        const val COLLECTION_CALENDAR = "academicCalendarEvents"
 
         fun newRecordId(prefix: String): String =
             "${prefix}_${java.util.UUID.randomUUID().toString().replace("-", "").take(14)}"

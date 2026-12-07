@@ -275,7 +275,7 @@ object AppDrawer {
         title = "Parent & Guardian Administration",
         shortLabel = "Guardians",
         category = "Admin Enterprise",
-        icon = Icons.Default.FamilyRestroom,
+        icon = Icons.Default.Groups,
         accentStart = WciColors.NeonPinkCoral,
         accentEnd = WciColors.PurpleVibrant
     )

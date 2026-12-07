@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.collections.immutable.toImmutableList
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.Font
@@ -347,4 +348,4 @@ val LocalAppLanguage = staticCompositionLocalOf { "EN" }
  * Compose treats the collection as stable.
  */
 fun <T> List<T>.toStableImmutableList(): kotlinx.collections.immutable.ImmutableList<T> =
-    kotlinx.collections.immutable.toImmutableList()
+    toImmutableList()

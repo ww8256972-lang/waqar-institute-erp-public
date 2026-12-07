@@ -168,7 +168,7 @@ class TeacherEnterpriseRepository(
             recordedAt = com.google.firebase.Timestamp.now()
         )
         db.collection(COLLECTION_STUDENT_ACADEMIC).document(recordId).set(record.toMap()).await()
-        recordId
+        return recordId
     }
 
     /** Best-effort mapping from a student record id to that student's portal auth uid. */

@@ -516,9 +516,9 @@ object AiRateLimiterManager {
                 current.getIdToken(false).await().claims?.get("role")?.toString()?.trim()?.lowercase()
             }.getOrNull()
             val userData = InstituteRepository.getConfiguredFirestore(resolveContext(context))
-                .collection("users").document(current.uid).get().await().data().orEmpty()
+                .collection("users").document(current.uid).get().await().data() ?: emptyMap()
             val docAdmin = userData["isAdmin"] == true ||
-                String.valueOf(userData["role"]).equals("admin", ignoreCase = true) ||
+                userData["role"]?.toString().orEmpty().equals("admin", ignoreCase = true) ||
                 (userData["portalRoles"] as? List<*>)?.any {
                     it.toString().equals("admin", ignoreCase = true)
                 } == true
