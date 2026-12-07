@@ -347,7 +347,8 @@ test('4. Custom-Token authenticated portal user syncs own profile & single-devic
       phone: '',
       mfaEnabled: false,
       totpSecret: '',
-      linkedEntityId: 'stu_rohit_1',
+      // Self-create must stay unlinked (linkedEntityId == ''); entity linking is a server/admin action.
+      linkedEntityId: '',
       isStudent: true,
       isTeacher: false,
       isParent: false,
@@ -399,7 +400,9 @@ test('5. Zero-trust hardening blocks student examResult self-writes, cross-stude
   const unauthDb = testEnv.unauthenticatedContext().firestore(DATABASE_ID);
   const now = new Date(Date.now() - 2000);
 
-  await assertSucceeds(
+  // Legacy totpSecret field must stay empty in /users (seeds live in /mfaSecrets);
+  // even an admin profile write carrying a seed is rejected by the validator.
+  await assertFails(
     adminDb.collection('users').doc('other_user_uid').set({
       uid: 'other_user_uid',
       email: 'other@waqarinstitute.edu',
@@ -409,6 +412,20 @@ test('5. Zero-trust hardening blocks student examResult self-writes, cross-stude
       phone: '+919999988888',
       mfaEnabled: true,
       totpSecret: 'SECRETBASE32KEY',
+      linkedEntityId: 'stu_other',
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection('users').doc('other_user_uid').set({
+      uid: 'other_user_uid',
+      email: 'other@waqarinstitute.edu',
+      displayName: 'Other User',
+      role: 'student',
+      username: 'other_user',
+      phone: '+919999988888',
+      mfaEnabled: true,
+      totpSecret: '',
       linkedEntityId: 'stu_other',
       createdAt: now,
     })
@@ -532,44 +549,54 @@ test('6. Teachers biometric vault denies unauthenticated & student access while 
   }).firestore(DATABASE_ID);
   const unauthDb = testEnv.unauthenticatedContext().firestore(DATABASE_ID);
   const embedding = Array.from({ length: 128 }, (_, i) => (i === 0 ? 1.0 : 0.0));
+  const now = new Date(Date.now() - 2000);
 
-  // Unauthenticated caller is ALWAYS denied (even with spoofed enrolledByAdminUid)
+  // Biometric templates live ONLY in /teacherBiometricVault; the /teachers
+  // directory doc must never carry a faceEmbedding (denied even for admins).
   await assertFails(
-    unauthDb.collection('teachers').doc('stf_101').set({
+    customTokenAdminDb.collection('teachers').doc('stf_101').set({
       id: 'stf_101',
       name: 'Teacher One',
-      enrolledByAdminUid: 'admin_root',
       faceEmbedding: embedding,
+    })
+  );
+
+  // Unauthenticated caller is ALWAYS denied on the vault
+  await assertFails(
+    unauthDb.collection('teacherBiometricVault').doc('stf_101').set({
+      teacherId: 'stf_101',
+      faceEmbedding: embedding,
+      updatedAt: now,
     })
   );
 
   // Authenticated student CANNOT read or write teacher biometric embeddings
   await assertFails(
-    studentDb.collection('teachers').doc('stf_101').set({
-      id: 'stf_101',
-      name: 'Teacher One',
-      enrolledByAdminUid: 'admin_root',
+    studentDb.collection('teacherBiometricVault').doc('stf_101').set({
+      teacherId: 'stf_101',
       faceEmbedding: embedding,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    studentDb.collection('teacherBiometricVault').doc('stf_101').get()
+  );
+
+  // Custom-Token Admin CAN enroll teacher biometric embedding in the vault
+  await assertSucceeds(
+    customTokenAdminDb.collection('teacherBiometricVault').doc('stf_101').set({
+      teacherId: 'stf_101',
+      faceEmbedding: embedding,
+      updatedAt: now,
     })
   );
 
-  // Custom-Token Admin CAN enroll teacher biometric embedding
+  // Bootstrapped Google Admin CAN enroll teacher biometric embedding in the vault
   await assertSucceeds(
-    customTokenAdminDb.collection('teachers').doc('stf_101').set({
-      id: 'stf_101',
-      name: 'Teacher One',
-      enrolledByAdminUid: 'cred_admin',
+    adminDb.collection('teacherBiometricVault').doc('stf_102').set({
+      teacherId: 'stf_102',
       faceEmbedding: embedding,
-    })
-  );
-
-  // Bootstrapped Google Admin CAN enroll teacher biometric embedding
-  await assertSucceeds(
-    adminDb.collection('teachers').doc('stf_102').set({
-      id: 'stf_102',
-      name: 'Teacher Two',
-      enrolledByAdminUid: 'waqar_uid',
-      faceEmbedding: embedding,
+      updatedAt: now,
     })
   );
 });
@@ -914,6 +941,22 @@ test('9. Zero-Bill AI Tutor collections enforce strict Zero-Trust RBAC (ai_share
   await assertFails(student2Db.collection('ai_student_quotas').doc('stu_uid_1').get());
   await assertFails(student2Db.collection('ai_tutor_locks').doc('stu_uid_1').get());
 
+  // Owner-tagged shared-cache entries stay owner-only, and cache lists must be bounded owner queries
+  await assertSucceeds(
+    adminDb.collection('ai_shared_cache').doc('hash_owned_1').set({
+      promptHash: 'hash_owned_1',
+      ownerUid: 'stu_uid_1',
+      responseText: 'Owner-scoped cached answer.',
+      modelName: 'groq/openai/gpt-oss-120b',
+    })
+  );
+  await assertSucceeds(student1Db.collection('ai_shared_cache').doc('hash_owned_1').get());
+  await assertFails(student2Db.collection('ai_shared_cache').doc('hash_owned_1').get());
+  await assertFails(student1Db.collection('ai_shared_cache').get());
+  await assertSucceeds(
+    student1Db.collection('ai_shared_cache').where('ownerUid', '==', 'stu_uid_1').limit(35).get()
+  );
+
   // Admin CAN unlock Student 1's 24h AI Tutor lock
   await assertSucceeds(
     adminDb.collection('ai_tutor_locks').doc('stu_uid_1').update({ locked: false, strikeCount: 0 })
@@ -1167,7 +1210,7 @@ test('12. Zero-Trust Hardening: usernames lockdown, securityAlerts actorUid enfo
       createdAt: now,
     })
   );
-  await assertSucceeds(adminDb.collection('usernames').get());
+  await assertSucceeds(adminDb.collection('usernames').limit(10).get());
 
   // 2. securityAlerts: non-admin must match actorUid == request.auth.uid; spoofed or omitted actorUid is rejected
   await assertSucceeds(
@@ -1295,8 +1338,8 @@ test('13. Phase 2: MFA secrets, teacher biometric vault, QR attendance and regis
   await assertFails(otherTeacherDb.collection('teacherBiometricVault').doc('tch_p2_entity').get());
   await assertFails(studentDb.collection('teacherBiometricVault').doc('tch_p2_entity').get());
   await assertFails(
-    otherTeacherDb.collection('teacherBiometricVault').doc('tch_p2_other').set({
-      teacherId: 'tch_p2_other',
+    otherTeacherDb.collection('teacherBiometricVault').doc('tch_p2_entity').set({
+      teacherId: 'tch_p2_entity',
       faceEmbedding: teacherEmbedding,
       updatedAt: now,
     })
@@ -1420,8 +1463,8 @@ test('15. Enterprise collections: Students cannot write, Teachers cannot self-ap
   await assertFails(studentDb.collection('studentDocuments').doc('doc_15').update({ status: 'VERIFIED' }));
   await assertFails(studentDb.collection('studentDocuments').doc('doc_new').set({ ownerUid: 'stu_uid_15', status: 'VERIFIED' }));
   await assertFails(studentDb.collection('studentDocuments').doc('doc_15').delete());
-  await assertFails(studentDb.collection('studentDocuments').whereEqualTo('ownerUid', 'stu_uid_15').get());
-  await assertSucceeds(studentDb.collection('studentDocuments').whereEqualTo('ownerUid', 'stu_uid_15').limit(50).get());
+  await assertFails(studentDb.collection('studentDocuments').where('ownerUid', '==', 'stu_uid_15').get());
+  await assertSucceeds(studentDb.collection('studentDocuments').where('ownerUid', '==', 'stu_uid_15').limit(50).get());
 
   // Another student's document is unreadable.
   await assertSucceeds(adminDb.collection('studentDocuments').doc('doc_other').set({

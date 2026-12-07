@@ -80,6 +80,12 @@ service cloud.firestore {
       return isStaff();
     }
 
+    // isTeacher() already includes admins; this alias keeps the teacher-ops
+    // collection rules below readable without widening access.
+    function isTeacherOrAdmin() {
+      return isTeacher();
+    }
+
     function linkedEntityId() {
       return (isSignedIn() && 'linkedEntityId' in request.auth.token && request.auth.token.linkedEntityId is string && request.auth.token.linkedEntityId != '')
         ? request.auth.token.linkedEntityId
@@ -1222,8 +1228,14 @@ service cloud.firestore {
     // Cloud Functions update via Admin SDK; clients obey strict Zero-Trust RBAC.
     // ===============================================================
     match /ai_shared_cache/{hash} {
-      allow read: if isAdmin() ||
-        (request.auth != null && resource.data.ownerUid == request.auth.uid);
+      // Server-seeded shared entries carry no ownerUid and are readable by any
+      // signed-in user (exact get only); owner-tagged entries stay owner-only.
+      // Writes remain Admin-only, so no client can mint a world-readable entry.
+      allow get: if isAdmin() ||
+        (isSignedIn() && (resource.data.get('ownerUid', '') == '' ||
+          resource.data.get('ownerUid', '') == request.auth.uid));
+      allow list: if isAdmin() ||
+        (isSignedIn() && resource.data.get('ownerUid', '') == request.auth.uid && isBoundedListQuery(35));
       allow write: if isAdmin();
     }
 
