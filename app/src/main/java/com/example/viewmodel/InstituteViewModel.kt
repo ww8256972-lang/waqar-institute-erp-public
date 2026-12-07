@@ -3021,6 +3021,10 @@ class InstituteViewModel(
         autoAssignLabPcSeats: Boolean = true
     ) {
         if (!ensureActiveSessionOrSignOut()) return
+        if (questionsJson.length > 250_000) {
+            postMessage("Question paper is too large to publish (${questionsJson.length} chars > 250000). Reduce the number of MCQs.")
+            return
+        }
         val uid = currentActorUid() ?: return
         val id = "exm_${UUID.randomUUID().toString().take(8)}"
         val resolvedBatch = _uiState.value.batches.firstOrNull { b ->

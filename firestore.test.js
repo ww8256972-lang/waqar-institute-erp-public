@@ -458,6 +458,39 @@ test('5. Zero-trust hardening blocks student examResult self-writes, cross-stude
     })
   );
 
+  // Phase 41: a result with a future resultReleaseAtMs is sealed from the student
+  // (Admin/Staff read immediately) until the server's exact 5-minute release time.
+  const sealedDoc = {
+    id: 'sub_sealed_001',
+    examId: 'ex_001',
+    examTitle: 'DCA Final Exam',
+    studentId: 'stu_001',
+    studentName: 'Aarav Verma',
+    marksObtained: 72,
+    totalMarks: 100,
+    grade: 'A',
+    rank: 1,
+    ownerUid: 'stu_uid_1',
+    submittedAtMs: Date.now(),
+    resultReleaseAtMs: Date.now() + 5 * 60 * 1000,
+    wrongCount: 3,
+    unansweredCount: 1,
+    maxMarks: 100,
+    percentage: 72.0,
+    totalQuestions: 100,
+    correctCount: 72,
+    createdAt: now,
+  };
+  await assertSucceeds(adminDb.collection('examResults').doc('sub_sealed_001').set(sealedDoc));
+  await assertFails(studentDb.collection('examResults').doc('sub_sealed_001').get());
+  await assertSucceeds(adminDb.collection('examResults').doc('sub_sealed_001').get());
+  await assertSucceeds(
+    adminDb.collection('examResults').doc('sub_sealed_001').update({
+      resultReleaseAtMs: now.getTime(),
+    })
+  );
+  await assertSucceeds(studentDb.collection('examResults').doc('sub_sealed_001').get());
+
   // 3. Unauthenticated caller CANNOT delete student records
   await assertFails(unauthDb.collection('students').doc('stu_001').delete());
 

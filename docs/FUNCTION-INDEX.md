@@ -1,6 +1,6 @@
 # Function Index — Waqar Institute ERP Secure
 
-Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a declaration found by static grep, with its source line. Signatures are declaration heads, not full bodies.
+Generated from the tracked source tree on 2026-12-07T07:48Z. Every entry is a declaration found by static grep, with its source line. Signatures are declaration heads, not full bodies.
 
 ## Android app, security SDK, gateway (Kotlin)
 
@@ -9,17 +9,19 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 73:class MainActivity : ComponentActivity() {
 77:private fun extractVerifyUri(targetIntent: Intent?): Uri? {
 90:override fun onCreate(savedInstanceState: Bundle?) {
-160:override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
-170:override fun onNewIntent(intent: Intent) {
-176:override fun onResume() {
-186:override fun onDestroy() {
-195:override fun onWindowFocusChanged(hasFocus: Boolean) {
-202:fun WaqarInstituteApp(
-421:private fun TamperSecurityLockdownScreen(
-480:private fun ForceUpdateLockdownScreen(
-567:private fun RevokedDeviceLockdownScreen(
-627:private fun CertificateVerificationDeepLinkDialog(
-784:private fun sanitizeCertificateId(raw: String): String {
+162:override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
+172:override fun onNewIntent(intent: Intent) {
+178:override fun onResume() {
+192:override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean) {
+199:override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
+206:override fun onDestroy() {
+215:override fun onWindowFocusChanged(hasFocus: Boolean) {
+222:fun WaqarInstituteApp(
+441:private fun TamperSecurityLockdownScreen(
+500:private fun ForceUpdateLockdownScreen(
+587:private fun RevokedDeviceLockdownScreen(
+647:private fun CertificateVerificationDeepLinkDialog(
+804:private fun sanitizeCertificateId(raw: String): String {
 ```
 
 ### app/src/main/java/com/example/WaqarInstituteApplication.kt
@@ -41,7 +43,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 69:suspend fun countCachedResponses(): Int
 77:abstract class AiResponseCacheDatabase : RoomDatabase() {
 78:abstract fun aiCacheDao(): AiResponseCacheDao
-80:companion object {
 84:fun getDatabase(context: Context): AiResponseCacheDatabase {
 128:object AiLocalCacheRepository {
 145:fun attachContext(context: Context) {
@@ -66,7 +67,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ### app/src/main/java/com/example/ai/GeminiInstituteService.kt
 ```
 40:class GeminiInstituteService(
-61:companion object {
 88:internal fun clearMemoryCacheForTests() {
 114:suspend fun askInstituteTutor(
 132:suspend fun generateContextualResponse(prompt: String): String = askInstituteTutor(prompt)
@@ -155,7 +155,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 62:data class AdminSetupRequired(val suggestedUsername: String) : AuthPortalResult()
 64:data class Failure(val message: String) : AuthPortalResult()
 80:class FirebaseAuthServiceProvider(
-86:companion object {
 94:fun normalizeUsername(raw: String): String =
 101:fun validateAdminSetupUsername(raw: String): String? {
 115:fun toPortalAuthEmail(cleanUsername: String): String =
@@ -221,7 +220,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 43:data class Found(val credential: PortalCredential) : CredentialLookupResult()
 44:data object ConfirmedMissing : CredentialLookupResult()
 45:data class NetworkUnavailable(val reason: String? = null) : CredentialLookupResult()
-48:companion object {
 52:fun create(context: Context, instituteRepository: InstituteRepository): PortalAuthRepository {
 57:fun buildRoleFlags(role: PortalRole, extraRoles: List<PortalRole> = emptyList()): RoleFlags {
 70:data class RoleFlags(
@@ -242,32 +240,42 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 
 ### app/src/main/java/com/example/biometric/ExamFaceAuthViewModel.kt
 ```
-20:sealed class FaceVerificationGateStatus {
-21:data object Idle : FaceVerificationGateStatus()
-22:data object ScanningFace : FaceVerificationGateStatus()
-23:data class VerifiedMatch(val similarityPercent: Int) : FaceVerificationGateStatus()
-24:data class BlockedMismatch(val errorMessage: String) : FaceVerificationGateStatus()
-27:class ExamFaceAuthViewModel : ViewModel() {
-32:fun verifyStudentFaceForExam(
-69:fun resetGate() {
+23:data class ExamBiometricPassToken(
+30:fun isValidFor(
+43:sealed class FaceVerificationGateStatus {
+44:data object Idle : FaceVerificationGateStatus()
+45:data object ScanningFace : FaceVerificationGateStatus()
+46:data class VerifiedMatch(val similarityPercent: Int) : FaceVerificationGateStatus()
+47:data class BlockedMismatch(val errorMessage: String) : FaceVerificationGateStatus()
+50:class ExamFaceAuthViewModel : ViewModel() {
+68:fun clearPassToken() {
+75:fun verifyStudentFaceForExam(
+121:fun verifyStudentFaceForExam(
+205:private fun failGate(message: String) {
 ```
 
 ### app/src/main/java/com/example/biometric/StudentFaceEnrollmentManager.kt
 ```
 28:data class EnrolledFaceTemplate(
 37:object StudentFaceEnrollmentManager {
-52:private fun openSecurePrefs(context: Context): android.content.SharedPreferences? {
-58:private fun hasMandatoryLandmarks(face: Face): Boolean {
-70:suspend fun enrollFaceFromPhotoDataUri(
-80:suspend fun enrollFaceFromBitmap(
-118:suspend fun verifyLiveSelfieAgainstStudent(
-194:fun computeCosineSimilarity(a: FloatArray, b: FloatArray): Float {
-208:private fun extractNormalizedGeometryVector(face: Face): FloatArray {
-215:fun relX(type: Int, neutralOffset: Float): Float {
-220:fun relY(type: Int, neutralOffset: Float): Float {
-264:private fun saveTemplateToVault(context: Context, template: EnrolledFaceTemplate) {
-273:fun loadTemplateFromVault(context: Context, studentId: String): EnrolledFaceTemplate? {
-290:fun decodeDataUriToBitmap(dataUri: String): Bitmap? = runCatching {
+54:private fun openSecurePrefs(context: Context): android.content.SharedPreferences? {
+60:private fun hasMandatoryLandmarks(face: Face): Boolean {
+72:suspend fun enrollFaceFromPhotoDataUri(
+82:suspend fun enrollFaceFromBitmap(
+120:suspend fun verifyLiveSelfieAgainstStudent(
+196:fun computeCosineSimilarity(a: FloatArray, b: FloatArray): Float {
+210:private fun extractNormalizedGeometryVector(face: Face): FloatArray {
+217:fun relX(type: Int, neutralOffset: Float): Float {
+222:fun relY(type: Int, neutralOffset: Float): Float {
+266:private fun saveTemplateToVault(context: Context, template: EnrolledFaceTemplate) {
+275:fun loadTemplateFromVault(context: Context, studentId: String): EnrolledFaceTemplate? {
+292:fun decodeDataUriToBitmap(dataUri: String): Bitmap? = runCatching {
+315:data class AuthoritativeFaceTemplate(
+330:suspend fun enrollAdminStudentProfilePhoto(
+419:suspend fun fetchAuthoritativeTemplateForStudent(
+441:private fun parseAuthoritativeTemplate(
+467:private fun cacheAuthoritativeTemplateLocally(context: Context, template: AuthoritativeFaceTemplate) {
+483:private fun readCachedAuthoritativeTemplate(context: Context, studentId: String): AuthoritativeFaceTemplate? {
 ```
 
 ### app/src/main/java/com/example/data/firestore/FirestoreErrorHandler.kt
@@ -286,7 +294,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ```
 21:class InstituteRepository(
 25:fun firestoreDb(): FirebaseFirestore = db
-27:companion object {
 43:fun resolveFirestoreDatabaseId(context: Context): String {
 56:fun getConfiguredFirestore(context: Context? = null): FirebaseFirestore {
 73:fun create(context: Context): InstituteRepository {
@@ -410,7 +417,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 185:suspend fun searchStudentsFtsLimited(ftsQuery: String, limit: Int = 50): List<CachedStudentEntity>
 198:abstract class InstituteLocalDatabase : RoomDatabase() {
 199:abstract fun offlineDao(): OfflineInstituteDao
-201:companion object {
 217:override fun migrate(db: SupportSQLiteDatabase) {
 249:override fun migrate(db: SupportSQLiteDatabase) {
 282:override fun onOpen(db: SupportSQLiteDatabase) {
@@ -425,7 +431,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 17:enum class UiTier(val label: String, val description: String) {
 24:data class AppPreferences(
 39:class PreferencesManager(private val context: Context) {
-40:companion object {
 73:fun resolveEffectiveUiTier(prefs: AppPreferences): UiTier {
 116:suspend fun setDarkTheme(enabled: Boolean) {
 120:suspend fun setLanguageCode(lang: String) {
@@ -440,7 +445,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ### app/src/main/java/com/example/data/model/InstituteModels.kt
 ```
 6:enum class PortalRole(val key: String, val label: String, val hindiLabel: String) {
-12:companion object {
 13:fun fromKey(key: String): PortalRole =
 18:data class UserProfile(
 38:fun effectivePortalRoles(): List<String> {
@@ -469,42 +473,42 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 408:data class LedgerEntry(
 423:fun toMap(): Map<String, Any> = mapOf(
 440:data class ExamRecord(
-465:fun toMap(): Map<String, Any> = mapOf(
-493:data class ExamPaperRecord(
-501:data class ExamResult(
-521:fun toMap(): Map<String, Any> {
-554:data class StudyMaterial(
-567:fun toMap(): Map<String, Any> = mapOf(
-582:data class CertificateRecord(
-596:fun toMap(): Map<String, Any> = mapOf(
-612:data class StaffMember(
-628:fun toMap(): Map<String, Any> = mapOf(
-646:data class PayrollEntry(
-660:fun toMap(): Map<String, Any> = mapOf(
-676:data class GuardianLink(
-695:fun toMap(): Map<String, Any> {
-719:data class AnnouncementItem(
-730:fun toMap(): Map<String, Any> = mapOf(
-743:data class LiveClassSession(
-757:fun toMap(): Map<String, Any> = mapOf(
-773:data class AiInteractionLog(
-785:fun toMap(): Map<String, Any> = mapOf(
-799:data class InventoryAsset(
-811:fun toMap(): Map<String, Any> = mapOf(
-825:data class SupportTicket(
-839:fun toMap(): Map<String, Any> = mapOf(
-855:data class SecurityAuditLog(
-866:fun toMap(): Map<String, Any> = mapOf(
-879:data class InstituteBackupOrConfig(
-889:fun toMap(): Map<String, Any> = mapOf(
-901:data class FeesLedgerRecord(
-916:fun toMap(): Map<String, Any> = mapOf(
-933:data class TeacherAttendanceRecord(
-948:fun toMap(): Map<String, Any> = mapOf(
-965:data class StaffPayrollRecord(
-981:fun toMap(): Map<String, Any> = mapOf(
-999:data class ImmutableLedgerRecord(
-1012:fun toMap(): Map<String, Any> = mapOf(
+467:fun toMap(): Map<String, Any> = mapOf(
+497:data class ExamPaperRecord(
+505:data class ExamResult(
+531:fun toMap(): Map<String, Any> {
+569:data class StudyMaterial(
+582:fun toMap(): Map<String, Any> = mapOf(
+597:data class CertificateRecord(
+611:fun toMap(): Map<String, Any> = mapOf(
+627:data class StaffMember(
+643:fun toMap(): Map<String, Any> = mapOf(
+661:data class PayrollEntry(
+675:fun toMap(): Map<String, Any> = mapOf(
+691:data class GuardianLink(
+710:fun toMap(): Map<String, Any> {
+734:data class AnnouncementItem(
+745:fun toMap(): Map<String, Any> = mapOf(
+758:data class LiveClassSession(
+772:fun toMap(): Map<String, Any> = mapOf(
+788:data class AiInteractionLog(
+800:fun toMap(): Map<String, Any> = mapOf(
+814:data class InventoryAsset(
+826:fun toMap(): Map<String, Any> = mapOf(
+840:data class SupportTicket(
+854:fun toMap(): Map<String, Any> = mapOf(
+870:data class SecurityAuditLog(
+881:fun toMap(): Map<String, Any> = mapOf(
+894:data class InstituteBackupOrConfig(
+904:fun toMap(): Map<String, Any> = mapOf(
+916:data class FeesLedgerRecord(
+931:fun toMap(): Map<String, Any> = mapOf(
+948:data class TeacherAttendanceRecord(
+963:fun toMap(): Map<String, Any> = mapOf(
+980:data class StaffPayrollRecord(
+996:fun toMap(): Map<String, Any> = mapOf(
+1014:data class ImmutableLedgerRecord(
+1027:fun toMap(): Map<String, Any> = mapOf(
 ```
 
 ### app/src/main/java/com/example/exam/ActiveExamAntiCheatGuard.kt
@@ -521,10 +525,12 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 
 ### app/src/main/java/com/example/exam/AdminExamSchedulerViewModel.kt
 ```
-19:data class AdminExamScheduleState(
-27:class AdminExamSchedulerViewModel(
-34:fun scheduleTimedExam(
-79:fun scheduleSmart24hBatchExam(
+20:data class AdminExamScheduleState(
+28:class AdminExamSchedulerViewModel(
+39:fun scheduleExactIstExam(
+102:fun scheduleExamFromMcqBank(
+196:fun scheduleTimedExam(
+241:fun scheduleSmart24hBatchExam(
 ```
 
 ### app/src/main/java/com/example/exam/ExamRepository.kt
@@ -534,58 +540,68 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 53:data class ServerExamSessionInfo(
 65:data class ExamGradingSubmissionRequest(
 76:data class ExamGradingOutcome(
-92:interface ExamGradingGateway {
-93:suspend fun gradeSubmission(request: ExamGradingSubmissionRequest): ExamGradingOutcome
-96:private data class SealedSessionKeyEntry(
-110:private object SealedAnswerKeyVault {
-115:private fun sessionKey(examId: String, studentId: String): String =
-128:private fun resolvePepperString(): String {
-135:private fun computeAnswerHmacTag(
-158:fun computeStudentPaperWatermark(examId: String, studentId: String): String {
-171:fun storeSealedKeys(examId: String, studentId: String, questions: List<ExamQuestionItem>) {
-189:fun evaluateAndScrub(
-272:fun purge(examId: String, studentId: String) {
-281:class FirebaseCloudExamGradingGateway(
-296:override suspend fun gradeSubmission(request: ExamGradingSubmissionRequest): ExamGradingOutcome {
-315:private suspend fun tryGradeRemotely(request: ExamGradingSubmissionRequest): ExamGradingOutcome? =
-388:private fun computeWatermarkForRemote(examId: String, studentId: String): String =
-401:class ExamRepository(
-428:private fun safeAnswerCachePrefs(): android.content.SharedPreferences? {
-439:suspend fun startAuthoritativeExamSession(
-515:fun generateShuffledExamPaper(
-529:fun generateShuffledPaperForExam(
-550:fun prepareSanitizedPaperForExam(
-571:fun computeStudentPaperWatermark(examId: String, studentId: String): String =
-574:fun purgeAnswerKeys(examId: String, studentId: String) {
-582:fun cacheAnswerLocally(examId: String, studentId: String, questionId: String, selectedOption: Int) {
-588:fun getCachedAnswers(examId: String, studentId: String, questionIds: List<String>): Map<String, Int> {
-600:fun clearCachedAnswers(examId: String, studentId: String, questionIds: List<String>) {
-609:suspend fun scheduleOnlineExam(
-658:suspend fun saveMasterMcqBankAndAnswerKeyVault(
-682:suspend fun submitSanitizedExamResult(
-757:data class BatchLeaderboardEntry(
-765:data class MissedQuestionStat(
-773:data class BatchExamAnalyticsReport(
-781:companion object {
-786:fun computeBatchLeaderboardAndWrongQuestionStats(
-870:class ExamSubmissionSyncWorker(
-875:override suspend fun doWork(): Result {
+94:interface ExamGradingGateway {
+95:suspend fun gradeSubmission(request: ExamGradingSubmissionRequest): ExamGradingOutcome
+98:private data class SealedSessionKeyEntry(
+112:private object SealedAnswerKeyVault {
+117:private fun sessionKey(examId: String, studentId: String): String =
+130:private fun resolvePepperString(): String {
+137:private fun computeAnswerHmacTag(
+160:fun computeStudentPaperWatermark(examId: String, studentId: String): String {
+173:fun storeSealedKeys(examId: String, studentId: String, questions: List<ExamQuestionItem>) {
+191:fun evaluateAndScrub(
+274:fun purge(examId: String, studentId: String) {
+283:class FirebaseCloudExamGradingGateway(
+298:override suspend fun gradeSubmission(request: ExamGradingSubmissionRequest): ExamGradingOutcome {
+317:private suspend fun tryGradeRemotely(request: ExamGradingSubmissionRequest): ExamGradingOutcome? =
+399:private fun computeWatermarkForRemote(examId: String, studentId: String): String =
+412:class ExamRepository(
+439:private fun safeAnswerCachePrefs(): android.content.SharedPreferences? {
+450:suspend fun startAuthoritativeExamSession(
+526:fun generateShuffledExamPaper(
+540:fun generateShuffledPaperForExam(
+561:fun prepareSanitizedPaperForExam(
+582:fun computeStudentPaperWatermark(examId: String, studentId: String): String =
+585:fun purgeAnswerKeys(examId: String, studentId: String) {
+593:fun cacheAnswerLocally(examId: String, studentId: String, questionId: String, selectedOption: Int) {
+599:fun getCachedAnswers(examId: String, studentId: String, questionIds: List<String>): Map<String, Int> {
+611:fun clearCachedAnswers(examId: String, studentId: String, questionIds: List<String>) {
+620:suspend fun scheduleOnlineExam(
+674:suspend fun saveExam(exam: ExamRecord) {
+682:suspend fun saveMasterMcqBankAndAnswerKeyVault(
+706:suspend fun submitSanitizedExamResult(
+786:data class BatchLeaderboardEntry(
+794:data class MissedQuestionStat(
+802:data class BatchExamAnalyticsReport(
+815:fun computeBatchLeaderboardAndWrongQuestionStats(
+899:class ExamSubmissionSyncWorker(
+904:override suspend fun doWork(): Result {
 ```
 
 ### app/src/main/java/com/example/exam/ExamViewModel.kt
 ```
 34:data class ActiveProctoredExamState(
 56:class ExamViewModel(
-67:fun beginProctoredExamSession(
-207:fun selectOption(questionId: String, optionIndex: Int) {
-218:fun navigateToQuestion(index: Int) {
-231:fun onAppBackgroundedOrSwitched(ownerUid: String) {
-255:fun onWindowFocusOrMultiWindowChanged(hasFocus: Boolean, isMultiWindow: Boolean, ownerUid: String) {
-282:fun submitExamNow(
-333:fun releaseExamSecurityShield(activity: Activity?) {
-347:companion object {
-351:fun engageAndroidKioskLockTaskMode(activity: Activity?): Boolean {
-371:fun disengageAndroidKioskLockTaskMode(activity: Activity?) {
+79:fun beginProctoredExamSession(
+265:fun selectOption(questionId: String, optionIndex: Int) {
+276:fun navigateToQuestion(index: Int) {
+290:private fun startRandomizedProctoringScheduler() {
+304:private fun observePlatformViolations() {
+323:fun recordViolationStrike(reason: String, strikeWeight: Int = 1, ownerUid: String) {
+349:fun auditProctoringFrame(faceCount: Int, cosine: Float?, ownerUid: String) {
+371:private fun logExamViolation(reason: String, strikes: Int) {
+394:fun onAppBackgroundedOrSwitched(ownerUid: String) {
+403:fun onWindowFocusOrMultiWindowChanged(hasFocus: Boolean, isMultiWindow: Boolean, ownerUid: String) {
+432:fun submitExamNow(
+486:fun releaseExamSecurityShield(activity: Activity?) {
+504:fun engageAndroidKioskLockTaskMode(activity: Activity?): Boolean {
+524:fun disengageAndroidKioskLockTaskMode(activity: Activity?) {
+```
+
+### app/src/main/java/com/example/exam/ExamViolationRelay.kt
+```
+12:object ExamViolationRelay {
+17:fun report(reason: String) {
 ```
 
 ### app/src/main/java/com/example/exam/PdfMcqBankParser.kt
@@ -622,39 +638,45 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ### app/src/main/java/com/example/exam/StudentExamPortalViewModel.kt
 ```
 23:data class StudentExamGatewayState(
-36:class StudentExamPortalViewModel : ViewModel() {
-48:fun attachExamSchedule(exam: ExamRecord, onAutoUnlock: () -> Unit = {}) {
-89:fun startActiveExamClock(durationMinutes: Int, onTimeExpiredAutoSubmit: () -> Unit) {
-96:fun startActiveExamClockSeconds(durationSeconds: Int, onTimeExpiredAutoSubmit: () -> Unit) {
-125:fun bindServerExamSession(
-164:fun buildPerStudentShuffledPaper(
-178:fun gradeShuffledExamSubmission(
-191:fun stopTimers() {
-196:private fun resolveExamStartEpochMs(exam: ExamRecord): Long {
-203:private fun parseExamStartEpochMs(dateIso: String): Long {
-216:override fun onCleared() {
+37:class StudentExamPortalViewModel : ViewModel() {
+49:fun attachExamSchedule(exam: ExamRecord, onAutoUnlock: () -> Unit = {}) {
+92:fun startActiveExamClock(durationMinutes: Int, onTimeExpiredAutoSubmit: () -> Unit) {
+99:fun startActiveExamClockSeconds(durationSeconds: Int, onTimeExpiredAutoSubmit: () -> Unit) {
+128:fun bindServerExamSession(
+167:fun buildPerStudentShuffledPaper(
+181:fun gradeShuffledExamSubmission(
+194:fun stopTimers() {
+199:private fun resolveExamStartEpochMs(exam: ExamRecord): Long {
+206:private fun parseExamStartEpochMs(dateIso: String): Long {
+219:override fun onCleared() {
 ```
 
 ### app/src/main/java/com/example/exam/TamperProofExamClock.kt
 ```
 24:object TamperProofExamClock {
-53:suspend fun syncServerTimeOffsetAsync(): Boolean = withContext(Dispatchers.IO) {
-83:fun persistExamHardDeadline(context: android.content.Context, examId: String, hardDeadlineAtMs: Long) {
-93:fun readPersistedExamHardDeadline(context: android.content.Context, examId: String): Long {
-101:internal fun anchorServerEpoch(
-110:internal fun resetAnchorForTests() {
-120:fun currentTrustedEpochMs(
-136:fun computeTrustedEpochMs(
-148:fun detectManualClockJump(
-160:fun elapsedDeadlineAfterDurationMinutes(
-172:fun elapsedDeadlineAfterDurationSeconds(
-183:fun parse24HourScheduleEpochMs(dateIso: String, startTime24h: String = ""): Long {
-204:fun anchorAuthoritativeServerDeadline(
-220:fun isServerDeadlineExpired(
-229:fun computeRemainingSeconds(
-237:fun formatMmSs(totalSeconds: Int): String {
-242:fun formatHhMmSs(totalSeconds: Long): String {
-250:private fun parseHttpDateHeader(raw: String?): Long? {
+52:suspend fun syncServerTimeOffsetAsync(): Boolean = withContext(Dispatchers.IO) {
+82:fun persistExamHardDeadline(context: android.content.Context, examId: String, hardDeadlineAtMs: Long) {
+92:fun readPersistedExamHardDeadline(context: android.content.Context, examId: String): Long {
+100:internal fun anchorServerEpoch(
+109:internal fun resetAnchorForTests() {
+119:fun currentTrustedEpochMs(
+135:fun computeTrustedEpochMs(
+147:fun detectManualClockJump(
+159:fun elapsedDeadlineAfterDurationMinutes(
+171:fun elapsedDeadlineAfterDurationSeconds(
+182:fun parse24HourScheduleEpochMs(dateIso: String, startTime24h: String = ""): Long {
+206:fun istDateTimeToEpochMs(year: Int, month1To12: Int, day: Int, hour24: Int, minute: Int): Long {
+222:fun formatIstInput(year: Int, month1To12: Int, day: Int, hour24: Int, minute: Int): String =
+226:fun formatIstDisplay(epochMs: Long): String {
+235:fun formatCountdownDdHhMmSs(remainingMs: Long): String {
+249:fun evaluateExamWindow(trustedNowMs: Long, startEpochMs: Long, endEpochMs: Long): ExamWindowState {
+260:fun anchorAuthoritativeServerDeadline(
+276:fun isServerDeadlineExpired(
+285:fun computeRemainingSeconds(
+293:fun formatMmSs(totalSeconds: Int): String {
+298:fun formatHhMmSs(totalSeconds: Long): String {
+306:private fun parseHttpDateHeader(raw: String?): Long? {
+317:enum class ExamWindowState { UPCOMING, LIVE, ENDED }
 ```
 
 ### app/src/main/java/com/example/media/AgoraLiveClassManager.kt
@@ -712,27 +734,28 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ### app/src/main/java/com/example/security/AdminEncryptedCredentialStore.kt
 ```
 23:object AdminEncryptedCredentialStore {
-34:class AdminCredentialStoreCommitException(message: String) : RuntimeException(message)
-36:sealed class AdminVerifyResult {
-37:data class Verified(
-42:data class PasswordMismatch(
-46:data class UsernameNotMatched(
-51:data object NotConfigured : AdminVerifyResult()
-54:private fun openVaultPrefs(context: Context): SharedPreferences =
-57:fun normalizeAdminUsername(raw: String): String =
-60:fun sha256Hex(raw: String): String {
-69:fun sha256Hex(rawBytes: ByteArray): String {
-78:fun sha256HexChars(passwordChars: CharArray): String {
-90:fun ensureInitialized(context: Context) {
-101:fun isAdminConfigured(context: Context): Boolean {
-109:fun getActiveAdminUsername(context: Context): String {
-117:fun isCustomizedByAdmin(context: Context): Boolean {
-122:fun getPreviousAdminUsername(context: Context): String? {
-130:fun completeFirstRunAdminSetup(
-146:fun verifyAdminCredentialsInstant(
-189:fun saveUpdatedAdminCredentials(
-226:fun purgeAdminCredentialsOnRevocation(context: Context): Boolean {
-240:internal fun resetToDefaultForTest(context: Context) {
+41:private fun invalidateCredentialCache() {
+47:class AdminCredentialStoreCommitException(message: String) : RuntimeException(message)
+49:sealed class AdminVerifyResult {
+50:data class Verified(
+55:data class PasswordMismatch(
+59:data class UsernameNotMatched(
+64:data object NotConfigured : AdminVerifyResult()
+67:private fun openVaultPrefs(context: Context): SharedPreferences =
+70:fun normalizeAdminUsername(raw: String): String =
+73:fun sha256Hex(raw: String): String {
+82:fun sha256Hex(rawBytes: ByteArray): String {
+91:fun sha256HexChars(passwordChars: CharArray): String {
+103:fun ensureInitialized(context: Context) {
+116:fun isAdminConfigured(context: Context): Boolean {
+128:fun getActiveAdminUsername(context: Context): String {
+139:fun isCustomizedByAdmin(context: Context): Boolean {
+144:fun getPreviousAdminUsername(context: Context): String? {
+152:fun completeFirstRunAdminSetup(
+168:fun verifyAdminCredentialsInstant(
+211:fun saveUpdatedAdminCredentials(
+251:fun purgeAdminCredentialsOnRevocation(context: Context): Boolean {
+266:internal fun resetToDefaultForTest(context: Context) {
 ```
 
 ### app/src/main/java/com/example/security/AntiOverlayShield.kt
@@ -787,7 +810,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 33:enum class RateLimitScope(val code: String, val displayLabel: String) {
 42:data class BucketState(
 47:fun serialize(): String = "$count|$windowStartEpochMs|$blockedUntilEpochMs"
-49:companion object {
 50:fun deserialize(raw: String?): BucketState? {
 62:data class RateLimitDecision(
 82:private fun lockFor(bucketKey: String): Any =
@@ -807,7 +829,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ### app/src/main/java/com/example/security/EnterpriseSecuritySuite.kt
 ```
 54:data class RaspAuditReport(
-77:typealias RaspSecurityReport = RaspAuditReport
 81:object EnterpriseRaspGuard {
 94:private external fun evaluateNativeRaspFlags(): Int
 96:fun auditDeviceSecurity(context: Context): RaspAuditReport = inspectDeviceIntegrity(context)
@@ -886,7 +907,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 877:fun readHardwareSessionToken(context: Context): String? {
 885:fun clearHardwareSessionToken(context: Context) {
 896:class MemoryScrubberLifecycleObserver(
-901:companion object {
 905:fun registerSensitiveChars(buffer: CharArray) {
 909:fun registerSensitiveBytes(buffer: ByteArray) {
 913:fun scrubAllRegisteredBuffersNow() {
@@ -1107,8 +1127,9 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 106:private fun evaluateExamScheduleWindow(
 144:private fun hasStudentAlreadyAttemptedExam(
 166:fun ExamsMaterialsCertificatesModuleScreen(
-2540:fun InboxAndLiveClassesModuleScreen(
-2873:fun AiHubModuleScreen(
+2733:fun InboxAndLiveClassesModuleScreen(
+3066:fun AiHubModuleScreen(
+3314:private fun IstExamLiveCountdown(
 ```
 
 ### app/src/main/java/com/example/ui/modules/ReportsInventorySupportSecuritySettingsModules.kt
@@ -1201,63 +1222,63 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 1688:fun revokeSession(session: DeviceSession) {
 1698:fun signOut(reasonMessage: String? = null) {
 1799:fun addOrUpdateStudent(
-2015:fun deleteStudent(student: StudentRecord) {
-2033:fun linkStudentAadhaar(studentId: String, rawAadhaar: String): Boolean {
-2081:fun saveEnquiry(
-2122:fun convertEnquiryToStudent(enquiry: AdmissionEnquiry, totalFeeInr: Long, batchName: String) {
-2151:fun saveCourse(
-2186:fun saveBatch(
-2237:fun assignBatchAdminTeacher(batch: BatchRecord, teacherName: String) {
-2272:fun assignBatchAdminTeacher(batchId: String, teacher: StaffMember) {
-2303:fun getStudentCountForBatch(
-2314:fun markBatchAttendanceInBulk(
-2361:fun markAttendance(
-2427:fun markQrAttendanceViaServer(
-2450:fun syncOfflineAttendanceQueue() {
-2485:fun createFeeInvoiceAndReceipt(
-2544:fun updateFeeInvoice(
-2583:fun recordVerifiedPendingUpiTransaction(record: UpiTransactionRecord) {
-2598:fun adminApproveUpiTransaction(
-2764:fun adminRejectUpiTransaction(txn: UpiTransactionRecord, reason: String = "UTR not found in bank statement") {
-2803:fun adminReconcileMerchantAlertText(rawAlertText: String) {
-2828:fun configureStudentAutoEmiAndMonthlyFee(
-2923:fun triggerMonthlyEmiDeductionNotice(ledger: StudentFeesLedgerRecord) {
-2962:fun addLedgerEntry(
-3004:fun createExam(
-3086:fun recordExamResult(
-3149:fun saveStudyMaterial(
-3187:fun issueCertificate(
-3269:fun saveStaffMember(
-3403:fun runStaffPayroll(
-3440:fun saveGuardianLink(
-3535:fun publishAnnouncement(
-3565:fun scheduleLiveClass(
-3602:fun askAiAssistant(featureType: String, promptText: String) {
-3649:fun analyzeImageWithAi(bitmap: Bitmap, question: String) {
-3687:fun saveInventoryAsset(
-3719:fun submitSupportTicket(
-3751:fun resolveTicket(ticket: SupportTicket, resolutionNotes: String) {
-3766:fun createCloudBackupSnapshot(title: String): String {
-3804:fun exportEncryptedWciBackup(context: Context, passphrase: String) {
-3885:fun restoreEncryptedWciBackup(encryptedBytes: ByteArray, passphrase: String) {
-3983:fun setDarkTheme(dark: Boolean) = viewModelScope.launch { prefsManager.setDarkTheme(dark) }
-3984:fun setLanguage(lang: String) = viewModelScope.launch {
-3988:fun setUiTierOverride(tier: String) = viewModelScope.launch { prefsManager.setUiTierOverride(tier) }
-3989:fun setReduceMotion(reduce: Boolean) = viewModelScope.launch { prefsManager.setReduceMotion(reduce) }
-3990:fun setBiometricLockEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setBiometricLock(enabled) }
-3991:fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setFlagSecure(enabled) }
-3993:fun saveInstituteBranding(
-4023:fun recordAudit(
-4064:fun reportSecurityIncidentAndNotifyAdmin(
-4090:fun suspendStudentAccountForSecurityViolation(targetId: String) {
-4123:private fun todayIso(): String =
-4126:class Factory(private val context: Context) : ViewModelProvider.Factory {
-4128:override fun <T : ViewModel> create(modelClass: Class<T>): T {
-4141:internal object TeacherScopeMatcher {
-4142:fun normKey(raw: String): String =
-4145:fun slugKey(raw: String): String =
-4148:fun filterBatchesForTeacher(
-4168:fun filterStudentsForTeacher(
+2019:fun deleteStudent(student: StudentRecord) {
+2037:fun linkStudentAadhaar(studentId: String, rawAadhaar: String): Boolean {
+2085:fun saveEnquiry(
+2126:fun convertEnquiryToStudent(enquiry: AdmissionEnquiry, totalFeeInr: Long, batchName: String) {
+2155:fun saveCourse(
+2190:fun saveBatch(
+2241:fun assignBatchAdminTeacher(batch: BatchRecord, teacherName: String) {
+2276:fun assignBatchAdminTeacher(batchId: String, teacher: StaffMember) {
+2307:fun getStudentCountForBatch(
+2318:fun markBatchAttendanceInBulk(
+2365:fun markAttendance(
+2431:fun markQrAttendanceViaServer(
+2454:fun syncOfflineAttendanceQueue() {
+2489:fun createFeeInvoiceAndReceipt(
+2548:fun updateFeeInvoice(
+2587:fun recordVerifiedPendingUpiTransaction(record: UpiTransactionRecord) {
+2602:fun adminApproveUpiTransaction(
+2768:fun adminRejectUpiTransaction(txn: UpiTransactionRecord, reason: String = "UTR not found in bank statement") {
+2807:fun adminReconcileMerchantAlertText(rawAlertText: String) {
+2832:fun configureStudentAutoEmiAndMonthlyFee(
+2927:fun triggerMonthlyEmiDeductionNotice(ledger: StudentFeesLedgerRecord) {
+2966:fun addLedgerEntry(
+3008:fun createExam(
+3096:fun recordExamResult(
+3159:fun saveStudyMaterial(
+3197:fun issueCertificate(
+3279:fun saveStaffMember(
+3413:fun runStaffPayroll(
+3450:fun saveGuardianLink(
+3545:fun publishAnnouncement(
+3575:fun scheduleLiveClass(
+3612:fun askAiAssistant(featureType: String, promptText: String) {
+3659:fun analyzeImageWithAi(bitmap: Bitmap, question: String) {
+3697:fun saveInventoryAsset(
+3729:fun submitSupportTicket(
+3761:fun resolveTicket(ticket: SupportTicket, resolutionNotes: String) {
+3776:fun createCloudBackupSnapshot(title: String): String {
+3814:fun exportEncryptedWciBackup(context: Context, passphrase: String) {
+3895:fun restoreEncryptedWciBackup(encryptedBytes: ByteArray, passphrase: String) {
+3993:fun setDarkTheme(dark: Boolean) = viewModelScope.launch { prefsManager.setDarkTheme(dark) }
+3994:fun setLanguage(lang: String) = viewModelScope.launch {
+3998:fun setUiTierOverride(tier: String) = viewModelScope.launch { prefsManager.setUiTierOverride(tier) }
+3999:fun setReduceMotion(reduce: Boolean) = viewModelScope.launch { prefsManager.setReduceMotion(reduce) }
+4000:fun setBiometricLockEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setBiometricLock(enabled) }
+4001:fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setFlagSecure(enabled) }
+4003:fun saveInstituteBranding(
+4033:fun recordAudit(
+4074:fun reportSecurityIncidentAndNotifyAdmin(
+4100:fun suspendStudentAccountForSecurityViolation(targetId: String) {
+4133:private fun todayIso(): String =
+4136:class Factory(private val context: Context) : ViewModelProvider.Factory {
+4138:override fun <T : ViewModel> create(modelClass: Class<T>): T {
+4151:internal object TeacherScopeMatcher {
+4152:fun normKey(raw: String): String =
+4155:fun slugKey(raw: String): String =
+4158:fun filterBatchesForTeacher(
+4178:fun filterStudentsForTeacher(
 ```
 
 ### app/src/main/java/com/waqar/institute/academic/AcademicProSuiteEngine.kt
@@ -1336,7 +1357,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 263:private fun read(): Int {
 272:private fun peek(): Int {
 277:fun nextRow(): List<String>? {
-325:private companion object {
 ```
 
 ### app/src/main/java/com/waqar/institute/ai/AiRateLimiterManager.kt
@@ -1501,24 +1521,25 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 
 ### app/src/main/java/com/waqar/institute/biometric/MultiStageBiometricCoordinator.kt
 ```
-16:object MultiStageBiometricCoordinator {
-30:sealed class TeacherMultiAngleLivenessResult {
-31:data class Verified(
-38:data class Rejected(val reason: String) : TeacherMultiAngleLivenessResult()
-47:fun evaluateTeacherBlinkAndHeadTurnLiveness(
-96:sealed class ExamProctoringVerdict {
-97:data class VerifiedPresence(
-102:data class CandidateMissing(
-108:data class MultipleFacesDetected(
-115:data class IdentityMismatch(
-122:data class VerificationRejected(
-135:fun auditExamProctoringFrame(
-182:fun getExamProctoringStrikeCount(studentId: String): Int =
-189:enum class CriticalAdminAction(val label: String) {
-196:fun isAdminStepUpVerifiedWithinWindow(
-203:fun recordAdminStepUpFaceVerification(
-213:suspend fun verifyAdminStepUpWithLiveBitmap(
-227:fun clearStateForTests() {
+19:object MultiStageBiometricCoordinator {
+33:sealed class TeacherMultiAngleLivenessResult {
+34:data class Verified(
+41:data class Rejected(val reason: String) : TeacherMultiAngleLivenessResult()
+50:fun evaluateTeacherBlinkAndHeadTurnLiveness(
+99:sealed class ExamProctoringVerdict {
+100:data class VerifiedPresence(
+105:data class CandidateMissing(
+111:data class MultipleFacesDetected(
+118:data class IdentityMismatch(
+125:data class VerificationRejected(
+138:fun auditExamProctoringFrame(
+185:fun getExamProctoringStrikeCount(studentId: String): Int =
+192:enum class CriticalAdminAction(val label: String) {
+199:fun isAdminStepUpVerifiedWithinWindow(
+206:fun recordAdminStepUpFaceVerification(
+216:suspend fun verifyAdminStepUpWithLiveBitmap(
+230:fun clearStateForTests() {
+239:suspend fun detectFaceCountAndEmbedding(bitmap: Bitmap): Pair<Int, FloatArray?> =
 ```
 
 ### app/src/main/java/com/waqar/institute/biometric/TeacherAttendanceSyncManager.kt
@@ -1592,7 +1613,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ```
 55:data class AutoFilledCertificateModel(
 90:class CertificateGeneratorViewModel : ViewModel() {
-92:companion object {
 95:fun buildAutoFilledCertificate(
 271:fun WaqarOfficialDynamicCertificateCard(
 ```
@@ -1654,7 +1674,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ### app/src/main/java/com/waqar/institute/data/repository/OfflineFirstRepository.kt
 ```
 31:class OfflineFirstRepository(
-39:private companion object {
 43:fun observeQueuedOfflineAttendance(): Flow<List<QueuedAttendanceEntity>> =
 46:fun observeCachedTimetableSlots(): Flow<List<CachedTimetableSlotEntity>> =
 49:fun pagedCachedStudents(searchQuery: String, pageSize: Int = 40): Flow<PagingData<CachedStudentEntity>> {
@@ -1696,15 +1715,12 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 56:data class TeacherExitClearanceCheck(
 67:data class ParentAdminRecord(
 84:fun toMap(): Map<String, Any> = mapOf(
-101:companion object {
 102:fun fromMap(id: String, map: Map<String, Any?>): ParentAdminRecord = ParentAdminRecord(
 123:data class ParentServiceRecord(
 134:fun toMap(): Map<String, Any> = mapOf(
-145:companion object {
 146:fun fromMap(id: String, map: Map<String, Any?>): ParentServiceRecord = ParentServiceRecord(
 161:data class InstitutionalAdminRecord(
 171:fun toMap(): Map<String, Any> = mapOf(
-181:companion object {
 182:fun fromMap(id: String, map: Map<String, Any?>): InstitutionalAdminRecord = InstitutionalAdminRecord(
 196:data class InstitutionalVerificationSummary(
 213:object AdminEnterpriseCalculators {
@@ -1755,7 +1771,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 205:private fun requireUid(): String =
 213:suspend fun resolveStudentPortalUid(studentRecordId: String): String {
 228:private suspend fun writeGuarded(collection: String, block: suspend () -> Unit): Result<Unit> =
-236:companion object {
 251:fun newRecordId(prefix: String): String =
 ```
 
@@ -1799,7 +1814,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 573:fun publishInstitutionalCircular(title: String, description: String, audience: String = "STAFF") {
 588:fun clearAll() {
 594:override fun onCleared() {
-600:companion object {
 604:internal fun registerInstance(vm: AdminEnterpriseViewModel) {
 608:internal fun unregisterInstance(vm: AdminEnterpriseViewModel) {
 613:fun clearAll() {
@@ -1829,23 +1843,18 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ```
 11:data class StudentDocumentRecord(
 23:fun toMap(): Map<String, Any> = mapOf(
-35:companion object {
 36:fun fromMap(id: String, map: Map<String, Any?>): StudentDocumentRecord = StudentDocumentRecord(
 52:data class StudentAcademicRecord(
 76:fun toMap(): Map<String, Any> = mapOf(
-93:companion object {
 94:fun fromMap(id: String, map: Map<String, Any?>): StudentAcademicRecord = StudentAcademicRecord(
 115:data class StudentServiceRecord(
 125:fun toMap(): Map<String, Any> = mapOf(
-135:companion object {
 136:fun fromMap(id: String, map: Map<String, Any?>): StudentServiceRecord = StudentServiceRecord(
 150:data class StudentInfoRecord(
 163:fun toMap(): Map<String, Any> = mapOf(
-176:companion object {
 177:fun fromMap(id: String, map: Map<String, Any?>): StudentInfoRecord = StudentInfoRecord(
 194:data class AcademicCalendarEvent(
 204:fun toMap(): Map<String, Any> = mapOf(
-214:companion object {
 215:fun fromMap(id: String, map: Map<String, Any?>): AcademicCalendarEvent = AcademicCalendarEvent(
 233:data class StudentOverviewSummary(
 255:data class SkillCompetencyItem(
@@ -1870,7 +1879,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 104:suspend fun upsertInfoRecord(record: StudentInfoRecord): Result<Unit> =
 109:suspend fun upsertCalendarEvent(event: AcademicCalendarEvent): Result<Unit> =
 114:private suspend fun writeGuarded(collection: String, documentId: String, block: suspend () -> Unit): Result<Unit> =
-123:companion object {
 ```
 
 ### app/src/main/java/com/waqar/institute/enterprise/EnterprisePortalViewModel.kt
@@ -1881,7 +1889,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 60:fun loadAll() {
 87:fun clearAll() {
 93:override fun onCleared() {
-99:companion object {
 103:internal fun registerInstance(vm: EnterprisePortalViewModel) {
 107:internal fun unregisterInstance(vm: EnterprisePortalViewModel) {
 115:fun clearAll() {
@@ -1891,25 +1898,20 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ```
 13:data class TeacherProfileRecord(
 26:fun toMap(): Map<String, Any> = mapOf(
-39:companion object {
 40:fun fromMap(id: String, map: Map<String, Any?>): TeacherProfileRecord = TeacherProfileRecord(
 57:data class TeacherAcademicOpRecord(
 76:fun toMap(): Map<String, Any> = mapOf(
-95:companion object {
 96:fun fromMap(id: String, map: Map<String, Any?>): TeacherAcademicOpRecord = TeacherAcademicOpRecord(
 119:data class TeacherClassroomOpRecord(
 141:fun toMap(): Map<String, Any> = mapOf(
-163:companion object {
 164:fun fromMap(id: String, map: Map<String, Any?>): TeacherClassroomOpRecord = TeacherClassroomOpRecord(
 194:data class TeacherProfileSummary(
 205:data class ChapterTeachingProgressItem(
 214:data class TeacherWorkflowOpRecord(
 232:fun toMap(): Map<String, Any> = mapOf(
-250:companion object {
 251:fun fromMap(id: String, map: Map<String, Any?>): TeacherWorkflowOpRecord = TeacherWorkflowOpRecord(
 273:data class TeacherPerformanceRecord(
 284:fun toMap(): Map<String, Any> = mapOf(
-295:companion object {
 296:fun fromMap(id: String, map: Map<String, Any?>): TeacherPerformanceRecord = TeacherPerformanceRecord(
 311:data class TeacherWorkloadSummary(
 322:object TeacherEnterpriseCalculators {
@@ -1937,7 +1939,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 175:private suspend fun resolveStudentPortalUid(studentRecordId: String): String {
 189:private fun requireUid(): String =
 193:private suspend fun <T> writeGuarded(block: suspend () -> T): Result<T> = runCatching { block() }
-195:companion object {
 209:fun forcedAcademicStatus(opType: String): String = when (opType.uppercase()) {
 219:fun forcedClassroomStatus(opType: String): String = when (opType.uppercase()) {
 228:fun forcedWorkflowStatus(opType: String): String = when (opType.uppercase()) {
@@ -1993,7 +1994,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 504:fun computeWorkload(assignedBatchCount: Int): TeacherWorkloadSummary =
 511:fun clearAll() {
 517:override fun onCleared() {
-523:companion object {
 527:internal fun registerInstance(vm: TeacherEnterpriseViewModel) {
 531:internal fun unregisterInstance(vm: TeacherEnterpriseViewModel) {
 536:fun clearAll() {
@@ -2010,7 +2010,7 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 120:private fun AChip(label: String, color: Color = WciColors.Info) {
 131:private fun AFormDialog(
 170:private fun ARemarkDialog(
-203:private fun AStudentSelector(students: List<com.example.data.model.StudentRecord>, selected: com.example.data.model.StudentRecord?, onSelect: (com.example.data.model.StudentRecord)
+203:private fun AStudentSelector(students: List<com.example.data.model.StudentRecord>, selected: com.example.data.model.StudentRecord?, onSelect: (com.example.data.model.StudentRecord) -> Unit) {
 216:private fun AProgress(label: String, percent: Int) {
 231:private fun serviceStatusColor(status: String): Color = when (status.uppercase(Locale.US)) {
 238:private fun adminHasPassedExam(state: InstituteUiState, studentId: String, studentName: String): Boolean =
@@ -2139,6 +2139,31 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 176:fun stripAnswerKeysForStudent(questions: List<MasterMcqQuestion>): List<StudentSafeMcqQuestion> =
 198:private fun parseCsvRow(line: String): List<String> {
 216:private fun parseAnswerLetterOrIndex(raw: String, opts: List<String>): Int {
+```
+
+### app/src/main/java/com/waqar/institute/exam/ExcelMcqBankParser.kt
+```
+11:data class ParsedExcelMcq(
+17:data class ExcelMcqParseResult(
+35:object ExcelMcqBankParser {
+44:fun parse(input: InputStream, fileName: String = ""): ExcelMcqParseResult {
+64:private fun parseCsvInput(input: InputStream): ExcelMcqParseResult {
+71:internal fun parseCsvRows(text: String): List<List<String>> {
+107:private fun parseXlsx(input: InputStream): ExcelMcqParseResult {
+136:private fun readEntryBounded(zip: ZipInputStream, maxBytes: Long): ByteArray {
+151:private fun XmlPullParser.localName(): String = name?.substringAfter(':') ?: ""
+153:private fun newSafeParser(xml: String): XmlPullParser {
+163:internal fun parseSharedStrings(xml: String): List<String> {
+185:internal fun parseWorksheetRows(xml: String, sharedStrings: List<String>): List<List<String>> {
+235:private fun columnIndex(cellRef: String?): Int {
+254:internal fun parseRows(rows: List<List<String>>): ExcelMcqParseResult {
+313:private fun looksLikeHeader(row: List<String>): Boolean {
+318:private fun stripOptionPrefix(raw: String): String =
+322:internal fun parseAnswerIndex(raw: String, options: List<String>): Int {
+343:private class BoundedInputStream(
+349:override fun read(): Int {
+358:override fun read(b: ByteArray, off: Int, len: Int): Int {
+367:override fun close() = delegate.close()
 ```
 
 ### app/src/main/java/com/waqar/institute/exam/PerStudentExamShuffleEngine.kt
@@ -2494,7 +2519,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ```
 20:class SecurityMaintenanceWorker(
 25:override suspend fun doWork(): Result {
-57:companion object {
 60:fun schedulePeriodic(context: Context) {
 ```
 
@@ -2765,7 +2789,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 361:suspend fun insertVoucherWithLines(
 391:abstract class TallySimulatorDatabase : RoomDatabase() {
 392:abstract fun tallyDao(): TallySimulatorDao
-394:companion object {
 400:fun getInstance(context: Context): TallySimulatorDatabase {
 ```
 
@@ -2799,7 +2822,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 62:enum class PreviewViewportMode(val label: String) {
 67:data class SandboxAstSecurityScanResult(
 73:data class CodingSandboxUiState(
-97:companion object {
 189:class CodingSandboxViewModel(
 203:fun bindUserSession(
 226:private fun attachRealtimeLockoutListeners(
@@ -2812,7 +2834,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 448:private fun triggerPermanentAutoBan(
 543:override fun onCleared() {
 549:private fun clearFirestoreListeners() {
-556:companion object {
 582:private fun buildAuditBanDocId(userId: String, username: String): String {
 588:private fun openLockoutPrefs(context: Context): android.content.SharedPreferences {
 597:fun isLocallyLockedOut(context: Context, userId: String, username: String): Boolean {
@@ -2895,7 +2916,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 26:class WaqarUniversalAppBootstrapper : Application() {
 30:override fun attachBaseContext(base: Context?) {
 40:override fun onCreate() {
-80:private companion object {
 ```
 
 ### app/src/main/java/com/waqar/institute/updater/GitHubOtaUpdater.kt
@@ -3010,7 +3030,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 30:fun isCurrentlyLockedOut(nowMillis: Long = System.currentTimeMillis()): Boolean =
 33:fun remainingLockoutSeconds(nowMillis: Long = System.currentTimeMillis()): Long =
 37:class PortalLoginViewModel : ViewModel() {
-39:companion object {
 51:fun computeBackoffLockoutMs(failedAttempts: Int): Long {
 56:fun authenticatePortalUser(
 ```
@@ -3019,7 +3038,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 ```
 28:class InstituteBackgroundSyncWorker(
 33:override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-69:companion object {
 77:fun schedulePeriodicEnterpriseSync(context: Context) {
 97:fun triggerImmediateSyncNow(context: Context) {
 ```
@@ -3057,7 +3075,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 97:fun sealMaskedBatchWithHmac(values: List<MaskedValue>, contextTag: String): String {
 110:fun verifyMaskedBatchHmac(
 122:private fun resolveKeystoreHmacKey(): SecretKey {
-144:private companion object {
 ```
 
 ### app/src/main/java/internal_compose_brahmastra/InternalShieldAutoPlug.kt
@@ -3268,7 +3285,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 139:fun getAnomalyEvents(): List<BehavioralAnomalyEvent> = synchronized(sampleLock) {
 143:private fun computeShannonEntropy(distances: List<Double>): Double {
 162:private fun <T> appendBounded(queue: ArrayDeque<T>, item: T, maxCapacity: Int) {
-169:private companion object {
 ```
 
 ### app/src/main/java/security_brahmastra/CanaryWatermark.kt
@@ -3293,7 +3309,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 61:fun verifySelfChain(): Boolean = verifyChainProof(genesisSeedValue, steps.toList(), headHashHex)
 64:fun persistChainHead(context: android.content.Context, tag: String = "default"): Boolean {
 75:fun readPersistedChainHead(context: android.content.Context, tag: String = "default"): String? {
-82:companion object {
 83:fun verifyChainProof(
 99:private fun constantTimeEquals(a: String, b: String): Boolean =
 102:private fun sha256Hex(input: String): String =
@@ -3484,7 +3499,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 87:class IntegrityVerifier(
 124:suspend fun tierFor(
 198:fun fallbackDeviceBaseline(device: EnrolledDevice): Tier = when (device.attestationLevel) {
-203:companion object {
 204:fun parseExpectedReleaseCertSha256(raw: String): Set<String> =
 209:fun normalizeCertSha256(raw: String?): String? {
 231:enum class AttestationLevel {
@@ -3538,7 +3552,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 18:private data class Entry(val allowed: Boolean, val at: Long)
 26:suspend fun can(relation: String, obj: String): Boolean = withContext(Dispatchers.IO) {
 59:fun clear() = cache.clear()
-61:private companion object {
 ```
 
 ### security/src/main/kotlin/com/institute/security/device/DeviceKeyManager.kt
@@ -3571,7 +3584,6 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 16:suspend fun prepare() {
 31:suspend fun token(requestHash: String): String {
 41:suspend fun tokenOrNull(requestHash: String): String? =
-44:companion object {
 45:fun computeRequestHash(action: String, objectId: String, timestampSec: Long, nonce: String): String {
 ```
 
@@ -3620,82 +3632,62 @@ Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a de
 
 ### functions/index.js
 ```
-117:function applySecurityHeaders(res) {
-125:function normalizeUsername(raw) {
-132:function canonicalizePromptForCache(featureType, languageCode, prompt) {
-146:function computeCanonicalSha256(featureType, languageCode, prompt) {
-151:function isSecurityAttackPrompt(prompt) {
-157:function isCasualChitChatOrOffTopic(prompt) {
-166:function resolveAuthoritativeRole(decodedToken) {
-178:function constantTimeHexEquals(expectedHex, actualHex) {
-185:function constantTimeStringEquals(expectedStr, actualStr) {
-192:function verifyPbkdf2Hex(password, saltHex, expectedHashHex) {
-222:function normalizeAdminUsername(raw) {
-226:function derivePortalAuthSecret(cleanPassword) {
-233:function toPortalAuthEmail(cleanUsername) {
-237:async function syncFirebaseAuthPortalUser({
-306:function validateAdminRotationInput(body) {
-316:function validateFirstRunAdminInput(body) {
-335:function computeAdminPasswordHashes(password, saltHex) {
-349:function isAdminAuthorized(decodedToken, userData) {
-356:function adminAlreadyProvisioned(activeAdminDocs) {
-360:async function findActiveAdminCredentials(db) {
-374:function sanitizeDocKey(raw, maxLen = 120) {
-381:function canonicalizeJson(value) {
-392:async function assertDeviceNotRevoked(db, req) {
-422:function rejectIfDeviceCheckUnavailable(revCheck, res) {
-436:async function verifyAppCheckBestEffort(req, functionName) {
-456:function verifySideloadAppCertHeader(req) {
-480:function decodeBase64UrlToBuffer(b64url) {
-486:function validateDpopClaims(payload, method, targetPath, nowSec = Math.floor(Date.now() / 1000), bodyDigest = "", requestHost = "") {
-538:async function verifyDpopProof(req, db, uid) {
-664:function credentialSupportsRole(credData, requestedRole) {
-679:async function checkAndConsumeServerRateLimit(bucketKey, maxRequests = RATE_LIMIT_MAX_REQUESTS, nowMs = Date.now()) {
-756:function buildGroqEndpointUrl(cfGatewayUrl) {
-770:function buildWorkersAiEndpointUrl(cfGatewayUrl, modelId) {
-778:function buildUpstreamHeaders(groqKey, cfToken, useGateway) {
-792:function inspectGroqRateHeadersAndMarkCooldown(modelName, response) {
-823:async function evaluatePromptGuardServer(userPrompt, groqKey, cfGatewayUrl, cfToken) {
-873:async function recordSecurityStrikeAndLockIfRepeated(db, studentUid, username, reason, promptSnippet) {
-923:async function checkAndConsumeDailyStudentQuota(db, studentUid) {
-989:async function handleFirstRunAdminSetup(req, res) {
-1200:async function handleRotateAdminPortalCredentials(req, res) {
-1397:exports.setupFirstRunAdmin
-1413:exports.issuePortalCustomToken
-1671:exports.rotateAdminPortalCredentials
-1698:exports.streamInstituteAiTutor
-2102:function stripCorrectOptionIndex(paperJson) {
-2132:exports.startExamSession
-2334:function haversineMeters(lat1, lon1, lat2, lon2) {
-2348:function verifyAttendanceQrPayload(qrPayload, key, nowMs = Date.now()) {
-2383:exports.markQrAttendance
-2488:function evaluateAuthoritativeExamGrading(masterAnswers, submittedAnswers, configuredTotalMarks, configuredPassingMarks) {
-2545:exports.gradeExamSubmission
-2755:exports.sealAuditChainEvent
-2888:exports.verifyAuditHashChain
-3027:async function allocateStudentRegistrationNumber(db) {
-3050:exports.issueStudentRegistrationNumber
-3084:  _pure.constantTimeHexEquals
-3085:  _pure.constantTimeStringEquals
-3086:  _pure.sanitizeDocKey
-3087:  _pure.normalizeUsername
-3088:  _pure.isSecurityAttackPrompt
-3089:  _pure.resolveAuthoritativeRole
-3090:  _pure.verifyPbkdf2Hex
-3091:  _pure.applySecurityHeaders
-3092:  _pure.validateDpopClaims
-3093:  _pure.evaluateAuthoritativeExamGrading
-3094:  _pure.normalizeAdminUsername
-3095:  _pure.validateAdminRotationInput
-3096:  _pure.validateFirstRunAdminInput
-3097:  _pure.computeAdminPasswordHashes
-3098:  _pure.isAdminAuthorized
-3099:  _pure.derivePortalAuthSecret
-3100:  _pure.toPortalAuthEmail
-3101:  _pure.stripCorrectOptionIndex
-3102:  _pure.verifyAttendanceQrPayload
-3103:  _pure.assertDeviceNotRevoked
-3104:  _pure.verifyDpopProof
+53:function computeResultReleaseAtMs(submittedAtMs) {
+123:function applySecurityHeaders(res) {
+131:function normalizeUsername(raw) {
+138:function canonicalizePromptForCache(featureType, languageCode, prompt) {
+152:function computeCanonicalSha256(featureType, languageCode, prompt) {
+157:function isSecurityAttackPrompt(prompt) {
+163:function isCasualChitChatOrOffTopic(prompt) {
+172:function resolveAuthoritativeRole(decodedToken) {
+184:function constantTimeHexEquals(expectedHex, actualHex) {
+191:function constantTimeStringEquals(expectedStr, actualStr) {
+198:function verifyPbkdf2Hex(password, saltHex, expectedHashHex) {
+228:function normalizeAdminUsername(raw) {
+232:function derivePortalAuthSecret(cleanPassword) {
+239:function toPortalAuthEmail(cleanUsername) {
+243:async function syncFirebaseAuthPortalUser({
+312:function validateAdminRotationInput(body) {
+322:function validateFirstRunAdminInput(body) {
+341:function computeAdminPasswordHashes(password, saltHex) {
+355:function isAdminAuthorized(decodedToken, userData) {
+362:function adminAlreadyProvisioned(activeAdminDocs) {
+366:async function findActiveAdminCredentials(db) {
+380:function sanitizeDocKey(raw, maxLen = 120) {
+387:function canonicalizeJson(value) {
+398:async function assertDeviceNotRevoked(db, req) {
+428:function rejectIfDeviceCheckUnavailable(revCheck, res) {
+442:async function verifyAppCheckBestEffort(req, functionName) {
+462:function verifySideloadAppCertHeader(req) {
+486:function decodeBase64UrlToBuffer(b64url) {
+492:function validateDpopClaims(payload, method, targetPath, nowSec = Math.floor(Date.now() / 1000), bodyDigest = "", requestHost = "") {
+544:async function verifyDpopProof(req, db, uid) {
+670:function credentialSupportsRole(credData, requestedRole) {
+685:async function checkAndConsumeServerRateLimit(bucketKey, maxRequests = RATE_LIMIT_MAX_REQUESTS, nowMs = Date.now()) {
+762:function buildGroqEndpointUrl(cfGatewayUrl) {
+776:function buildWorkersAiEndpointUrl(cfGatewayUrl, modelId) {
+784:function buildUpstreamHeaders(groqKey, cfToken, useGateway) {
+798:function inspectGroqRateHeadersAndMarkCooldown(modelName, response) {
+829:async function evaluatePromptGuardServer(userPrompt, groqKey, cfGatewayUrl, cfToken) {
+879:async function recordSecurityStrikeAndLockIfRepeated(db, studentUid, username, reason, promptSnippet) {
+929:async function checkAndConsumeDailyStudentQuota(db, studentUid) {
+995:async function handleFirstRunAdminSetup(req, res) {
+1206:async function handleRotateAdminPortalCredentials(req, res) {
+1403:exports.setupFirstRunAdmin = onRequest(
+1419:exports.issuePortalCustomToken = onRequest(
+1677:exports.rotateAdminPortalCredentials = onRequest(
+1704:exports.streamInstituteAiTutor = onRequest(
+2108:function stripCorrectOptionIndex(paperJson) {
+2138:exports.startExamSession = onRequest(
+2353:function haversineMeters(lat1, lon1, lat2, lon2) {
+2367:function verifyAttendanceQrPayload(qrPayload, key, nowMs = Date.now()) {
+2402:exports.markQrAttendance = onCall(
+2507:function evaluateAuthoritativeExamGrading(masterAnswers, submittedAnswers, configuredTotalMarks, configuredPassingMarks) {
+2578:exports.gradeExamSubmission = onRequest(
+2788:exports.sealAuditChainEvent = onRequest(
+2921:exports.verifyAuditHashChain = onRequest(
+3060:async function allocateStudentRegistrationNumber(db) {
+3083:exports.issueStudentRegistrationNumber = onCall(
 ```
 
 ## MCP orchestrator (TypeScript)

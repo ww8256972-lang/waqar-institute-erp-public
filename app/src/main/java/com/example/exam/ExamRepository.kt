@@ -81,7 +81,9 @@ data class ExamGradingOutcome(
     val passed: Boolean,
     val remarks: String,
     val gradedByRemoteServer: Boolean,
-    val savedResult: ExamResult? = null
+    val savedResult: ExamResult? = null,
+    val submittedAtMs: Long = 0L,
+    val resultReleaseAtMs: Long = 0L
 )
 
 /**
@@ -370,16 +372,25 @@ class FirebaseCloudExamGradingGateway(
                     if (!resp.isSuccessful) return@runCatching null
                     val bodyStr = resp.body?.string().orEmpty()
                     val json = JSONObject(bodyStr)
-                    val baseRemarks = json.optString("remarks", "Verified Server-Graded Proctored CBT")
+                    val releaseAtMs = json.optLong("resultReleaseAtMs", 0L)
+                    val submittedAtMs = json.optLong("submittedAtMs", 0L)
+                    val isPendingRelease = json.optString("status") == "SUBMITTED_PENDING_RELEASE"
+                    val baseRemarks = if (isPendingRelease) {
+                        "Exam submitted. The auto-graded result releases 5 minutes after submission."
+                    } else {
+                        json.optString("remarks", "Verified Server-Graded Proctored CBT")
+                    }
                     val stampedRemarks = if (baseRemarks.contains(watermark)) baseRemarks else "$baseRemarks [$watermark]"
                     ExamGradingOutcome(
                         rawCorrectCount = json.optInt("rawCorrectCount", json.optInt("correctCount", 0)),
                         totalQuestions = json.optInt("totalQuestions", request.questionIds.size),
                         scaledMarks = json.optInt("marksObtained", 0).coerceIn(0, request.exam.totalMarks),
-                        grade = json.optString("grade", "B"),
+                        grade = json.optString("grade", "PENDING"),
                         passed = json.optBoolean("passed", false),
                         remarks = stampedRemarks.take(480),
-                        gradedByRemoteServer = true
+                        gradedByRemoteServer = true,
+                        submittedAtMs = submittedAtMs,
+                        resultReleaseAtMs = releaseAtMs
                     )
                 }
             }.getOrNull()
@@ -656,6 +667,15 @@ class ExamRepository(
     }
 
     /**
+     * Phase 41: publishes an exam through the hardened split-write path — metadata to
+     * student-readable `/exams` (without `questionsJson`) and the sanitized paper to
+     * staff-only `/examPapers` in one batch ([InstituteRepository.saveExam]).
+     */
+    suspend fun saveExam(exam: ExamRecord) {
+        instituteRepository.saveExam(exam)
+    }
+
+    /**
      * [A5 + B2] Persists canonical Master Answer Keys ONLY into Admin/Server-restricted
      * `/examAnswerKeys/{examId}` so students never receive plaintext answer keys.
      */
@@ -747,7 +767,12 @@ class ExamRepository(
             remarks = outcome.remarks,
             ownerUid = effectiveOwnerUid,
             createdAt = safeNow,
-            hashChainHead = hashHead
+            hashChainHead = hashHead,
+            submittedAtMs = outcome.submittedAtMs,
+            resultReleaseAtMs = outcome.resultReleaseAtMs,
+            wrongCount = 0,
+            unansweredCount = (sanitizedQuestions.size - selectedAnswers.size).coerceAtLeast(0),
+            percentage = exactPct
         )
 
         // Authoritative result already persisted server-side by gradeExamSubmission Admin SDK.

@@ -134,6 +134,13 @@ service cloud.firestore {
       return request.query.limit != null && request.query.limit > 0 && request.query.limit <= maxLimit;
     }
 
+    // Results are sealed until the server's exact release time (5-minute delay after submission).
+    function resultReleased() {
+      return !(resource.data.keys().hasAny(['resultReleaseAtMs'])) ||
+        resource.data.get('resultReleaseAtMs', 0) == 0 ||
+        request.time.toMillis() >= resource.data.get('resultReleaseAtMs', 0);
+    }
+
     // =========================================================================
     // COLLECTION SCHEMA VALIDATORS
     // =========================================================================
@@ -358,7 +365,7 @@ service cloud.firestore {
     }
 
     function isValidExamSubmission(data) {
-      let allowedKeys = ['id', 'examId', 'examTitle', 'studentId', 'studentName', 'marksObtained', 'totalMarks', 'exactPercentage', 'formattedPercentage', 'correctCount', 'totalQuestions', 'grade', 'rank', 'status', 'remarks', 'violationCount', 'paperWatermark', 'hashChainHead', 'ownerUid', 'submittedAt', 'gradedAt', 'createdAt'];
+      let allowedKeys = ['id', 'examId', 'examTitle', 'studentId', 'studentName', 'marksObtained', 'totalMarks', 'exactPercentage', 'formattedPercentage', 'correctCount', 'wrongCount', 'unansweredCount', 'maxMarks', 'percentage', 'totalQuestions', 'grade', 'rank', 'status', 'remarks', 'violationCount', 'paperWatermark', 'hashChainHead', 'ownerUid', 'submittedAt', 'submittedAtMs', 'resultReleaseAtMs', 'gradedAt', 'createdAt'];
       return data.keys().hasAll(['id', 'examId', 'examTitle', 'studentId', 'studentName', 'marksObtained', 'totalMarks', 'grade', 'rank']) &&
         data.keys().hasOnly(allowedKeys) &&
         isValidString(data.id, 1, 80) &&
@@ -758,14 +765,15 @@ service cloud.firestore {
     }
 
     match /examResults/{submissionId} {
-      // Students and linked parents: strictly read-only on their own published results.
-      allow get: if isStaffOrAdmin() || (isSignedIn() && (
+      // Students and linked parents: strictly read-only on their own published results,
+      // and ONLY after the server's 5-minute result release time.
+      allow get: if isStaffOrAdmin() || (resultReleased() && isSignedIn() && (
         resource.data.get('studentId', '') == request.auth.uid ||
         resource.data.get('ownerUid', '') == request.auth.uid ||
         matchesAuthenticatedIdentity(resource.data.get('studentId', '')) ||
         isLinkedGuardianOf(resource.data.get('studentId', ''))
       ));
-      allow list: if (isStaffOrAdmin() || (isSignedIn() && (
+      allow list: if (isStaffOrAdmin() || (resultReleased() && isSignedIn() && (
         resource.data.get('studentId', '') == request.auth.uid ||
         resource.data.get('ownerUid', '') == request.auth.uid ||
         matchesAuthenticatedIdentity(resource.data.get('studentId', '')) ||

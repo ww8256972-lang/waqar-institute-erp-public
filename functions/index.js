@@ -49,6 +49,12 @@ const PORTAL_INTERNAL_DOMAIN = "portal.waqarinstitute.in";
 const PORTAL_SECRET_DERIVATION_DOMAIN = "wci_portal_auth_v2";
 const DPOP_CLOCK_SKEW_SECONDS = 120;
 const EXAM_GRACE_PERIOD_MS = 30 * 1000;
+const RESULT_RELEASE_DELAY_MS = 5 * 60 * 1000;
+function computeResultReleaseAtMs(submittedAtMs) {
+  const base = Number(submittedAtMs);
+  if (!Number.isFinite(base) || base <= 0) return 0;
+  return Math.floor(base) + RESULT_RELEASE_DELAY_MS;
+}
 const AUDIT_CHAIN_GENESIS_HASH = "GENESIS_WCI_SERVER_AUDIT_CHAIN_V1";
 const fallbackBuckets = new Map();
 
@@ -2514,6 +2520,15 @@ function evaluateAuthoritativeExamGrading(masterAnswers, submittedAnswers, confi
     }
   }
 
+  const answered = entries.reduce(
+    (count, [qId]) => count + (Object.prototype.hasOwnProperty.call(submitted, qId) ? 1 : 0),
+    0
+  );
+  const wrongCount = Math.max(0, answered - correct);
+  const unansweredCount = Math.max(0, totalQ - answered);
+  // Exact 2-decimal percentage from the authoritative question count.
+  const percentage = totalQ > 0 ? Math.round((correct * 10000) / totalQ) / 100 : 0;
+
   const rawTotal = Number(configuredTotalMarks);
   const totalMarks = Number.isFinite(rawTotal) && rawTotal >= 1
     ? Math.min(1000, Math.round(rawTotal))
@@ -2538,8 +2553,13 @@ function evaluateAuthoritativeExamGrading(masterAnswers, submittedAnswers, confi
 
   return {
     correct,
+    correctCount: correct,
+    wrongCount,
+    unansweredCount,
     totalQuestions: totalQ,
     marksObtained,
+    maxMarks: totalMarks,
+    percentage,
     totalMarks,
     passingMarks,
     exactPercentage: exactPct,
@@ -2693,6 +2713,12 @@ exports.gradeExamSubmission = onRequest(
         marksObtained,
         totalMarks,
         correctCount: correct,
+        wrongCount: grading.wrongCount,
+        unansweredCount: grading.unansweredCount,
+        maxMarks: grading.maxMarks,
+        percentage: grading.percentage,
+        submittedAtMs: serverNowMs,
+        resultReleaseAtMs: computeResultReleaseAtMs(serverNowMs),
         totalQuestions: totalQ,
         exactPercentage: exactPct,
         formattedPercentage,
@@ -2740,19 +2766,13 @@ exports.gradeExamSubmission = onRequest(
         return res.status(txOutcome.status || 403).json({ error: txOutcome.error });
       }
 
+      const resultReleaseAtMs = computeResultReleaseAtMs(serverNowMs);
       return res.status(200).json({
-        id: resultDocId,
-        marksObtained,
-        totalMarks,
-        rawCorrectCount: correct,
-        correctCount: correct,
+        status: "SUBMITTED_PENDING_RELEASE",
+        resultId: resultDocId,
+        submittedAtMs: serverNowMs,
+        resultReleaseAtMs,
         totalQuestions: totalQ,
-        exactPercentage: exactPct,
-        formattedPercentage,
-        grade,
-        passed,
-        status,
-        remarks,
       });
     } catch (err) {
       console.error("[gradeExamSubmission] server error:", err?.code || "unknown", String(err?.message || "").slice(0, 300));
@@ -3104,6 +3124,7 @@ module.exports._pure = {
   applySecurityHeaders,
   validateDpopClaims,
   evaluateAuthoritativeExamGrading,
+  computeResultReleaseAtMs,
   normalizeAdminUsername,
   validateAdminRotationInput,
   validateFirstRunAdminInput,

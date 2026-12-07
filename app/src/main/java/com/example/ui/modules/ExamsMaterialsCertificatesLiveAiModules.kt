@@ -180,6 +180,7 @@ fun ExamsMaterialsCertificatesModuleScreen(
     var inspectMasterKeyExam by remember { mutableStateOf<ExamRecord?>(null) }
     var submittedResultSummary by remember { mutableStateOf<String?>(null) }
     var resultCountdownSeconds by remember { mutableIntStateOf(300) }
+    var resultReleaseAtMsState by remember { mutableLongStateOf(0L) }
 
     val activeStudentRecord = state.students.firstOrNull {
         it.id == state.userProfile?.linkedEntityId ||
@@ -1242,6 +1243,41 @@ fun ExamsMaterialsCertificatesModuleScreen(
             }
         }
 
+        val excelMcqPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                isParsingPdf = true
+                pdfExtractStatus = "Parsing Excel (.xlsx) / CSV MCQ bank..."
+                coroutineScope.launch {
+                    val parsed = runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            com.waqar.institute.exam.ExcelMcqBankParser.parse(input, uri.lastPathSegment.orEmpty())
+                        }
+                    }.getOrNull()
+                    isParsingPdf = false
+                    if (parsed != null && parsed.questions.isNotEmpty()) {
+                        customQuestions = parsed.questions.map { q ->
+                            DraftCustomMcq(
+                                question = q.question,
+                                optA = q.options.getOrElse(0) { "" },
+                                optB = q.options.getOrElse(1) { "" },
+                                optC = q.options.getOrElse(2) { "" },
+                                optD = q.options.getOrElse(3) { "" },
+                                correctIndex = q.correctOptionIndex.coerceIn(0, 3)
+                            )
+                        }
+                        activeQuestionTab = 0
+                        questionsPerStudentStr = parsed.questions.size.toString()
+                        pdfExtractStatus = "\u2713 Loaded ${parsed.questions.size} MCQs from Excel/CSV (${parsed.rejectedRows} rejected rows)."
+                        viewModel.postMessage("Excel/CSV Loaded: ${parsed.questions.size} MCQs!")
+                    } else {
+                        pdfExtractStatus = "No valid MCQs found in the Excel/CSV file."
+                    }
+                }
+            }
+        }
+
         val safeTabIdx = activeQuestionTab.coerceIn(0, (customQuestions.size - 1).coerceAtLeast(0))
         val currentDraft = customQuestions.getOrNull(safeTabIdx) ?: DraftCustomMcq("", "", "", "", "", 0)
 
@@ -1277,6 +1313,25 @@ fun ExamsMaterialsCertificatesModuleScreen(
                             }
                         },
                         modifier = Modifier.fillMaxWidth().testTag("upload_qa_pdf_button")
+                    )
+                    LiquidPill(
+                        text = "Upload Excel (.xlsx) / CSV MCQ Bank",
+                        selected = false,
+                        icon = Icons.Default.AttachFile,
+                        onClick = {
+                            if (!isParsingPdf) {
+                                excelMcqPickerLauncher.launch(
+                                    arrayOf(
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                        "application/vnd.ms-excel",
+                                        "text/csv",
+                                        "text/comma-separated-values",
+                                        "text/plain"
+                                    )
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("upload_excel_mcq_button")
                     )
                     if (isParsingPdf) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = WciColors.Info)
@@ -2318,12 +2373,23 @@ fun ExamsMaterialsCertificatesModuleScreen(
                         "Admin Preview Mode: Scored $marks / ${exam.totalMarks} ($correct/$totalQs Correct) — Not saved to Student Results."
                     )
                 } else {
-                    val marks = res?.marksObtained ?: outcome?.scaledMarks ?: 0
-                    val grade = res?.grade ?: outcome?.grade ?: "B"
-                    val correct = outcome?.rawCorrectCount ?: 0
-                    val totalQs = outcome?.totalQuestions ?: sanitizedQuestions.size
-                    resultCountdownSeconds = 300
-                    submittedResultSummary = "${exam.title}: Submitted ($marks/${exam.totalMarks} • $grade • $correct/$totalQs Correct)"
+                    val releaseAtMs = outcome?.resultReleaseAtMs ?: 0L
+                    resultReleaseAtMsState = releaseAtMs
+                    val trustedNowMs = com.example.exam.TamperProofExamClock.currentTrustedEpochMs()
+                    if (releaseAtMs > trustedNowMs) {
+                        resultCountdownSeconds =
+                            (((releaseAtMs - trustedNowMs) / 1000L).toInt()).coerceAtLeast(1)
+                        submittedResultSummary =
+                            "${exam.title}: Exam Submitted - Result Auto-Grading in " +
+                            "${resultCountdownSeconds / 60}:${(resultCountdownSeconds % 60).toString().padStart(2, '0')}"
+                    } else {
+                        val marks = res?.marksObtained ?: outcome?.scaledMarks ?: 0
+                        val grade = res?.grade ?: outcome?.grade ?: "B"
+                        val correct = outcome?.rawCorrectCount ?: 0
+                        val totalQs = outcome?.totalQuestions ?: sanitizedQuestions.size
+                        resultCountdownSeconds = 0
+                        submittedResultSummary = "${exam.title}: Submitted ($marks/${exam.totalMarks} • $grade • $correct/$totalQs Correct)"
+                    }
                 }
                 activeExamAttempt = null
             }
@@ -2587,9 +2653,17 @@ fun ExamsMaterialsCertificatesModuleScreen(
 
     submittedResultSummary?.let { summary ->
         LaunchedEffect(summary) {
+            // Server-anchored: recompute the remaining time from the trusted clock every
+            // second; the marksheet unlocks only when trustedNowMs >= resultReleaseAtMs.
             while (resultCountdownSeconds > 0) {
                 delay(1000L)
-                resultCountdownSeconds--
+                val releaseAtMs = resultReleaseAtMsState
+                if (releaseAtMs > 0L) {
+                    val remainingMs = releaseAtMs - com.example.exam.TamperProofExamClock.currentTrustedEpochMs()
+                    resultCountdownSeconds = if (remainingMs <= 0L) 0 else ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                } else {
+                    resultCountdownSeconds--
+                }
             }
         }
         val cdMin = resultCountdownSeconds / 60
@@ -2622,7 +2696,11 @@ fun ExamsMaterialsCertificatesModuleScreen(
                         )
                     )
                     Text(
-                        text = "Your answers have been graded and synced to Cloud Firestore. Your official graded marksheet with Rank & PDF download is ready.",
+                        text = if (resultCountdownSeconds > 0) {
+                            "Your submission is sealed. The auto-graded result is released exactly 5 minutes after submission (server time); this dialog unlocks the marksheet automatically."
+                        } else {
+                            "Your answers have been graded and synced to Cloud Firestore. Your official graded marksheet with Rank & PDF download is ready."
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(color = WciColors.textSecondary)
                     )
                 }
@@ -2631,6 +2709,7 @@ fun ExamsMaterialsCertificatesModuleScreen(
                 ShimmerButton(
                     text = "Open Official Marksheet Now",
                     icon = Icons.Default.EmojiEvents,
+                    enabled = resultCountdownSeconds <= 0,
                     onClick = {
                         submittedResultSummary = null
                         activeTab = 1

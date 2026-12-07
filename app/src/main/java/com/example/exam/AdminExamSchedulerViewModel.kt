@@ -95,6 +95,104 @@ class AdminExamSchedulerViewModel(
         }
     }
 
+    /**
+     * Publishes an exam from a parsed unlimited MCQ bank (Excel/CSV): the student-safe paper goes
+     * to `exams`/`examPapers` and answer keys ONLY to the Admin/server `examAnswerKeys` vault.
+     */
+    fun scheduleExamFromMcqBank(
+        title: String,
+        courseName: String,
+        batchId: String,
+        batchName: String,
+        questions: List<com.waqar.institute.exam.ParsedExcelMcq>,
+        durationMinutes: Int = 60,
+        marksPerQuestion: Int = 1,
+        ownerUid: String
+    ) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(isScheduling = true, statusMessage = null)
+            runCatching {
+                require(title.isNotBlank()) { "Exam title is required." }
+                require(questions.isNotEmpty()) { "No valid MCQs were parsed." }
+                require(questions.size <= com.waqar.institute.exam.ExcelMcqBankParser.MAX_MCQS) {
+                    "Question bank exceeds the ${com.waqar.institute.exam.ExcelMcqBankParser.MAX_MCQS} MCQ cap."
+                }
+                require(durationMinutes in 1..360) { "Duration must be between 1 and 360 minutes." }
+                val safeMarks = marksPerQuestion.coerceIn(1, 20)
+                val totalQuestions = questions.size
+                // The existing hardened rules cap totalMarks at 1000; the exact percentage is
+                // computed from the question count and stays authoritative.
+                val maxMarks = (totalQuestions * safeMarks).coerceIn(1, 1000)
+                val examId = "exm_${java.util.UUID.randomUUID().toString().replace("-", "").take(12)}"
+
+                val safePaper = org.json.JSONArray()
+                questions.forEachIndexed { idx, q ->
+                    safePaper.put(org.json.JSONObject().apply {
+                        put("id", "XLS_Q%03d".format(java.util.Locale.US, idx + 1))
+                        put("category", courseName.ifBlank { "Excel MCQ" })
+                        put("questionText", q.question)
+                        put("options", org.json.JSONArray(q.options))
+                        put("marks", safeMarks)
+                    })
+                }
+                val questionsJson = org.json.JSONObject().apply {
+                    put("perStudentCount", totalQuestions)
+                    put("questions", safePaper)
+                }.toString()
+                require(questionsJson.length <= 250_000) {
+                    "Question paper is too large for Firestore (${questionsJson.length} chars > 250000). Reduce the number of MCQs."
+                }
+
+                val exam = ExamRecord(
+                    id = examId,
+                    title = title.trim(),
+                    courseName = courseName.trim(),
+                    batchId = batchId.trim(),
+                    batchName = batchName.trim(),
+                    examType = "MCQ_ONLINE",
+                    durationMinutes = durationMinutes,
+                    durationSeconds = durationMinutes * 60,
+                    totalMarks = maxMarks,
+                    passingMarks = (maxMarks * 40) / 100,
+                    scheduledDateIso = "",
+                    questionsJson = questionsJson,
+                    status = "PUBLISHED",
+                    ownerUid = ownerUid,
+                    createdAt = com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() - 1000L))
+                )
+                examRepository.saveExam(exam)
+
+                val masterQuestions = questions.mapIndexed { idx, q ->
+                    com.waqar.institute.exam.MasterMcqQuestion(
+                        masterQuestionId = "XLS_Q%03d".format(java.util.Locale.US, idx + 1),
+                        questionText = q.question,
+                        options = q.options,
+                        correctOptionIndex = q.correctOptionIndex
+                    )
+                }
+                examRepository.saveMasterMcqBankAndAnswerKeyVault(
+                    examId = examId,
+                    examTitle = exam.title,
+                    batchId = batchId.trim(),
+                    masterQuestions = masterQuestions,
+                    ownerUid = ownerUid
+                )
+                exam
+            }.onSuccess { exam ->
+                _state.value = _state.value.copy(
+                    isScheduling = false,
+                    lastScheduledExam = exam,
+                    statusMessage = "Published '${exam.title}' with ${questions.size} MCQs (${exam.totalMarks} marks) \u2713"
+                )
+            }.onFailure { err ->
+                _state.value = _state.value.copy(
+                    isScheduling = false,
+                    statusMessage = "Excel MCQ publish failed: ${err.localizedMessage}"
+                )
+            }
+        }
+    }
+
     fun scheduleTimedExam(
         code: String,
         title: String,

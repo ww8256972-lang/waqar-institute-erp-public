@@ -2860,3 +2860,57 @@ Static-only pass: no Gradle/emulator/kotlinc/adb/Frida locally. `node --check` a
 
 ---
 
+
+---
+
+# 44-PHASE PROGRAM — PHASE 41 OF 44 (2026-12-07): Unlimited xlsx/csv MCQ engine, exact auto-grading, 5-minute result release, Phases 38-41 regression tests
+
+Static-only pass: no Gradle/emulator/kotlinc/adb/Frida locally. `node --check`, BALANCED Kotlin lexer (char-literal-aware) and the FUNCTION-INDEX generator were the only executable checks. Starting checkpoint: `493bb1e`.
+
+## File-by-File Implementation & Security Table
+
+| # | File | Status | Change | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `app/src/main/java/com/waqar/institute/exam/ExcelMcqBankParser.kt` | **NEW** | Pure-Kotlin `.xlsx` (built-in `ZipInputStream` + `XmlPullParser`, XXE/DTD rejected, 15 MB input / 20 MB decompressed / 50k shared-string caps, namespace-prefix tolerant) and RFC 4180 `.csv`; tabular + stacked layouts; header auto-skip; answers `A-D`/`1-4`/exact-text fail-closed (invalid row rejected, never defaults to A); 2,000-MCQ safe cap, no hardcoded 50-question cap. | New file only; no existing parser touched |
+| 2 | `app/src/main/java/com/example/exam/AdminExamSchedulerViewModel.kt` | **UPGRADED** | `scheduleExamFromMcqBank`: publishes any N MCQs; sanitized paper (no answer keys) via `ExamRepository.saveExam`, keys only to `examAnswerKeys`; `totalMarks = min(1000, N*marksPerQuestion)` (rules cap), `passingMarks = 40%`; 250,000-char `questionsJson` guard matching `isValidExamPaper`. | Existing scheduling methods unchanged |
+| 3 | `app/src/main/java/com/example/exam/ExamRepository.kt` | **UPGRADED** | Delegating `saveExam` to the hardened split-write `InstituteRepository.saveExam` (metadata to `/exams`, paper to staff-only `/examPapers`); `ExamGradingOutcome.submittedAtMs/resultReleaseAtMs` (defaults); pending-release response parsed with zero marks leaked; local `ExamResult` carries release metadata. | Defaults keep all existing callers unchanged |
+| 4 | `app/src/main/java/com/example/ui/modules/ExamsMaterialsCertificatesLiveAiModules.kt` | **UPGRADED** | "Upload Excel (.xlsx) / CSV MCQ Bank" picker (`upload_excel_mcq_button`); post-submit dialog shows "Exam Submitted - Result Auto-Grading in MM:SS", 1-second server-anchored countdown recomputed from `TamperProofExamClock.currentTrustedEpochMs()`, marksheet button disabled until `trustedNowMs >= resultReleaseAtMs`. | Existing PDF upload, biometric gate, anti-cheat UI unchanged |
+| 5 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.kt` | **UPGRADED** | `questionsJson.length > 250_000` publish guard in `createExam`. | No signature changed |
+| 6 | `app/src/main/java/com/example/data/model/InstituteModels.kt` | **UPGRADED** | Additive `ExamResult.submittedAtMs/resultReleaseAtMs/wrongCount/unansweredCount/percentage` (defaults); `toMap()` emits them only when set. | Existing fields/defaults preserved |
+| 7 | `functions/index.js` (`gradeExamSubmission`, `evaluateAuthoritativeExamGrading`) | **UPGRADED** | Exact grading for any N: `correctCount+wrongCount+unansweredCount === totalQuestions`, `marksObtained = correctCount*marksPerQuestion`, `percentage = round(correct*10000/totalQ)/100`; `submittedAtMs = Date.now()`, `resultReleaseAtMs = submittedAtMs + 300000` (`computeResultReleaseAtMs`, `_pure`-exported); response is `SUBMITTED_PENDING_RELEASE` with no marks/percentage before release; client score/flags ignored. | `_pure` exports additive only |
+| 8 | `firestore.rules` (`examResults`) | **UPGRADED** | `resultReleased()` gate: non-staff may read only when `resultReleaseAtMs` absent/`0` or `request.time.toMillis() >= resultReleaseAtMs`; Admin/Staff immediate; validator `allowedKeys` gains the Phase 41 fields. | Legacy results without the field stay readable |
+| 9 | `app/src/test/java/com/waqar/institute/ExamBiometricScheduleExcelTest.kt` | **NEW** | Phases 38-41 regression: synthetic `.xlsx` 50/200 tabular MCQs, invalid-answer rejection, stacked layout + header skip, quoted-comma CSV fail-closed, zip-bomb cap, XXE/DTD rejection, IST conversion/invalid-date/window/countdown math, biometric pass-token binding + 120 s TTL. | New test file only |
+| 10 | `functions/test/security_adversarial.test.js` | **UPGRADED** | `_pure` exact-grading tests (50/100/200 counts sum + 2-decimal percentage, 1-of-3 = 33.33) and `computeResultReleaseAtMs` exact +300,000 ms checks. | Existing adversarial tests untouched |
+| 11 | `firestore.test.js` | **UPGRADED** | Emulator rules test: student denied sealed result, Admin reads immediately, student reads after release time passes. | Existing rules tests untouched |
+| 12 | `docs/FUNCTION-INDEX.md` | **REGENERATED** | Fresh index (Kotlin + Cloud Functions regenerated; TS/C++ sections preserved): 3,081 declarations; `ExcelMcqBankParser`, `scheduleExamFromMcqBank`, `computeResultReleaseAtMs` indexed. | Generated artifact only |
+
+## Mandatory Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Target files read before edit | PASS | Full reads of parser targets, `ExamRepository`, `functions/index.js` grading region, rules validators |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `493bb1e` |
+| No Gradle/emulator/kotlinc/adb/frida/npm install | PASS | reads, greps, `git`, `node --check`, Python lexer, index generator |
+| Kotlin compile | NOT TESTED | deferred to Phases 42–44 (GitHub Actions) |
+| Node/vitest unit tests | NOT TESTED | deferred; `node --check` only |
+| Firestore emulator tests | NOT TESTED | deferred to Phases 42–44 |
+| `node --check functions/index.js` (+ test files) | PASS | syntax OK (3 files) |
+| Kotlin-aware lexer on modified Kotlin | PASS | balanced `{}`/`()`/`[]` on all 7 touched/new files (char-literal-aware pass) |
+| Zero-leak paper | PASS (static) | sanitized paper built without `correctOptionIndex`; keys only via `saveMasterMcqBankAndAnswerKeyVault` |
+| Zero-leak pending response | PASS (static) | `SUBMITTED_PENDING_RELEASE` carries no marks/percentage/grade |
+| Exact 5-minute release | PASS (static) | `computeResultReleaseAtMs = submittedAtMs + 300000`; rules `request.time.toMillis()` gate; server-anchored client countdown |
+| Existing fields/tests preserved | PASS | additive fields with defaults; `_pure` exports extended only |
+
+## Needs follow-up
+
+- **N1 (Info):** `totalMarks` stays capped at the rules limit of 1000; for banks above 1,000 marks-per-question units the authoritative percentage is computed from the question count.
+- **N2 (Low):** `.xlsx` cells without an `r` cell reference are skipped (all mainstream writers emit them); shared/inline/numeric cells are supported.
+- **N3 (Low):** list queries on `examResults` are release-gated per document; students see released results, Admin/Staff see all.
+- **N4 (Info):** compile + unit/emulator execution is deferred to Phases 42–44 (GitHub Actions); nothing here was run locally.
+- **N5 (Info):** tracked blockers unchanged: `mobilefacenet.tflite` absent, release secrets/certs not provisioned, rules/functions not redeployed.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt` (`SKILL.md` read; static-only review, no dynamic testing authorized/run), `paperclip` (loaded; no Paperclip wake context or agent output available in this session).
+- Paperclip subagents (CEO/CTO/Developer/QA/Security): not invoked — no `PAPERCLIP_*` run context in this environment; work executed directly with the same segregation (implement → static verify).
+- Slash commands: none.

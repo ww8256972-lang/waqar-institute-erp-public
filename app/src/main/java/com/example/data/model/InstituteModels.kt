@@ -520,7 +520,13 @@ data class ExamResult(
     val remarks: String = "",
     val ownerUid: String = "",
     val createdAt: Timestamp = Timestamp.now(),
-    val hashChainHead: String = ""
+    val hashChainHead: String = "",
+    // Phase 41: 5-minute delayed release metadata written by gradeExamSubmission.
+    val submittedAtMs: Long = 0L,
+    val resultReleaseAtMs: Long = 0L,
+    val wrongCount: Int = 0,
+    val unansweredCount: Int = 0,
+    val percentage: Double = 0.0
 ) {
     fun toMap(): Map<String, Any> {
         val computedPct = if (exactPercentage > 0.0 || marksObtained == 0) {
@@ -551,6 +557,11 @@ data class ExamResult(
             "createdAt" to createdAt
         )
         if (hashChainHead.isNotBlank()) map["hashChainHead"] = hashChainHead
+        if (submittedAtMs > 0L) map["submittedAtMs"] = submittedAtMs
+        if (resultReleaseAtMs > 0L) map["resultReleaseAtMs"] = resultReleaseAtMs
+        if (wrongCount > 0) map["wrongCount"] = wrongCount
+        if (unansweredCount > 0) map["unansweredCount"] = unansweredCount
+        if (percentage > 0.0) map["percentage"] = percentage
         return map
     }
 }

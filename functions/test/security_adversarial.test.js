@@ -486,3 +486,38 @@ test('verifyAttendanceQrPayload rejects a wrong signing key and a future window'
   assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_03|${win}|${nonce}|${sign(wrongKey, win)}`, key, now).ok, false);
   assert.equal(P.verifyAttendanceQrPayload(`WCI-QR|bat_03|${win + 2}|${nonce}|${sign(key, win + 2)}`, key, now).ok, false);
 });
+
+test('evaluateAuthoritativeExamGrading: exact counts and 2-decimal percentage for 50/100/200 questions', () => {
+  for (const n of [50, 100, 200]) {
+    const master = {};
+    const submitted = {};
+    for (let i = 0; i < n; i++) {
+      master[`q${i}`] = i % 4;
+      if (i < Math.floor(n / 2)) submitted[`q${i}`] = i % 4; // correct
+      else if (i === Math.floor(n / 2)) submitted[`q${i}`] = (i + 1) % 4; // exactly one wrong
+      // the rest unanswered
+    }
+    const g = P.evaluateAuthoritativeExamGrading(master, submitted, 100, 40);
+    assert.equal(g.correctCount + g.wrongCount + g.unansweredCount, g.totalQuestions, `counts must sum for n=${n}`);
+    assert.equal(g.totalQuestions, n);
+    assert.equal(g.correctCount, Math.floor(n / 2));
+    assert.equal(g.wrongCount, 1);
+    assert.equal(g.unansweredCount, n - Math.floor(n / 2) - 1);
+    assert.equal(g.percentage, Math.round((Math.floor(n / 2) * 10000) / n) / 100);
+    const decimals = String(g.percentage).split('.')[1];
+    assert.ok((decimals ? decimals.length : 0) <= 2, 'percentage must have at most 2 decimals');
+  }
+  // Repeating decimal stays exact to 2 decimals: 1 of 3 correct.
+  const g3 = P.evaluateAuthoritativeExamGrading({ a: 0, b: 1, c: 2 }, { a: 0, b: 0 }, 30, 10);
+  assert.equal(g3.totalQuestions, 3);
+  assert.equal(g3.correctCount, 1);
+  assert.equal(g3.wrongCount, 1);
+  assert.equal(g3.unansweredCount, 1);
+  assert.equal(g3.percentage, 33.33);
+});
+
+test('computeResultReleaseAtMs: exactly 5 minutes (300000 ms) after submission', () => {
+  assert.equal(P.computeResultReleaseAtMs(1_760_000_000_000), 1_760_000_300_000);
+  assert.equal(P.computeResultReleaseAtMs(0), 0);
+  assert.equal(P.computeResultReleaseAtMs(NaN), 0);
+});
