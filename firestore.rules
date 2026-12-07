@@ -1402,6 +1402,29 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
+    // ===============================================================
+    // [ENTERPRISE ADMIN PORTAL - PART 3] Parent/guardian and institutional records.
+    // Parents can NEVER self-link or self-verify; only Admin writes.
+    // ===============================================================
+    match /parentAdminRecords/{docId} {
+      allow get: if isAdmin() || (isSignedIn() && resource.data.get('parentUid', '') == request.auth.uid);
+      allow list: if (isAdmin() || (isSignedIn() && resource.data.get('parentUid', '') == request.auth.uid)) && isBoundedListQuery(50);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /parentServiceRecords/{docId} {
+      allow get: if isAdmin() || (isSignedIn() && resource.data.get('parentUid', '') == request.auth.uid);
+      allow list: if (isAdmin() || (isSignedIn() && resource.data.get('parentUid', '') == request.auth.uid)) && isBoundedListQuery(50);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /institutionalAdminRecords/{docId} {
+      allow get: if isAdmin() || (isStaff() && resource.data.get('recordType', '') == 'DEPARTMENT_CIRCULAR');
+      allow list: if (isAdmin() && isBoundedListQuery(50)) ||
+        (isStaff() && resource.data.get('recordType', '') == 'DEPARTMENT_CIRCULAR' && isBoundedListQuery(50));
+      allow create, update, delete: if isAdmin();
+    }
+
     // Explicit global default-deny catch-all (defense-in-depth; Firestore denies by default).
     match /{document=**} {
       allow read, write: if false;

@@ -28,6 +28,9 @@ data class AdminEnterpriseUiState(
     val teacherClassroomOps: List<TeacherClassroomOpRecord> = emptyList(),
     val teacherWorkflowOps: List<TeacherWorkflowOpRecord> = emptyList(),
     val teacherPerformanceRecords: List<TeacherPerformanceRecord> = emptyList(),
+    val parentAdminRecords: List<ParentAdminRecord> = emptyList(),
+    val parentServiceRecords: List<ParentServiceRecord> = emptyList(),
+    val institutionalAdminRecords: List<InstitutionalAdminRecord> = emptyList(),
     val statusMessage: String? = null
 )
 
@@ -81,6 +84,9 @@ class AdminEnterpriseViewModel : ViewModel() {
                 val teacherClassroom = repository.loadTeacherClassroomOps()
                 val teacherWorkflow = repository.loadTeacherWorkflowOps()
                 val teacherPerformance = repository.loadTeacherPerformanceRecords()
+                val parentAdmin = repository.loadParentAdminRecords()
+                val parentService = repository.loadParentServiceRecords()
+                val institutional = repository.loadInstitutionalAdminRecords()
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -92,7 +98,10 @@ class AdminEnterpriseViewModel : ViewModel() {
                         teacherAcademicOps = teacherAcademic,
                         teacherClassroomOps = teacherClassroom,
                         teacherWorkflowOps = teacherWorkflow,
-                        teacherPerformanceRecords = teacherPerformance
+                        teacherPerformanceRecords = teacherPerformance,
+                        parentAdminRecords = parentAdmin,
+                        parentServiceRecords = parentService,
+                        institutionalAdminRecords = institutional
                     )
                 }
             }
@@ -429,7 +438,9 @@ class AdminEnterpriseViewModel : ViewModel() {
     }
 
     fun decideTeacherClassroomRecord(recordId: String, status: String, remarks: String) {
-        val allowed = setOf("ALLOCATED", "REJECTED", "VERIFIED", "RESOLVED")
+        val allowed = setOf(
+            "ALLOCATED", "REJECTED", "VERIFIED", "RESOLVED", "INVESTIGATING", "DISCREPANCY_FLAGGED"
+        )
         val clean = status.uppercase()
         if (clean !in allowed) {
             postStatus("Invalid classroom decision.")
@@ -437,6 +448,140 @@ class AdminEnterpriseViewModel : ViewModel() {
         }
         runAdminWrite("Teacher classroom decision") {
             repository.updateTeacherClassroomStatus(recordId, clean, sanitize(remarks, 300))
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // A06: Parent & Guardian Administration (51-60)
+    // ------------------------------------------------------------------
+
+    fun saveParentAdminRecord(
+        parentUid: String,
+        parentName: String,
+        studentId: String = "",
+        studentName: String = "",
+        recordType: String,
+        title: String,
+        relationship: String = "",
+        status: String = "PENDING",
+        canViewAttendance: Boolean = false,
+        canViewFees: Boolean = false,
+        canViewExams: Boolean = false,
+        canReceiveAlerts: Boolean = false,
+        remarks: String = ""
+    ) {
+        if (parentUid.isBlank()) {
+            postStatus("Parent UID is required.")
+            return
+        }
+        runAdminWrite("Guardian ${recordType.lowercase()}") {
+            repository.upsertParentAdminRecord(
+                ParentAdminRecord(
+                    id = AdminEnterpriseRepository.newRecordId("par"),
+                    parentUid = parentUid,
+                    parentName = sanitize(parentName, 80),
+                    studentId = studentId,
+                    studentName = sanitize(studentName, 80),
+                    recordType = recordType.uppercase(),
+                    title = sanitize(title, 120),
+                    relationship = sanitize(relationship, 40),
+                    status = status.uppercase(),
+                    canViewAttendance = canViewAttendance,
+                    canViewFees = canViewFees,
+                    canViewExams = canViewExams,
+                    canReceiveAlerts = canReceiveAlerts,
+                    remarks = sanitize(remarks, 300)
+                )
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // A07: Parent Requests & Communication (61-70)
+    // ------------------------------------------------------------------
+
+    fun createParentServiceRecord(parentUid: String, parentName: String, studentId: String, serviceType: String) {
+        if (parentUid.isBlank()) {
+            postStatus("Parent UID is required.")
+            return
+        }
+        runAdminWrite("Parent service record") {
+            repository.upsertParentServiceRecord(
+                ParentServiceRecord(
+                    id = AdminEnterpriseRepository.newRecordId("psv"),
+                    parentUid = parentUid,
+                    parentName = sanitize(parentName, 80),
+                    studentId = studentId,
+                    serviceType = sanitize(serviceType, 60).uppercase(),
+                    status = "OPEN",
+                    adminRemarks = "Created by Admin"
+                )
+            )
+        }
+    }
+
+    fun updateParentServiceStatus(recordId: String, status: String, remarks: String) {
+        val allowed = setOf("OPEN", "IN_REVIEW", "APPROVED", "RESOLVED", "REJECTED")
+        val clean = status.uppercase()
+        if (clean !in allowed) {
+            postStatus("Invalid parent service status.")
+            return
+        }
+        runAdminWrite("Parent service update") {
+            repository.updateParentServiceStatus(recordId, clean, sanitize(remarks, 300))
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // A08: Institutional Administration (71-80)
+    // ------------------------------------------------------------------
+
+    fun updateTeacherWorkflowDecision(recordId: String, status: String, remarks: String) {
+        val allowed = setOf("IN_REVIEW", "RESOLVED", "REJECTED", "APPROVED")
+        val clean = status.uppercase()
+        if (clean !in allowed) {
+            postStatus("Invalid workflow status.")
+            return
+        }
+        runAdminWrite("Workflow decision") {
+            repository.updateTeacherWorkflowStatus(recordId, clean, sanitize(remarks, 300))
+        }
+    }
+
+    fun publishAcademicCalendarEvent(
+        title: String,
+        eventType: String,
+        startDateIso: String,
+        endDateIso: String,
+        description: String
+    ) {
+        runAdminWrite("Academic calendar event") {
+            repository.upsertCalendarEvent(
+                AcademicCalendarEvent(
+                    id = AdminEnterpriseRepository.newRecordId("cal"),
+                    title = sanitize(title, 120),
+                    eventType = sanitize(eventType, 30).uppercase().ifBlank { "EVENT" },
+                    startDateIso = sanitize(startDateIso, 25),
+                    endDateIso = sanitize(endDateIso, 25),
+                    description = sanitize(description, 300),
+                    audience = "ALL"
+                )
+            )
+        }
+    }
+
+    fun publishInstitutionalCircular(title: String, description: String, audience: String = "STAFF") {
+        runAdminWrite("Institutional circular") {
+            repository.upsertInstitutionalAdminRecord(
+                InstitutionalAdminRecord(
+                    id = AdminEnterpriseRepository.newRecordId("ins"),
+                    recordType = "DEPARTMENT_CIRCULAR",
+                    title = sanitize(title, 120),
+                    description = sanitize(description, 400),
+                    audience = sanitize(audience, 30).uppercase().ifBlank { "STAFF" },
+                    publishedByUid = _uiState.value.uid
+                )
+            )
         }
     }
 

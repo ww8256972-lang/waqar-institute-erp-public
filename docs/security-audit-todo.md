@@ -2569,6 +2569,59 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phase
 - Slash commands: none.
 - Mutation testing tooling: not run; Admin role guards, exit-clearance equipment/handover checks and workload aggregation reviewed manually.
 
+---
+
+# 40-PHASE PROGRAM (40 PHASES) — PHASE 36 OF 40 (2026-12-07): Admin Portal Part 3 (functions 51-80) - Parent/Guardian, Parent requests & Institutional Administration (all 180 functions complete)
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phases 38–40). Starting checkpoint: `bf4bd89`.
+
+## File-by-File Table
+
+| # | File | Status | Purpose | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `.../enterprise/AdminEnterpriseModels.kt` | **UPGRADED** | `ParentAdminRecord`, `ParentServiceRecord`, `InstitutionalAdminRecord`, `InstitutionalVerificationSummary` + `computeInstitutionalVerificationSummary` | Additive |
+| 2 | `.../enterprise/AdminEnterpriseRepository.kt` | **UPGRADED** | Bounded reads/writes for the 3 new collections (+ parent service status update) | Existing methods unchanged |
+| 3 | `.../enterprise/AdminEnterpriseViewModel.kt` | **UPGRADED** | `requireAdmin` actions for 51-80, 3 new state lists, extended classroom decision statuses | Existing actions unchanged |
+| 4 | `.../enterprise/ui/AdminEnterpriseModulesPart3.kt` | **ADDED** | `AdminParentGuardianHub` (A06), `AdminParentRequestsCommHub` (A07), `AdminInstitutionalAdminHub` (A08) | New file |
+| 5 | `app/src/main/java/com/waqar/institute/navigation/AppDrawer.kt` | **UPGRADED** | `A06`/`A07`/`A08` constants + destinations | Existing untouched |
+| 6 | `app/src/main/java/com/example/ui/portal/PortalShellScreen.kt` | **UPGRADED** | 3 Admin routes + branches | Existing routes unchanged |
+| 7 | `firestore.rules` | **UPGRADED** | `parentAdminRecords`, `parentServiceRecords` (parent read-own, Admin writes), `institutionalAdminRecords` (staff circular read, Admin writes) | Additive; no existing rule changed |
+
+## Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `bf4bd89` |
+| No Gradle/kotlinc/adb/frida | PASS | Reads, greps, `git`, Python balance checks only |
+| Kotlin compile | NOT TESTED | Deferred to Phases 38–40 |
+| Emulator rules tests | NOT TESTED | Deferred to CI |
+| Kotlin per-line brace/paren balance (6 files) | PASS | Depth 0 for every file |
+| `firestore.rules` balance | PASS | 204/204 braces, 1,347/1,347 parens |
+| Admin-only route policy | PASS (static) | `A0*` → `ADMIN` only |
+| Admin-only writes | PASS (static) | `requireAdmin` + `isAdmin()` rules |
+| Parent self-link / self-verify impossible | PASS (static) | Rules allow only `isAdmin()` writes on parent collections |
+| Zero dummy data / dead buttons | PASS (static) | Empty states; every control acts |
+| No rule weakening | PASS | New blocks are additive |
+
+## Needs follow-up
+
+- **N1 (Low):** #52 writes the real `GuardianLink` through `InstituteViewModel.saveGuardianLink` and additionally logs a `FAMILY_LINK` Admin record.
+- **N2 (Medium):** #59 parent access history is bounded to Admin-readable audit entries (no direct parent session access from the Admin device).
+- **N3 (Low):** #60 session revocation applies to sessions visible in the Admin's own scoped session list; the `SECURITY_ACTION` record is always written.
+- **N4 (Low):** staff can read only `DEPARTMENT_CIRCULAR` institutional records (bounded).
+- **N5 (Medium):** all Admin reads are bounded to 50 documents per collection.
+- **N6 (Info):** #75 publishes `academicCalendarEvents` that signed-in users (including students) read in Phase 31 Hub 5.
+- **N7 (Info):** verification counters are pure aggregates over bounded pages.
+- **N8 (Info):** execution is deferred to Phases 38–40.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; Admin-only RBAC, guardian-linking security and bounded-query guards reviewed manually.
+
+
 
 
 

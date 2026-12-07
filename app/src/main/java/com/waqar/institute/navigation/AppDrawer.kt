@@ -66,6 +66,9 @@ object AppDrawer {
     const val ROUTE_ADMIN_ACADEMIC_ADMIN: String = "A03_STUDENT_ACADEMIC_ADMIN"
     const val ROUTE_ADMIN_TEACHER_ADMIN: String = "A04_TEACHER_ADMINISTRATION"
     const val ROUTE_ADMIN_ACADEMIC_CONTROL: String = "A05_ACADEMIC_CLASSROOM_CONTROL"
+    const val ROUTE_ADMIN_PARENT_GUARDIAN: String = "A06_PARENT_GUARDIAN_ADMIN"
+    const val ROUTE_ADMIN_PARENT_REQUESTS: String = "A07_PARENT_REQUESTS_COMMUNICATION"
+    const val ROUTE_ADMIN_INSTITUTIONAL: String = "A08_INSTITUTIONAL_ADMINISTRATION"
 
     val codingSandboxDestination: ModuleDestination = ModuleDestination(
         routeId = ROUTE_CODING_SANDBOX,
@@ -265,6 +268,36 @@ object AppDrawer {
         icon = Icons.Default.Assessment,
         accentStart = WciColors.Warning,
         accentEnd = WciColors.NeonOrchid
+    )
+
+    val adminParentGuardianDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_ADMIN_PARENT_GUARDIAN,
+        title = "Parent & Guardian Administration",
+        shortLabel = "Guardians",
+        category = "Admin Enterprise",
+        icon = Icons.Default.FamilyRestroom,
+        accentStart = WciColors.NeonPinkCoral,
+        accentEnd = WciColors.PurpleVibrant
+    )
+
+    val adminParentRequestsDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_ADMIN_PARENT_REQUESTS,
+        title = "Parent Requests & Communication",
+        shortLabel = "Parent Desk",
+        category = "Admin Enterprise",
+        icon = Icons.Default.SupportAgent,
+        accentStart = WciColors.Info,
+        accentEnd = WciColors.SuccessNeon
+    )
+
+    val adminInstitutionalDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_ADMIN_INSTITUTIONAL,
+        title = "Institutional Administration",
+        shortLabel = "Institution",
+        category = "Admin Enterprise",
+        icon = Icons.Default.AccountBalance,
+        accentStart = WciColors.SuccessNeon,
+        accentEnd = WciColors.Warning
     )
 
     val supportedRoles: Set<PortalRole> = setOf(

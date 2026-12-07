@@ -113,6 +113,9 @@ val AllDrawerDestinations = listOf(
     com.waqar.institute.navigation.AppDrawer.adminAcademicAdminDestination,
     com.waqar.institute.navigation.AppDrawer.adminTeacherAdminDestination,
     com.waqar.institute.navigation.AppDrawer.adminAcademicControlDestination,
+    com.waqar.institute.navigation.AppDrawer.adminParentGuardianDestination,
+    com.waqar.institute.navigation.AppDrawer.adminParentRequestsDestination,
+    com.waqar.institute.navigation.AppDrawer.adminInstitutionalDestination,
     com.waqar.institute.navigation.AppDrawer.codingSandboxDestination,
     com.waqar.institute.navigation.AppDrawer.academicProSuiteDestination,
     com.waqar.institute.navigation.AppDrawer.upiAutoEmiVaultDestination,
@@ -927,6 +930,15 @@ private fun PortalShellBody(
                                 }
                                 com.waqar.institute.navigation.AppDrawer.ROUTE_ADMIN_ACADEMIC_CONTROL -> {
                                     com.waqar.institute.enterprise.ui.AdminAcademicClassroomControlHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_ADMIN_PARENT_GUARDIAN -> {
+                                    com.waqar.institute.enterprise.ui.AdminParentGuardianHub(state = state, viewModel = viewModel)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_ADMIN_PARENT_REQUESTS -> {
+                                    com.waqar.institute.enterprise.ui.AdminParentRequestsCommHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_ADMIN_INSTITUTIONAL -> {
+                                    com.waqar.institute.enterprise.ui.AdminInstitutionalAdminHub(state = state)
                                 }
                                 else -> AdminDashboardModule(
                                     state = state,

@@ -52,6 +52,15 @@ class AdminEnterpriseRepository(
     suspend fun loadTeacherPerformanceRecords(): List<TeacherPerformanceRecord> =
         queryAll(COLLECTION_TEACHER_PERFORMANCE) { snap -> TeacherPerformanceRecord.fromMap(snap.id, snap.data.orEmpty()) }
 
+    suspend fun loadParentAdminRecords(): List<ParentAdminRecord> =
+        queryAll(COLLECTION_PARENT_ADMIN) { snap -> ParentAdminRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadParentServiceRecords(): List<ParentServiceRecord> =
+        queryAll(COLLECTION_PARENT_SERVICE) { snap -> ParentServiceRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadInstitutionalAdminRecords(): List<InstitutionalAdminRecord> =
+        queryAll(COLLECTION_INSTITUTIONAL) { snap -> InstitutionalAdminRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
     private suspend fun <T> queryAll(collection: String, mapper: (DocumentSnapshot) -> T): List<T> {
         return try {
             db.collection(collection)
@@ -164,6 +173,35 @@ class AdminEnterpriseRepository(
             ).await()
         }
 
+    suspend fun upsertParentAdminRecord(record: ParentAdminRecord): Result<Unit> =
+        writeGuarded(COLLECTION_PARENT_ADMIN) {
+            require(record.id.isNotBlank()) { "Parent admin record id is required." }
+            require(record.parentUid.isNotBlank()) { "Parent UID is required." }
+            db.collection(COLLECTION_PARENT_ADMIN).document(record.id).set(record.toMap()).await()
+        }
+
+    suspend fun upsertParentServiceRecord(record: ParentServiceRecord): Result<Unit> =
+        writeGuarded(COLLECTION_PARENT_SERVICE) {
+            require(record.id.isNotBlank()) { "Parent service record id is required." }
+            require(record.parentUid.isNotBlank()) { "Parent UID is required." }
+            db.collection(COLLECTION_PARENT_SERVICE).document(record.id).set(record.toMap()).await()
+        }
+
+    suspend fun updateParentServiceStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+        writeGuarded(COLLECTION_PARENT_SERVICE) {
+            require(recordId.isNotBlank()) { "Parent service record id is required." }
+            db.collection(COLLECTION_PARENT_SERVICE).document(recordId).set(
+                mapOf("status" to status, "adminRemarks" to adminRemarks, "updatedAt" to com.google.firebase.Timestamp.now()),
+                SetOptions.merge()
+            ).await()
+        }
+
+    suspend fun upsertInstitutionalAdminRecord(record: InstitutionalAdminRecord): Result<Unit> =
+        writeGuarded(COLLECTION_INSTITUTIONAL) {
+            require(record.id.isNotBlank()) { "Institutional record id is required." }
+            db.collection(COLLECTION_INSTITUTIONAL).document(record.id).set(record.toMap()).await()
+        }
+
     private fun requireUid(): String =
         auth.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw SecurityException("Admin authentication required.")
@@ -206,6 +244,9 @@ class AdminEnterpriseRepository(
         const val COLLECTION_TEACHER_CLASSROOM = "teacherClassroomOps"
         const val COLLECTION_TEACHER_WORKFLOW = "teacherWorkflowOps"
         const val COLLECTION_TEACHER_PERFORMANCE = "teacherPerformanceRecords"
+        const val COLLECTION_PARENT_ADMIN = "parentAdminRecords"
+        const val COLLECTION_PARENT_SERVICE = "parentServiceRecords"
+        const val COLLECTION_INSTITUTIONAL = "institutionalAdminRecords"
 
         fun newRecordId(prefix: String): String =
             "${prefix}_${java.util.UUID.randomUUID().toString().replace("-", "").take(14)}"

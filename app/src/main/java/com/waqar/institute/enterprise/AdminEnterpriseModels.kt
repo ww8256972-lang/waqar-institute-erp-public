@@ -63,6 +63,150 @@ data class TeacherExitClearanceCheck(
     val blockingReasons: List<String> = emptyList()
 )
 
+@Keep
+data class ParentAdminRecord(
+    val id: String = "",
+    val parentUid: String = "",
+    val parentName: String = "",
+    val studentId: String = "",
+    val studentName: String = "",
+    val recordType: String = "",
+    val title: String = "",
+    val relationship: String = "",
+    val status: String = "PENDING",
+    val canViewAttendance: Boolean = false,
+    val canViewFees: Boolean = false,
+    val canViewExams: Boolean = false,
+    val canReceiveAlerts: Boolean = false,
+    val remarks: String = "",
+    val updatedAt: Timestamp = Timestamp.now()
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "parentUid" to parentUid,
+        "parentName" to parentName,
+        "studentId" to studentId,
+        "studentName" to studentName,
+        "recordType" to recordType,
+        "title" to title,
+        "relationship" to relationship,
+        "status" to status,
+        "canViewAttendance" to canViewAttendance,
+        "canViewFees" to canViewFees,
+        "canViewExams" to canViewExams,
+        "canReceiveAlerts" to canReceiveAlerts,
+        "remarks" to remarks,
+        "updatedAt" to updatedAt
+    )
+
+    companion object {
+        fun fromMap(id: String, map: Map<String, Any?>): ParentAdminRecord = ParentAdminRecord(
+            id = id,
+            parentUid = map["parentUid"] as? String ?: "",
+            parentName = map["parentName"] as? String ?: "",
+            studentId = map["studentId"] as? String ?: "",
+            studentName = map["studentName"] as? String ?: "",
+            recordType = map["recordType"] as? String ?: "",
+            title = map["title"] as? String ?: "",
+            relationship = map["relationship"] as? String ?: "",
+            status = map["status"] as? String ?: "PENDING",
+            canViewAttendance = map["canViewAttendance"] as? Boolean ?: false,
+            canViewFees = map["canViewFees"] as? Boolean ?: false,
+            canViewExams = map["canViewExams"] as? Boolean ?: false,
+            canReceiveAlerts = map["canReceiveAlerts"] as? Boolean ?: false,
+            remarks = map["remarks"] as? String ?: "",
+            updatedAt = map["updatedAt"] as? Timestamp ?: Timestamp.now()
+        )
+    }
+}
+
+@Keep
+data class ParentServiceRecord(
+    val id: String = "",
+    val parentUid: String = "",
+    val parentName: String = "",
+    val studentId: String = "",
+    val serviceType: String = "",
+    val status: String = "OPEN",
+    val adminRemarks: String = "",
+    val requestedAt: Timestamp = Timestamp.now(),
+    val updatedAt: Timestamp = Timestamp.now()
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "parentUid" to parentUid,
+        "parentName" to parentName,
+        "studentId" to studentId,
+        "serviceType" to serviceType,
+        "status" to status,
+        "adminRemarks" to adminRemarks,
+        "requestedAt" to requestedAt,
+        "updatedAt" to updatedAt
+    )
+
+    companion object {
+        fun fromMap(id: String, map: Map<String, Any?>): ParentServiceRecord = ParentServiceRecord(
+            id = id,
+            parentUid = map["parentUid"] as? String ?: "",
+            parentName = map["parentName"] as? String ?: "",
+            studentId = map["studentId"] as? String ?: "",
+            serviceType = map["serviceType"] as? String ?: "",
+            status = map["status"] as? String ?: "OPEN",
+            adminRemarks = map["adminRemarks"] as? String ?: "",
+            requestedAt = map["requestedAt"] as? Timestamp ?: Timestamp.now(),
+            updatedAt = map["updatedAt"] as? Timestamp ?: Timestamp.now()
+        )
+    }
+}
+
+@Keep
+data class InstitutionalAdminRecord(
+    val id: String = "",
+    val recordType: String = "",
+    val title: String = "",
+    val description: String = "",
+    val audience: String = "STAFF",
+    val publishedByUid: String = "",
+    val status: String = "PUBLISHED",
+    val createdAt: Timestamp = Timestamp.now()
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "recordType" to recordType,
+        "title" to title,
+        "description" to description,
+        "audience" to audience,
+        "publishedByUid" to publishedByUid,
+        "status" to status,
+        "createdAt" to createdAt
+    )
+
+    companion object {
+        fun fromMap(id: String, map: Map<String, Any?>): InstitutionalAdminRecord = InstitutionalAdminRecord(
+            id = id,
+            recordType = map["recordType"] as? String ?: "",
+            title = map["title"] as? String ?: "",
+            description = map["description"] as? String ?: "",
+            audience = map["audience"] as? String ?: "STAFF",
+            publishedByUid = map["publishedByUid"] as? String ?: "",
+            status = map["status"] as? String ?: "PUBLISHED",
+            createdAt = map["createdAt"] as? Timestamp ?: Timestamp.now()
+        )
+    }
+}
+
+@Keep
+data class InstitutionalVerificationSummary(
+    val studentDocumentsVerified: Int = 0,
+    val studentDocumentsTotal: Int = 0,
+    val studentAcademicVerified: Int = 0,
+    val studentAcademicTotal: Int = 0,
+    val teacherProfilesVerified: Int = 0,
+    val teacherProfilesTotal: Int = 0,
+    val guardianVerified: Int = 0,
+    val guardianTotal: Int = 0,
+    val inventoryVerified: Int = 0,
+    val inventoryTotal: Int = 0,
+    val overallVerifiedPercent: Int = 0
+)
+
 /**
  * Deterministic, side-effect-free Admin calculators. Empty input is always safe.
  */
@@ -309,6 +453,44 @@ object AdminEnterpriseCalculators {
             approved = reasons.isEmpty(),
             decisionLabel = if (reasons.isEmpty()) "CLEARED" else "HOLD",
             blockingReasons = reasons
+        )
+    }
+
+    /** #80: aggregate real verified vs pending counts across the institute's enterprise collections. */
+    fun computeInstitutionalVerificationSummary(
+        studentDocuments: List<StudentDocumentRecord> = emptyList(),
+        studentAcademicRecords: List<StudentAcademicRecord> = emptyList(),
+        teacherProfileRecords: List<TeacherProfileRecord> = emptyList(),
+        parentAdminRecords: List<ParentAdminRecord> = emptyList(),
+        classroomOps: List<TeacherClassroomOpRecord> = emptyList()
+    ): InstitutionalVerificationSummary {
+        val docsVerified = studentDocuments.count { it.status.equals("VERIFIED", true) }
+        val academicVerified = studentAcademicRecords.count { it.verificationStatus.equals("VERIFIED", true) }
+        val teacherVerified = teacherProfileRecords.count { it.verificationStatus.equals("VERIFIED", true) }
+        val guardianVerified = parentAdminRecords.count {
+            it.recordType.equals("GUARDIAN_IDENTITY", true) && it.status.equals("VERIFIED", true)
+        }
+        val inventoryRecords = classroomOps.filter { it.opType.equals("INVENTORY_CHECK", true) }
+        val inventoryVerified = inventoryRecords.count { it.status.equals("VERIFIED", true) }
+
+        val verifiedTotal = docsVerified + academicVerified + teacherVerified + guardianVerified + inventoryVerified
+        val grandTotal = studentDocuments.size + studentAcademicRecords.size + teacherProfileRecords.size +
+            parentAdminRecords.size + inventoryRecords.size
+        return InstitutionalVerificationSummary(
+            studentDocumentsVerified = docsVerified,
+            studentDocumentsTotal = studentDocuments.size,
+            studentAcademicVerified = academicVerified,
+            studentAcademicTotal = studentAcademicRecords.size,
+            teacherProfilesVerified = teacherVerified,
+            teacherProfilesTotal = teacherProfileRecords.size,
+            guardianVerified = guardianVerified,
+            guardianTotal = parentAdminRecords.size,
+            inventoryVerified = inventoryVerified,
+            inventoryTotal = inventoryRecords.size,
+            overallVerifiedPercent = EnterprisePortalCalculators.safePercent(
+                verifiedTotal.toDouble(),
+                grandTotal.toDouble()
+            )
         )
     }
 }
