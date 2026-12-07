@@ -111,6 +111,8 @@ val AllDrawerDestinations = listOf(
     com.waqar.institute.navigation.AppDrawer.adminProfileRecordsDestination,
     com.waqar.institute.navigation.AppDrawer.adminRequestsDestination,
     com.waqar.institute.navigation.AppDrawer.adminAcademicAdminDestination,
+    com.waqar.institute.navigation.AppDrawer.adminTeacherAdminDestination,
+    com.waqar.institute.navigation.AppDrawer.adminAcademicControlDestination,
     com.waqar.institute.navigation.AppDrawer.codingSandboxDestination,
     com.waqar.institute.navigation.AppDrawer.academicProSuiteDestination,
     com.waqar.institute.navigation.AppDrawer.upiAutoEmiVaultDestination,
@@ -919,6 +921,12 @@ private fun PortalShellBody(
                                 }
                                 com.waqar.institute.navigation.AppDrawer.ROUTE_ADMIN_ACADEMIC_ADMIN -> {
                                     com.waqar.institute.enterprise.ui.AdminStudentAcademicAdminHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_ADMIN_TEACHER_ADMIN -> {
+                                    com.waqar.institute.enterprise.ui.AdminTeacherAdminHub(state = state)
+                                }
+                                com.waqar.institute.navigation.AppDrawer.ROUTE_ADMIN_ACADEMIC_CONTROL -> {
+                                    com.waqar.institute.enterprise.ui.AdminAcademicClassroomControlHub(state = state)
                                 }
                                 else -> AdminDashboardModule(
                                     state = state,

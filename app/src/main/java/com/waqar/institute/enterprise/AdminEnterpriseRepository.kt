@@ -37,6 +37,21 @@ class AdminEnterpriseRepository(
     suspend fun loadInfoRecords(): List<StudentInfoRecord> =
         queryAll(COLLECTION_INFO) { snap -> StudentInfoRecord.fromMap(snap.id, snap.data.orEmpty()) }
 
+    suspend fun loadTeacherProfileRecords(): List<TeacherProfileRecord> =
+        queryAll(COLLECTION_TEACHER_PROFILE) { snap -> TeacherProfileRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadTeacherAcademicOps(): List<TeacherAcademicOpRecord> =
+        queryAll(COLLECTION_TEACHER_ACADEMIC) { snap -> TeacherAcademicOpRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadTeacherClassroomOps(): List<TeacherClassroomOpRecord> =
+        queryAll(COLLECTION_TEACHER_CLASSROOM) { snap -> TeacherClassroomOpRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadTeacherWorkflowOps(): List<TeacherWorkflowOpRecord> =
+        queryAll(COLLECTION_TEACHER_WORKFLOW) { snap -> TeacherWorkflowOpRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
+    suspend fun loadTeacherPerformanceRecords(): List<TeacherPerformanceRecord> =
+        queryAll(COLLECTION_TEACHER_PERFORMANCE) { snap -> TeacherPerformanceRecord.fromMap(snap.id, snap.data.orEmpty()) }
+
     private suspend fun <T> queryAll(collection: String, mapper: (DocumentSnapshot) -> T): List<T> {
         return try {
             db.collection(collection)
@@ -108,6 +123,47 @@ class AdminEnterpriseRepository(
             ).await()
         }
 
+    suspend fun upsertTeacherProfileRecord(record: TeacherProfileRecord): Result<Unit> =
+        writeGuarded(COLLECTION_TEACHER_PROFILE) {
+            require(record.id.isNotBlank()) { "Teacher profile record id is required." }
+            require(record.teacherUid.isNotBlank()) { "Teacher UID is required." }
+            db.collection(COLLECTION_TEACHER_PROFILE).document(record.id).set(record.toMap()).await()
+        }
+
+    suspend fun upsertTeacherPerformanceRecord(record: TeacherPerformanceRecord): Result<Unit> =
+        writeGuarded(COLLECTION_TEACHER_PERFORMANCE) {
+            require(record.id.isNotBlank()) { "Teacher performance record id is required." }
+            require(record.teacherUid.isNotBlank()) { "Teacher UID is required." }
+            db.collection(COLLECTION_TEACHER_PERFORMANCE).document(record.id).set(record.toMap()).await()
+        }
+
+    suspend fun updateTeacherAcademicStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+        writeGuarded(COLLECTION_TEACHER_ACADEMIC) {
+            require(recordId.isNotBlank()) { "Teacher academic record id is required." }
+            db.collection(COLLECTION_TEACHER_ACADEMIC).document(recordId).set(
+                mapOf("status" to status, "adminRemarks" to adminRemarks, "updatedAt" to com.google.firebase.Timestamp.now()),
+                SetOptions.merge()
+            ).await()
+        }
+
+    suspend fun updateTeacherClassroomStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+        writeGuarded(COLLECTION_TEACHER_CLASSROOM) {
+            require(recordId.isNotBlank()) { "Teacher classroom record id is required." }
+            db.collection(COLLECTION_TEACHER_CLASSROOM).document(recordId).set(
+                mapOf("status" to status, "adminRemarks" to adminRemarks, "updatedAt" to com.google.firebase.Timestamp.now()),
+                SetOptions.merge()
+            ).await()
+        }
+
+    suspend fun updateTeacherWorkflowStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+        writeGuarded(COLLECTION_TEACHER_WORKFLOW) {
+            require(recordId.isNotBlank()) { "Teacher workflow record id is required." }
+            db.collection(COLLECTION_TEACHER_WORKFLOW).document(recordId).set(
+                mapOf("status" to status, "adminRemarks" to adminRemarks, "updatedAt" to com.google.firebase.Timestamp.now()),
+                SetOptions.merge()
+            ).await()
+        }
+
     private fun requireUid(): String =
         auth.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw SecurityException("Admin authentication required.")
@@ -145,6 +201,11 @@ class AdminEnterpriseRepository(
         const val COLLECTION_SERVICES = "studentServiceRecords"
         const val COLLECTION_ACADEMIC = "studentAcademicRecords"
         const val COLLECTION_INFO = "studentInfoRecords"
+        const val COLLECTION_TEACHER_PROFILE = "teacherProfileRecords"
+        const val COLLECTION_TEACHER_ACADEMIC = "teacherAcademicOps"
+        const val COLLECTION_TEACHER_CLASSROOM = "teacherClassroomOps"
+        const val COLLECTION_TEACHER_WORKFLOW = "teacherWorkflowOps"
+        const val COLLECTION_TEACHER_PERFORMANCE = "teacherPerformanceRecords"
 
         fun newRecordId(prefix: String): String =
             "${prefix}_${java.util.UUID.randomUUID().toString().replace("-", "").take(14)}"

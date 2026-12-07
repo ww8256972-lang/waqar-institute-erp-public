@@ -1,6 +1,8 @@
 package com.waqar.institute.enterprise
 
 import androidx.annotation.Keep
+import com.example.data.model.BatchRecord
+import com.example.data.model.StaffMember
 import com.example.data.model.StudentRecord
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -37,6 +39,27 @@ data class AdminExitClearanceCheck(
     val feeCleared: Boolean = false,
     val pendingRequirements: Int = 0,
     val clearanceApproved: Boolean = false,
+    val blockingReasons: List<String> = emptyList()
+)
+
+@Keep
+data class TeacherWorkloadRow(
+    val teacherUid: String = "",
+    val teacherName: String = "",
+    val assignedBatchCount: Int = 0,
+    val coverageHours: Double = 0.0,
+    val labMinutes: Int = 0,
+    val workloadScore: Int = 0
+)
+
+@Keep
+data class TeacherExitClearanceCheck(
+    val teacherUid: String = "",
+    val teacherName: String = "",
+    val unreturnedEquipment: Int = 0,
+    val pendingHandovers: Int = 0,
+    val approved: Boolean = false,
+    val decisionLabel: String = "HOLD",
     val blockingReasons: List<String> = emptyList()
 )
 
@@ -187,6 +210,104 @@ object AdminEnterpriseCalculators {
             feeCleared = feeCleared,
             pendingRequirements = pendingRequirements.coerceAtLeast(0),
             clearanceApproved = reasons.isEmpty(),
+            blockingReasons = reasons
+        )
+    }
+
+    private fun teacherIdentityKeys(teacher: StaffMember): Set<String> = buildSet {
+        if (teacher.id.isNotBlank()) add(teacher.id)
+        if (teacher.teacherUsername.isNotBlank()) {
+            add(teacher.teacherUsername)
+            add("cred_${teacher.teacherUsername}")
+        }
+        if (teacher.employeeCode.isNotBlank()) add(teacher.employeeCode)
+    }
+
+    /** Admin-only institute-wide workload (never exposed to teachers). */
+    fun computeInstituteTeacherWorkloads(
+        teachers: List<StaffMember>,
+        batches: List<BatchRecord> = emptyList(),
+        academicOps: List<TeacherAcademicOpRecord> = emptyList(),
+        classroomOps: List<TeacherClassroomOpRecord> = emptyList()
+    ): List<TeacherWorkloadRow> {
+        if (teachers.isEmpty()) return emptyList()
+        return teachers.filter { it.fullName.isNotBlank() }.map { teacher ->
+            val keys = teacherIdentityKeys(teacher)
+            val ownAcademic = academicOps.filter { it.teacherUid in keys }
+            val ownClassroom = classroomOps.filter { it.teacherUid in keys }
+            val assignedBatches = batches.count { batch ->
+                batch.teacherId in keys || batch.batchAdminTeacherId in keys ||
+                    batch.teacherName.equals(teacher.fullName, true) ||
+                    batch.batchAdminTeacherName.equals(teacher.fullName, true)
+            }
+            val workload = TeacherEnterpriseCalculators.computeOwnWorkload(assignedBatches, ownAcademic, ownClassroom)
+            TeacherWorkloadRow(
+                teacherUid = teacher.id,
+                teacherName = teacher.fullName,
+                assignedBatchCount = workload.assignedBatchCount,
+                coverageHours = workload.totalCoverageHours,
+                labMinutes = workload.labUtilizationMinutes,
+                workloadScore = workload.workloadScore
+            )
+        }.sortedByDescending { it.workloadScore }
+    }
+
+    /** Teacher documents expired or expiring within [withinDays] (deterministic IST date math). */
+    fun computeExpiringTeacherDocuments(
+        records: List<TeacherProfileRecord>,
+        nowMs: Long = System.currentTimeMillis(),
+        withinDays: Long = 30L
+    ): List<DocumentExpiryAlert> {
+        val docs = records.filter { it.recordType.equals("DOCUMENT", true) }
+        if (docs.isEmpty()) return emptyList()
+        val formatter = istDateFormatter()
+        val safeWindow = withinDays.coerceIn(0L, 3650L)
+        return docs.mapNotNull { rec ->
+            val raw = rec.endDateIso.trim()
+            if (raw.length < 10) return@mapNotNull null
+            val expiryMs = runCatching { formatter.parse(raw.take(10))?.time }.getOrNull()
+                ?: return@mapNotNull null
+            val daysRemaining = (expiryMs - nowMs) / ONE_DAY_MS
+            if (daysRemaining > safeWindow) return@mapNotNull null
+            DocumentExpiryAlert(
+                documentId = rec.id,
+                studentId = rec.teacherUid,
+                documentType = rec.title.ifBlank { "Teacher Document" },
+                expiryDateIso = raw.take(10),
+                daysRemaining = daysRemaining,
+                isExpired = daysRemaining < 0L
+            )
+        }.sortedBy { it.daysRemaining }
+    }
+
+    /** Exit clearance from unreturned equipment and pending handovers. */
+    fun evaluateTeacherExitClearance(
+        teacher: StaffMember,
+        classroomOps: List<TeacherClassroomOpRecord>,
+        workflowOps: List<TeacherWorkflowOpRecord> = emptyList()
+    ): TeacherExitClearanceCheck {
+        val keys = teacherIdentityKeys(teacher)
+        val issuedQty = classroomOps
+            .filter { it.opType.equals("EQUIPMENT_ISSUE", true) && it.teacherUid in keys }
+            .sumOf { it.quantity.coerceAtLeast(0) }
+        val returnedQty = classroomOps
+            .filter { it.opType.equals("EQUIPMENT_RETURN", true) && it.teacherUid in keys }
+            .sumOf { it.quantity.coerceAtLeast(0) }
+        val unreturned = (issuedQty - returnedQty).coerceAtLeast(0)
+        val pendingHandovers = workflowOps.count {
+            it.opType.equals("DEPARTMENT_HANDOVER", true) && it.teacherUid in keys &&
+                it.status.uppercase(Locale.US) !in setOf("APPROVED", "COMPLETED", "CLEARED")
+        }
+        val reasons = mutableListOf<String>()
+        if (unreturned > 0) reasons.add("$unreturned equipment item(s) not returned")
+        if (pendingHandovers > 0) reasons.add("$pendingHandovers pending handover(s)")
+        return TeacherExitClearanceCheck(
+            teacherUid = teacher.id,
+            teacherName = teacher.fullName,
+            unreturnedEquipment = unreturned,
+            pendingHandovers = pendingHandovers,
+            approved = reasons.isEmpty(),
+            decisionLabel = if (reasons.isEmpty()) "CLEARED" else "HOLD",
             blockingReasons = reasons
         )
     }

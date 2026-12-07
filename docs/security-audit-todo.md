@@ -2517,6 +2517,59 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phase
 - Slash commands: none.
 - Mutation testing tooling: not run; Admin RBAC, fee-clearance and duplicate-detection guards reviewed manually.
 
+---
+
+# 40-PHASE PROGRAM (40 PHASES) — PHASE 35 OF 40 (2026-12-07): Admin Portal Part 2 (functions 31-50) - Teacher Administration & Academic/Classroom Control
+
+Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phases 38–40). Starting checkpoint: `91d34f0`.
+
+## File-by-File Table
+
+| # | File | Status | Purpose | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `.../enterprise/AdminEnterpriseModels.kt` | **UPGRADED** | `TeacherWorkloadRow`, `TeacherExitClearanceCheck` + `computeInstituteTeacherWorkloads`, `computeExpiringTeacherDocuments`, `evaluateTeacherExitClearance` | Additive models/calculators |
+| 2 | `.../enterprise/AdminEnterpriseRepository.kt` | **UPGRADED** | Bounded reads and Admin writes for the 5 teacher collections | Existing methods unchanged |
+| 3 | `.../enterprise/AdminEnterpriseViewModel.kt` | **UPGRADED** | 20 `requireAdmin`-guarded actions + 5 new state lists | Existing actions unchanged |
+| 4 | `.../enterprise/ui/AdminEnterpriseModulesPart2.kt` | **ADDED** | `AdminTeacherAdminHub` (A04) and `AdminAcademicClassroomControlHub` (A05) | New file |
+| 5 | `app/src/main/java/com/waqar/institute/navigation/AppDrawer.kt` | **UPGRADED** | `A04`/`A05` constants + destinations | Existing untouched |
+| 6 | `app/src/main/java/com/example/ui/portal/PortalShellScreen.kt` | **UPGRADED** | 2 Admin routes + branches | Existing routes unchanged |
+| X | `BrahmastraUnifiedWiringOrchestrator.kt` | **VERIFIED** | `A0*` is already `ADMIN` only (Phase 34) | No change needed |
+| X | `firestore.rules` | **VERIFIED** | `isAdmin()` already granted on all 5 teacher collections (Phases 32–33) | No change needed |
+
+## Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `91d34f0` |
+| No Gradle/kotlinc/adb/frida | PASS | Reads, greps, `git`, Python balance checks only |
+| Kotlin compile | NOT TESTED | Deferred to Phases 38–40 |
+| Emulator rules tests | NOT TESTED | Deferred to CI |
+| Kotlin per-line brace/paren balance (6 files) | PASS | Depth 0 for every file |
+| Admin-only route policy | PASS (static) | `A0*` → `ADMIN` only (Phase 34 policy) |
+| Admin-only writes | PASS (static) | `requireAdmin` + `isAdmin()` rules |
+| Zero dummy data / dead buttons | PASS (static) | Empty states; every control opens a real form or decision dialog |
+| Workload aggregation Admin-only | PASS (static) | Pure calculator rendered only in the Admin hub |
+| Exit clearance equipment/handover checks | PASS (static) | Unreturned quantity + pending handovers block approval |
+| No rule weakening | PASS | `firestore.rules` untouched |
+
+## Needs follow-up
+
+- **N1 (Medium):** teacher workload maps ops to staff by identity keys (`id`, `teacherUsername`, `cred_<username>`, `employeeCode`) because the auth uid may differ from the staff document id.
+- **N2 (Low):** equipment return matching is by aggregate quantity, not per-item serials.
+- **N3 (Low):** teacher document expiry reads the DOCUMENT record's `endDateIso` as the expiry date.
+- **N4 (Medium):** institute-wide reads are bounded to 50 documents per collection - a large institute will need pagination later.
+- **N5 (Info):** Admin decisions on teacher ops are not constrained by the teacher status allow-lists (`isAdmin()` branch).
+- **N6 (Info):** exit clearance is recorded in `teacherPerformanceRecords` with `CLEARED`/`HOLD`.
+- **N7 (Info):** execution is deferred to Phases 38–40.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; Admin role guards, exit-clearance equipment/handover checks and workload aggregation reviewed manually.
+
+
 
 
 

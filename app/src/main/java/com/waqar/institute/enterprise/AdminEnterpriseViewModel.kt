@@ -23,6 +23,11 @@ data class AdminEnterpriseUiState(
     val serviceRecords: List<StudentServiceRecord> = emptyList(),
     val academicRecords: List<StudentAcademicRecord> = emptyList(),
     val infoRecords: List<StudentInfoRecord> = emptyList(),
+    val teacherProfileRecords: List<TeacherProfileRecord> = emptyList(),
+    val teacherAcademicOps: List<TeacherAcademicOpRecord> = emptyList(),
+    val teacherClassroomOps: List<TeacherClassroomOpRecord> = emptyList(),
+    val teacherWorkflowOps: List<TeacherWorkflowOpRecord> = emptyList(),
+    val teacherPerformanceRecords: List<TeacherPerformanceRecord> = emptyList(),
     val statusMessage: String? = null
 )
 
@@ -71,13 +76,23 @@ class AdminEnterpriseViewModel : ViewModel() {
                 val services = repository.loadServiceRecords()
                 val academic = repository.loadAcademicRecords()
                 val info = repository.loadInfoRecords()
+                val teacherProfile = repository.loadTeacherProfileRecords()
+                val teacherAcademic = repository.loadTeacherAcademicOps()
+                val teacherClassroom = repository.loadTeacherClassroomOps()
+                val teacherWorkflow = repository.loadTeacherWorkflowOps()
+                val teacherPerformance = repository.loadTeacherPerformanceRecords()
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         documents = docs,
                         serviceRecords = services,
                         academicRecords = academic,
-                        infoRecords = info
+                        infoRecords = info,
+                        teacherProfileRecords = teacherProfile,
+                        teacherAcademicOps = teacherAcademic,
+                        teacherClassroomOps = teacherClassroom,
+                        teacherWorkflowOps = teacherWorkflow,
+                        teacherPerformanceRecords = teacherPerformance
                     )
                 }
             }
@@ -328,6 +343,100 @@ class AdminEnterpriseViewModel : ViewModel() {
                     status = if (approved) "APPROVED" else "REJECTED"
                 )
             )
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // A04: Teacher Administration (31-40)
+    // ------------------------------------------------------------------
+
+    fun saveTeacherProfileRecord(
+        teacherUid: String,
+        recordType: String,
+        title: String,
+        organization: String = "",
+        documentNumber: String = "",
+        startDateIso: String = "",
+        endDateIso: String = "",
+        verificationStatus: String = "PENDING"
+    ) {
+        if (teacherUid.isBlank()) {
+            postStatus("Select a teacher first.")
+            return
+        }
+        val allowedStatus = setOf("PENDING", "VERIFIED", "REJECTED")
+        val cleanStatus = verificationStatus.uppercase().let { if (it in allowedStatus) it else "PENDING" }
+        runAdminWrite("Teacher ${recordType.lowercase()} record") {
+            repository.upsertTeacherProfileRecord(
+                TeacherProfileRecord(
+                    id = AdminEnterpriseRepository.newRecordId("tpr"),
+                    teacherUid = teacherUid,
+                    recordType = recordType.uppercase(),
+                    title = sanitize(title, 120),
+                    organization = sanitize(organization, 120),
+                    documentNumber = sanitize(documentNumber, 80),
+                    startDateIso = sanitize(startDateIso, 25),
+                    endDateIso = sanitize(endDateIso, 25),
+                    verificationStatus = cleanStatus
+                )
+            )
+        }
+    }
+
+    fun approveTeacherWorkflowRecord(recordId: String, approve: Boolean, remarks: String) {
+        runAdminWrite("Teacher workflow decision") {
+            repository.updateTeacherWorkflowStatus(
+                recordId,
+                if (approve) "APPROVED" else "REJECTED",
+                sanitize(remarks, 300)
+            )
+        }
+    }
+
+    fun saveTeacherExitClearance(teacherUid: String, teacherName: String, cleared: Boolean, remarks: String) {
+        if (teacherUid.isBlank()) {
+            postStatus("Select a teacher first.")
+            return
+        }
+        runAdminWrite("Teacher exit clearance") {
+            repository.upsertTeacherPerformanceRecord(
+                TeacherPerformanceRecord(
+                    id = AdminEnterpriseRepository.newRecordId("tex"),
+                    teacherUid = teacherUid,
+                    recordType = "EXIT_CLEARANCE",
+                    title = if (cleared) "Exit Clearance Cleared" else "Exit Clearance On Hold",
+                    summary = "${sanitize(remarks, 200)} • ${sanitize(teacherName, 80)}",
+                    status = if (cleared) "CLEARED" else "HOLD",
+                    periodLabel = java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US).format(java.util.Date())
+                )
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // A05: Academic & Classroom Control (41-50)
+    // ------------------------------------------------------------------
+
+    fun decideTeacherAcademicRecord(recordId: String, approve: Boolean, remarks: String, verified: Boolean = false) {
+        val status = when {
+            approve && verified -> "VERIFIED"
+            approve -> "APPROVED"
+            else -> "REJECTED"
+        }
+        runAdminWrite("Teacher academic decision") {
+            repository.updateTeacherAcademicStatus(recordId, status, sanitize(remarks, 300))
+        }
+    }
+
+    fun decideTeacherClassroomRecord(recordId: String, status: String, remarks: String) {
+        val allowed = setOf("ALLOCATED", "REJECTED", "VERIFIED", "RESOLVED")
+        val clean = status.uppercase()
+        if (clean !in allowed) {
+            postStatus("Invalid classroom decision.")
+            return
+        }
+        runAdminWrite("Teacher classroom decision") {
+            repository.updateTeacherClassroomStatus(recordId, clean, sanitize(remarks, 300))
         }
     }
 

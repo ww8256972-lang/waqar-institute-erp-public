@@ -64,6 +64,8 @@ object AppDrawer {
     const val ROUTE_ADMIN_PROFILE_RECORDS: String = "A01_STUDENT_PROFILE_RECORDS"
     const val ROUTE_ADMIN_REQUESTS: String = "A02_STUDENT_REQUESTS_APPROVALS"
     const val ROUTE_ADMIN_ACADEMIC_ADMIN: String = "A03_STUDENT_ACADEMIC_ADMIN"
+    const val ROUTE_ADMIN_TEACHER_ADMIN: String = "A04_TEACHER_ADMINISTRATION"
+    const val ROUTE_ADMIN_ACADEMIC_CONTROL: String = "A05_ACADEMIC_CLASSROOM_CONTROL"
 
     val codingSandboxDestination: ModuleDestination = ModuleDestination(
         routeId = ROUTE_CODING_SANDBOX,
@@ -243,6 +245,26 @@ object AppDrawer {
         icon = Icons.Default.Assessment,
         accentStart = WciColors.PurpleVibrant,
         accentEnd = WciColors.IndigoDeep
+    )
+
+    val adminTeacherAdminDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_ADMIN_TEACHER_ADMIN,
+        title = "Teacher Administration",
+        shortLabel = "Teachers",
+        category = "Admin Enterprise",
+        icon = Icons.Default.Badge,
+        accentStart = WciColors.SuccessNeon,
+        accentEnd = WciColors.ScannerTeal
+    )
+
+    val adminAcademicControlDestination: ModuleDestination = ModuleDestination(
+        routeId = ROUTE_ADMIN_ACADEMIC_CONTROL,
+        title = "Academic & Classroom Control",
+        shortLabel = "Control",
+        category = "Admin Enterprise",
+        icon = Icons.Default.Assessment,
+        accentStart = WciColors.Warning,
+        accentEnd = WciColors.NeonOrchid
     )
 
     val supportedRoles: Set<PortalRole> = setOf(
