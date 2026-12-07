@@ -171,3 +171,7 @@
 
 # 13. Enterprise Admin Portal Part 1 models
 -keep class com.waqar.institute.enterprise.AdminEnterpriseModels** { *; }
+
+# 14. Broad safety net for every enterprise *Models file across Student/Teacher/Admin
+# (individual @Keep-annotated model classes are additionally protected by androidx.annotation.Keep).
+-keep class com.waqar.institute.enterprise.*Models** { *; }

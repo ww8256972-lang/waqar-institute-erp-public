@@ -1358,3 +1358,137 @@ test('14. Query limits: unbounded or oversized /students list is DENIED, bounded
   );
   await assertFails(otherDb.collection('usernames').doc('alias_14').get());
 });
+
+test('15. Enterprise collections: Students cannot write, Teachers cannot self-approve, Parents cannot self-link', async () => {
+  const adminDb = testEnv.authenticatedContext('admin_uid_15', {
+    email: 'samdkhan8256972@gmail.com',
+    email_verified: true,
+    role: 'admin',
+  }).firestore(DATABASE_ID);
+  const studentDb = testEnv.authenticatedContext('stu_uid_15', {
+    role: 'student',
+    linkedEntityId: 'stu_15',
+  }).firestore(DATABASE_ID);
+  const teacherDb = testEnv.authenticatedContext('tch_uid_15', { role: 'teacher' }).firestore(DATABASE_ID);
+  const parentDb = testEnv.authenticatedContext('par_uid_15', {
+    role: 'parent',
+    linkedEntityId: 'stu_15',
+  }).firestore(DATABASE_ID);
+  const now = new Date(Date.now() - 2000);
+
+  // Admin seeds an owner-scoped student document.
+  await assertSucceeds(adminDb.collection('studentDocuments').doc('doc_15').set({
+    ownerUid: 'stu_uid_15', studentId: 'stu_15', documentType: 'ID_CARD', documentNumber: 'ID-1',
+    issueDateIso: '2026-01-01', expiryDateIso: '2027-01-01', status: 'PENDING', remarks: '', updatedAt: now,
+  }));
+
+  // Student reads own doc but can never write, and list dumps must be bounded.
+  await assertSucceeds(studentDb.collection('studentDocuments').doc('doc_15').get());
+  await assertFails(studentDb.collection('studentDocuments').doc('doc_15').update({ status: 'VERIFIED' }));
+  await assertFails(studentDb.collection('studentDocuments').doc('doc_new').set({ ownerUid: 'stu_uid_15', status: 'VERIFIED' }));
+  await assertFails(studentDb.collection('studentDocuments').doc('doc_15').delete());
+  await assertFails(studentDb.collection('studentDocuments').whereEqualTo('ownerUid', 'stu_uid_15').get());
+  await assertSucceeds(studentDb.collection('studentDocuments').whereEqualTo('ownerUid', 'stu_uid_15').limit(50).get());
+
+  // Another student's document is unreadable.
+  await assertSucceeds(adminDb.collection('studentDocuments').doc('doc_other').set({
+    ownerUid: 'other_uid', studentId: 'stu_other', documentType: 'ID', documentNumber: 'X',
+    issueDateIso: '', expiryDateIso: '', status: 'PENDING', remarks: '', updatedAt: now,
+  }));
+  await assertFails(studentDb.collection('studentDocuments').doc('doc_other').get());
+
+  // Student cannot write academic / service / info records or the calendar.
+  await assertFails(studentDb.collection('studentAcademicRecords').doc('ac_15').set({
+    ownerUid: 'stu_uid_15', studentId: 'stu_15', subject: 'Python', recordType: 'PRACTICAL',
+    obtainedScore: 50, maxScore: 100, recordedAt: now,
+  }));
+  await assertFails(studentDb.collection('studentServiceRecords').doc('sv_15').set({
+    ownerUid: 'stu_uid_15', studentId: 'stu_15', serviceType: 'COMPLAINT', status: 'APPROVED',
+    requestedAt: now, updatedAt: now,
+  }));
+  await assertFails(studentDb.collection('studentInfoRecords').doc('in_15').set({
+    ownerUid: 'stu_uid_15', studentId: 'stu_15', infoType: 'ACHIEVEMENT', title: 'x', updatedAt: now,
+  }));
+  await assertFails(studentDb.collection('academicCalendarEvents').doc('cal_15').set({
+    title: 'Fake Holiday', eventType: 'HOLIDAY', startDateIso: '2026-12-01', endDateIso: '',
+    description: '', audience: 'ALL', createdAt: now,
+  }));
+  await assertSucceeds(adminDb.collection('academicCalendarEvents').doc('cal_15').set({
+    title: 'Official Holiday', eventType: 'HOLIDAY', startDateIso: '2026-12-01', endDateIso: '',
+    description: '', audience: 'ALL', createdAt: now,
+  }));
+  await assertSucceeds(studentDb.collection('academicCalendarEvents').limit(50).get());
+
+  // Teacher HR / performance records are Admin-write only.
+  await assertFails(teacherDb.collection('teacherProfileRecords').doc('tp_15').set({
+    teacherUid: 'tch_uid_15', recordType: 'CONTRACT', title: 'Fake', organization: '',
+    documentNumber: '', startDateIso: '', endDateIso: '', verificationStatus: 'VERIFIED', updatedAt: now,
+  }));
+  await assertFails(teacherDb.collection('teacherPerformanceRecords').doc('tpf_15').set({
+    teacherUid: 'tch_uid_15', recordType: 'QUALITY_EVAL', title: 'Self eval', summary: '',
+    scorePercent: 100, periodLabel: '', status: 'PUBLISHED', updatedAt: now,
+  }));
+
+  // Teacher ops: own non-final create allowed; final status, other teacher and updates denied.
+  const opBase = {
+    teacherUid: 'tch_uid_15', opType: 'LESSON_PLAN', batchId: 'b1', batchName: 'B1', subject: 'Python',
+    chapterName: '', topic: 'Loops', dateIso: '2026-12-01', hours: 1, studentId: '', studentName: '',
+    notes: '', adminRemarks: '', createdAt: now, updatedAt: now,
+  };
+  await assertSucceeds(teacherDb.collection('teacherAcademicOps').doc('ta_15').set({ ...opBase, status: 'PENDING_APPROVAL' }));
+  await assertFails(teacherDb.collection('teacherAcademicOps').doc('ta_approved').set({ ...opBase, status: 'APPROVED' }));
+  await assertFails(teacherDb.collection('teacherAcademicOps').doc('ta_other').set({ ...opBase, teacherUid: 'other_teacher', status: 'PENDING_APPROVAL' }));
+  await assertFails(teacherDb.collection('teacherAcademicOps').doc('ta_15').update({ status: 'APPROVED' }));
+
+  const classBase = {
+    teacherUid: 'tch_uid_15', opType: 'CLASSROOM_BOOKING', roomOrLabName: 'Lab 1', pcCount: 0,
+    durationMinutes: 0, studentId: '', studentName: '', itemName: '', quantity: 0, batchName: '',
+    dateIso: '2026-12-01', timeSlot: '10-11', purpose: 'class', conditionNotes: '', priority: 'LOW',
+    adminRemarks: '', createdAt: now, updatedAt: now,
+  };
+  await assertSucceeds(teacherDb.collection('teacherClassroomOps').doc('tc_15').set({ ...classBase, status: 'REQUESTED' }));
+  await assertFails(teacherDb.collection('teacherClassroomOps').doc('tc_alloc').set({ ...classBase, status: 'ALLOCATED' }));
+
+  const wfBase = {
+    teacherUid: 'tch_uid_15', opType: 'WORK_REQUEST', title: 'Need help', description: '',
+    batchId: '', batchName: '', studentId: '', studentName: '', dateIso: '2026-12-01', priority: 'LOW',
+    proposedSubstitute: '', adminRemarks: '', createdAt: now, updatedAt: now,
+  };
+  await assertSucceeds(teacherDb.collection('teacherWorkflowOps').doc('tw_15').set({ ...wfBase, status: 'PENDING_APPROVAL' }));
+  await assertFails(teacherDb.collection('teacherWorkflowOps').doc('tw_resolved').set({ ...wfBase, status: 'RESOLVED' }));
+
+  // Parents can never self-link or self-verify.
+  const parentRecord = {
+    parentUid: 'par_uid_15', parentName: 'Dad', studentId: 'stu_15', studentName: 'Rahul',
+    recordType: 'FAMILY_LINK', title: 'link', relationship: 'Father', status: 'VERIFIED',
+    canViewAttendance: true, canViewFees: false, canViewExams: true, canReceiveAlerts: true,
+    remarks: '', updatedAt: now,
+  };
+  await assertFails(parentDb.collection('parentAdminRecords').doc('pa_15').set(parentRecord));
+  await assertFails(parentDb.collection('parentServiceRecords').doc('ps_15').set({
+    parentUid: 'par_uid_15', parentName: 'Dad', studentId: 'stu_15', serviceType: 'PARENT_HELPDESK',
+    status: 'APPROVED', adminRemarks: '', requestedAt: now, updatedAt: now,
+  }));
+  await assertSucceeds(adminDb.collection('parentAdminRecords').doc('pa_15').set(parentRecord));
+  await assertSucceeds(parentDb.collection('parentAdminRecords').doc('pa_15').get());
+  await assertSucceeds(adminDb.collection('parentServiceRecords').doc('ps_15').set({
+    parentUid: 'par_uid_15', parentName: 'Dad', studentId: 'stu_15', serviceType: 'PARENT_HELPDESK',
+    status: 'APPROVED', adminRemarks: '', requestedAt: now, updatedAt: now,
+  }));
+
+  // Institutional records: staff only see departmental circulars, never write.
+  await assertSucceeds(adminDb.collection('institutionalAdminRecords').doc('ins_15').set({
+    recordType: 'DEPARTMENT_CIRCULAR', title: 'Circular', description: '', audience: 'STAFF',
+    publishedByUid: 'admin_uid_15', status: 'PUBLISHED', createdAt: now,
+  }));
+  await assertSucceeds(adminDb.collection('institutionalAdminRecords').doc('ins_other_15').set({
+    recordType: 'INTERNAL_NOTE', title: 'Private', description: '', audience: 'ADMIN',
+    publishedByUid: 'admin_uid_15', status: 'PUBLISHED', createdAt: now,
+  }));
+  await assertSucceeds(teacherDb.collection('institutionalAdminRecords').doc('ins_15').get());
+  await assertFails(teacherDb.collection('institutionalAdminRecords').doc('ins_other_15').get());
+  await assertFails(teacherDb.collection('institutionalAdminRecords').doc('ins_new').set({
+    recordType: 'DEPARTMENT_CIRCULAR', title: 'Fake', description: '', audience: 'STAFF',
+    publishedByUid: 'tch_uid_15', status: 'PUBLISHED', createdAt: now,
+  }));
+});

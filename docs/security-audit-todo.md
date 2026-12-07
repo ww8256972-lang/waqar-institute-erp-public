@@ -2621,6 +2621,54 @@ Static-only pass: no Gradle/kotlinc/adb/Frida locally (builds/tests run in Phase
 - Slash commands: none.
 - Mutation testing tooling: not run; Admin-only RBAC, guardian-linking security and bounded-query guards reviewed manually.
 
+---
+
+# 40-PHASE PROGRAM (RENUMBERED TO 42) — PHASE 37 OF 42 (2026-12-07): 180-function enterprise security audit, unit & rules regression tests, ProGuard and fresh FUNCTION-INDEX
+
+Program note: the remaining phases were renumbered to 42; CI/CD now occupies Phases 40–42. Static-only pass: no Gradle/emulator/kotlinc/adb/Frida locally. `node --check` and the Python index generator were the only executable steps. Starting checkpoint: `ab67021`.
+
+## Audit & Test-Coverage Table
+
+| # | Item | Status | Coverage / change | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | 16 `com.waqar.institute.enterprise.*` files (Student, Teacher, Admin models/repos/VMs/UIs) | **VERIFIED** | Cross-audited statically: no duplicate top-level declarations (helpers are file-private), all routes wired, `signOut()` clears `EnterprisePortalViewModel` + `TeacherEnterpriseViewModel` + `AdminEnterpriseViewModel`, Student portals expose zero write paths, Teacher ops force non-final statuses, `A0*` routes are Admin-only | No file changed during the audit |
+| 2 | `firestore.test.js` | **ENHANCED** | New test 15: student write denials on `studentDocuments`/`studentAcademicRecords`/`studentServiceRecords`/`studentInfoRecords`/`academicCalendarEvents` (incl. unbounded list + cross-student read), teacher HR/performance Admin-only, teacher op status allow-list/ownership/update restrictions, parent self-link/self-verify denials with Admin allows, staff circular-only reads on `institutionalAdminRecords` | Existing tests 1–14 unchanged; `node --check` PASS |
+| 3 | `app/src/test/java/com/waqar/institute/Enterprise180FunctionsTest.kt` | **ADDED** | 4 test methods covering ~20 pure calculators (student, teacher, admin) incl. empty/NaN/zero-division safety, duplicate detection, expiry, both exit-clearance evaluators, workload isolation and institutional verification, plus route RBAC for `S0*`/`T0*`/`A0*` | New file only |
+| 4 | `app/proguard-rules.pro` | **UPGRADED** | Broad `com.waqar.institute.enterprise.*Models**` keep in addition to the existing per-group rules and `@Keep` | Existing rules untouched |
+| 5 | `docs/FUNCTION-INDEX.md` | **UPGRADED** | Regenerated: 3,097 declarations across 219 files; enterprise calculators indexed | Generated artifact only |
+
+## Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `ab67021` |
+| No Gradle/emulator/kotlinc/adb/frida | PASS | Reads, greps, `git`, `node --check`, Python only |
+| Enterprise cross-file wiring | PASS (static) | Routes, drawer, orchestrator policy, sign-out clears |
+| Student write isolation | PASS (static) | No write methods/rules |
+| Teacher anti-self-approval | PASS (static) | Forced statuses + rules allow-lists |
+| Admin-only `A01–A08` | PASS (static) | `A0*` → `ADMIN` |
+| `firestore.test.js` syntax | PASS | `node --check` |
+| New Kotlin test brace/paren balance | PASS | Depth 0 |
+| Gradle/Robolectric/emulator execution | NOT TESTED | Deferred to Phases 40–42 |
+| FUNCTION-INDEX freshness | PASS | Regenerated from the tracked tree |
+
+## Needs follow-up
+
+- **N1 (Info):** the enterprise rules test needs the Firestore emulator (not run locally).
+- **N2 (Info):** `Enterprise180FunctionsTest` is Robolectric-capable but not executed locally.
+- **N3 (Low):** the route RBAC test clears the process-wide bound JWT role for determinism.
+- **N4 (Medium):** institute-wide aggregates remain bounded by 50-document pages (Phase 35 N4).
+- **N5 (Info):** the audit document keeps its historical 30/33/40 numbering inside older sections; new sections use the current count.
+- **N6 (Low):** the new test covers calculators and RBAC, not the Compose hubs (UI tests are CI-only).
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; every new assertion was designed to fail if its guard were removed or inverted.
+
+
 
 
 

@@ -1,6 +1,6 @@
 # Function Index — Waqar Institute ERP Secure
 
-Generated from the tracked source tree on 2026-12-06T11:39Z. Every entry is a declaration found by static grep, with its source line. Signatures are declaration heads, not full bodies.
+Generated from the tracked source tree on 2026-12-07T06:45Z. Every entry is a declaration found by static grep, with its source line. Signatures are declaration heads, not full bodies.
 
 ## Android app, security SDK, gateway (Kotlin)
 
@@ -1121,13 +1121,13 @@ Generated from the tracked source tree on 2026-12-06T11:39Z. Every entry is a de
 ```
 53:data class ModuleDestination(
 63:object PortalModuleDestination {
-109:fun allowedDrawerDestinationsForRole(role: PortalRole): List<ModuleDestination> {
-197:private fun bottomTabsForRole(role: PortalRole): List<ModuleDestination> = when (role) {
-229:fun PortalShellScreen(
-281:private fun PortalShellBody(
-1044:private fun WciTopBar(
-1238:private fun WciNavigationRail(
-1301:private fun WciBottomBar(
+127:fun allowedDrawerDestinationsForRole(role: PortalRole): List<ModuleDestination> {
+225:private fun bottomTabsForRole(role: PortalRole): List<ModuleDestination> = when (role) {
+257:fun PortalShellScreen(
+309:private fun PortalShellBody(
+1126:private fun WciTopBar(
+1320:private fun WciNavigationRail(
+1383:private fun WciBottomBar(
 ```
 
 ### app/src/main/java/com/example/ui/security/RequireAccess.kt
@@ -1155,9 +1155,10 @@ Generated from the tracked source tree on 2026-12-06T11:39Z. Every entry is a de
 367:private fun sanitizeCsvField(raw: String, quoteAlways: Boolean = false): String {
 386:fun exportAndShareStudentsCsv(context: Context, students: List<StudentRecord>) {
 412:fun exportAndShareTextOrJson(
-427:private fun drawHeader(canvas: Canvas, instituteName: String, subtitle: String) {
-444:private fun drawFooter(canvas: Canvas, footerText: String) {
-453:private fun saveAndShareFile(
+431:fun exportAndShareTranscriptPdf(
+472:private fun drawHeader(canvas: Canvas, instituteName: String, subtitle: String) {        val bannerPaint = Paint().apply { color = Color.rgb(16, 20, 48) }
+488:private fun drawFooter(canvas: Canvas, footerText: String) {
+497:private fun saveAndShareFile(
 ```
 
 ### app/src/main/java/com/example/viewmodel/InstituteViewModel.kt
@@ -1199,64 +1200,64 @@ Generated from the tracked source tree on 2026-12-06T11:39Z. Every entry is a de
 1684:fun lockBiometricGate() {
 1688:fun revokeSession(session: DeviceSession) {
 1698:fun signOut(reasonMessage: String? = null) {
-1796:fun addOrUpdateStudent(
-2012:fun deleteStudent(student: StudentRecord) {
-2030:fun linkStudentAadhaar(studentId: String, rawAadhaar: String): Boolean {
-2078:fun saveEnquiry(
-2119:fun convertEnquiryToStudent(enquiry: AdmissionEnquiry, totalFeeInr: Long, batchName: String) {
-2148:fun saveCourse(
-2183:fun saveBatch(
-2234:fun assignBatchAdminTeacher(batch: BatchRecord, teacherName: String) {
-2269:fun assignBatchAdminTeacher(batchId: String, teacher: StaffMember) {
-2300:fun getStudentCountForBatch(
-2311:fun markBatchAttendanceInBulk(
-2358:fun markAttendance(
-2424:fun markQrAttendanceViaServer(
-2447:fun syncOfflineAttendanceQueue() {
-2482:fun createFeeInvoiceAndReceipt(
-2541:fun updateFeeInvoice(
-2580:fun recordVerifiedPendingUpiTransaction(record: UpiTransactionRecord) {
-2595:fun adminApproveUpiTransaction(
-2761:fun adminRejectUpiTransaction(txn: UpiTransactionRecord, reason: String = "UTR not found in bank statement") {
-2800:fun adminReconcileMerchantAlertText(rawAlertText: String) {
-2825:fun configureStudentAutoEmiAndMonthlyFee(
-2920:fun triggerMonthlyEmiDeductionNotice(ledger: StudentFeesLedgerRecord) {
-2959:fun addLedgerEntry(
-3001:fun createExam(
-3083:fun recordExamResult(
-3146:fun saveStudyMaterial(
-3184:fun issueCertificate(
-3266:fun saveStaffMember(
-3400:fun runStaffPayroll(
-3437:fun saveGuardianLink(
-3532:fun publishAnnouncement(
-3562:fun scheduleLiveClass(
-3599:fun askAiAssistant(featureType: String, promptText: String) {
-3646:fun analyzeImageWithAi(bitmap: Bitmap, question: String) {
-3684:fun saveInventoryAsset(
-3716:fun submitSupportTicket(
-3748:fun resolveTicket(ticket: SupportTicket, resolutionNotes: String) {
-3763:fun createCloudBackupSnapshot(title: String): String {
-3801:fun exportEncryptedWciBackup(context: Context, passphrase: String) {
-3882:fun restoreEncryptedWciBackup(encryptedBytes: ByteArray, passphrase: String) {
-3980:fun setDarkTheme(dark: Boolean) = viewModelScope.launch { prefsManager.setDarkTheme(dark) }
-3981:fun setLanguage(lang: String) = viewModelScope.launch {
-3985:fun setUiTierOverride(tier: String) = viewModelScope.launch { prefsManager.setUiTierOverride(tier) }
-3986:fun setReduceMotion(reduce: Boolean) = viewModelScope.launch { prefsManager.setReduceMotion(reduce) }
-3987:fun setBiometricLockEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setBiometricLock(enabled) }
-3988:fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setFlagSecure(enabled) }
-3990:fun saveInstituteBranding(
-4020:fun recordAudit(
-4061:fun reportSecurityIncidentAndNotifyAdmin(
-4087:fun suspendStudentAccountForSecurityViolation(targetId: String) {
-4120:private fun todayIso(): String =
-4123:class Factory(private val context: Context) : ViewModelProvider.Factory {
-4125:override fun <T : ViewModel> create(modelClass: Class<T>): T {
-4138:internal object TeacherScopeMatcher {
-4139:fun normKey(raw: String): String =
-4142:fun slugKey(raw: String): String =
-4145:fun filterBatchesForTeacher(
-4165:fun filterStudentsForTeacher(
+1799:fun addOrUpdateStudent(
+2015:fun deleteStudent(student: StudentRecord) {
+2033:fun linkStudentAadhaar(studentId: String, rawAadhaar: String): Boolean {
+2081:fun saveEnquiry(
+2122:fun convertEnquiryToStudent(enquiry: AdmissionEnquiry, totalFeeInr: Long, batchName: String) {
+2151:fun saveCourse(
+2186:fun saveBatch(
+2237:fun assignBatchAdminTeacher(batch: BatchRecord, teacherName: String) {
+2272:fun assignBatchAdminTeacher(batchId: String, teacher: StaffMember) {
+2303:fun getStudentCountForBatch(
+2314:fun markBatchAttendanceInBulk(
+2361:fun markAttendance(
+2427:fun markQrAttendanceViaServer(
+2450:fun syncOfflineAttendanceQueue() {
+2485:fun createFeeInvoiceAndReceipt(
+2544:fun updateFeeInvoice(
+2583:fun recordVerifiedPendingUpiTransaction(record: UpiTransactionRecord) {
+2598:fun adminApproveUpiTransaction(
+2764:fun adminRejectUpiTransaction(txn: UpiTransactionRecord, reason: String = "UTR not found in bank statement") {
+2803:fun adminReconcileMerchantAlertText(rawAlertText: String) {
+2828:fun configureStudentAutoEmiAndMonthlyFee(
+2923:fun triggerMonthlyEmiDeductionNotice(ledger: StudentFeesLedgerRecord) {
+2962:fun addLedgerEntry(
+3004:fun createExam(
+3086:fun recordExamResult(
+3149:fun saveStudyMaterial(
+3187:fun issueCertificate(
+3269:fun saveStaffMember(
+3403:fun runStaffPayroll(
+3440:fun saveGuardianLink(
+3535:fun publishAnnouncement(
+3565:fun scheduleLiveClass(
+3602:fun askAiAssistant(featureType: String, promptText: String) {
+3649:fun analyzeImageWithAi(bitmap: Bitmap, question: String) {
+3687:fun saveInventoryAsset(
+3719:fun submitSupportTicket(
+3751:fun resolveTicket(ticket: SupportTicket, resolutionNotes: String) {
+3766:fun createCloudBackupSnapshot(title: String): String {
+3804:fun exportEncryptedWciBackup(context: Context, passphrase: String) {
+3885:fun restoreEncryptedWciBackup(encryptedBytes: ByteArray, passphrase: String) {
+3983:fun setDarkTheme(dark: Boolean) = viewModelScope.launch { prefsManager.setDarkTheme(dark) }
+3984:fun setLanguage(lang: String) = viewModelScope.launch {
+3988:fun setUiTierOverride(tier: String) = viewModelScope.launch { prefsManager.setUiTierOverride(tier) }
+3989:fun setReduceMotion(reduce: Boolean) = viewModelScope.launch { prefsManager.setReduceMotion(reduce) }
+3990:fun setBiometricLockEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setBiometricLock(enabled) }
+3991:fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setFlagSecure(enabled) }
+3993:fun saveInstituteBranding(
+4023:fun recordAudit(
+4064:fun reportSecurityIncidentAndNotifyAdmin(
+4090:fun suspendStudentAccountForSecurityViolation(targetId: String) {
+4123:private fun todayIso(): String =
+4126:class Factory(private val context: Context) : ViewModelProvider.Factory {
+4128:override fun <T : ViewModel> create(modelClass: Class<T>): T {
+4141:internal object TeacherScopeMatcher {
+4142:fun normKey(raw: String): String =
+4145:fun slugKey(raw: String): String =
+4148:fun filterBatchesForTeacher(
+4168:fun filterStudentsForTeacher(
 ```
 
 ### app/src/main/java/com/waqar/institute/academic/AcademicProSuiteEngine.kt
@@ -1686,6 +1687,446 @@ Generated from the tracked source tree on 2026-12-06T11:39Z. Every entry is a de
 44:fun configureOptimizedFirestoreCache(firestore: FirebaseFirestore) {
 ```
 
+### app/src/main/java/com/waqar/institute/enterprise/AdminEnterpriseModels.kt
+```
+16:data class DuplicateStudentGroup(
+24:data class DocumentExpiryAlert(
+34:data class AdminExitClearanceCheck(
+46:data class TeacherWorkloadRow(
+56:data class TeacherExitClearanceCheck(
+67:data class ParentAdminRecord(
+84:fun toMap(): Map<String, Any> = mapOf(
+101:companion object {
+102:fun fromMap(id: String, map: Map<String, Any?>): ParentAdminRecord = ParentAdminRecord(
+123:data class ParentServiceRecord(
+134:fun toMap(): Map<String, Any> = mapOf(
+145:companion object {
+146:fun fromMap(id: String, map: Map<String, Any?>): ParentServiceRecord = ParentServiceRecord(
+161:data class InstitutionalAdminRecord(
+171:fun toMap(): Map<String, Any> = mapOf(
+181:companion object {
+182:fun fromMap(id: String, map: Map<String, Any?>): InstitutionalAdminRecord = InstitutionalAdminRecord(
+196:data class InstitutionalVerificationSummary(
+213:object AdminEnterpriseCalculators {
+218:private fun istDateFormatter(): SimpleDateFormat =
+225:fun computeProfileCompletionPercent(summary: StudentOverviewSummary): Int {
+230:fun missingProfileFields(summary: StudentOverviewSummary): List<String> = buildList {
+245:fun detectDuplicateStudents(students: List<StudentRecord>): List<DuplicateStudentGroup> {
+301:fun computeExpiringDocuments(
+330:fun evaluateExitClearance(        student: StudentRecord,
+361:private fun teacherIdentityKeys(teacher: StaffMember): Set<String> = buildSet {
+371:fun computeInstituteTeacherWorkloads(
+400:fun computeExpiringTeacherDocuments(
+428:fun evaluateTeacherExitClearance(
+460:fun computeInstitutionalVerificationSummary(
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/AdminEnterpriseRepository.kt
+```
+19:class AdminEnterpriseRepository(
+28:suspend fun loadDocuments(): List<StudentDocumentRecord> =
+31:suspend fun loadServiceRecords(): List<StudentServiceRecord> =
+34:suspend fun loadAcademicRecords(): List<StudentAcademicRecord> =
+37:suspend fun loadInfoRecords(): List<StudentInfoRecord> =
+40:suspend fun loadTeacherProfileRecords(): List<TeacherProfileRecord> =
+43:suspend fun loadTeacherAcademicOps(): List<TeacherAcademicOpRecord> =
+46:suspend fun loadTeacherClassroomOps(): List<TeacherClassroomOpRecord> =
+49:suspend fun loadTeacherWorkflowOps(): List<TeacherWorkflowOpRecord> =
+52:suspend fun loadTeacherPerformanceRecords(): List<TeacherPerformanceRecord> =
+55:suspend fun loadParentAdminRecords(): List<ParentAdminRecord> =
+58:suspend fun loadParentServiceRecords(): List<ParentServiceRecord> =
+61:suspend fun loadInstitutionalAdminRecords(): List<InstitutionalAdminRecord> =
+64:private suspend fun <T> queryAll(collection: String, mapper: (DocumentSnapshot) -> T): List<T> {
+85:suspend fun upsertDocument(record: StudentDocumentRecord): Result<Unit> = writeGuarded(COLLECTION_DOCUMENTS) {
+90:suspend fun updateDocumentStatus(documentId: String, status: String, remarks: String): Result<Unit> =
+103:suspend fun upsertServiceRecord(record: StudentServiceRecord): Result<Unit> = writeGuarded(COLLECTION_SERVICES) {
+108:suspend fun updateServiceStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+121:suspend fun upsertInfoRecord(record: StudentInfoRecord): Result<Unit> = writeGuarded(COLLECTION_INFO) {
+126:suspend fun updateAcademicVerification(recordId: String, verificationStatus: String): Result<Unit> =
+135:suspend fun upsertTeacherProfileRecord(record: TeacherProfileRecord): Result<Unit> =
+142:suspend fun upsertTeacherPerformanceRecord(record: TeacherPerformanceRecord): Result<Unit> =
+149:suspend fun updateTeacherAcademicStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+158:suspend fun updateTeacherClassroomStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+167:suspend fun updateTeacherWorkflowStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+176:suspend fun upsertParentAdminRecord(record: ParentAdminRecord): Result<Unit> =
+183:suspend fun upsertParentServiceRecord(record: ParentServiceRecord): Result<Unit> =
+190:suspend fun updateParentServiceStatus(recordId: String, status: String, adminRemarks: String): Result<Unit> =
+199:suspend fun upsertInstitutionalAdminRecord(record: InstitutionalAdminRecord): Result<Unit> =
+205:private fun requireUid(): String =
+213:suspend fun resolveStudentPortalUid(studentRecordId: String): String {
+228:private suspend fun writeGuarded(collection: String, block: suspend () -> Unit): Result<Unit> =
+236:companion object {
+251:fun newRecordId(prefix: String): String =
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/AdminEnterpriseViewModel.kt
+```
+18:data class AdminEnterpriseUiState(
+43:class AdminEnterpriseViewModel : ViewModel() {
+56:fun isAdmin(role: PortalRole): Boolean = role == PortalRole.ADMIN
+58:fun requireAdmin(role: PortalRole) {
+62:fun bind(uid: String, role: PortalRole) {
+71:fun loadAll() {
+111:fun postStatus(message: String) {
+115:private fun sanitize(raw: String, maxLength: Int): String =
+118:private fun runAdminWrite(label: String, block: suspend () -> Result<Unit>) {
+138:fun saveDocument(studentId: String, documentType: String, documentNumber: String, issueIso: String, expiryIso: String, remarks: String) {
+157:fun verifyDocument(documentId: String, verified: Boolean, remarks: String) {
+167:fun renewIdCard(studentId: String, issueIso: String, expiryIso: String) {
+186:fun approveProfileChange(recordId: String, approve: Boolean, remarks: String) =
+189:fun applyInfoCorrection(studentId: String, fieldName: String, correctedValue: String, remarks: String) {
+206:fun approveIdReissue(recordId: String, approve: Boolean, remarks: String) =
+209:fun recordEmergencyContact(studentId: String, contactName: String, contactPhone: String, relation: String) {
+230:fun createServiceRequest(serviceType: String, studentId: String, studentName: String) {
+246:fun updateServiceRequest(recordId: String, status: String, remarks: String) {
+262:fun verifyEligibility(studentId: String, eligible: Boolean, reasons: List<String>) {
+279:fun recordCourseCompletion(studentId: String, completionPercent: Int) {
+297:fun managePendingRequirement(studentId: String, title: String, resolved: Boolean) {
+314:fun verifyAcademicRecord(recordId: String, verified: Boolean) {
+320:fun approveDataCorrection(recordId: String, approve: Boolean, remarks: String) =
+323:fun verifyAchievement(studentId: String, title: String, description: String, isRecognition: Boolean) {
+341:fun approveExitClearance(studentId: String, approved: Boolean, remarks: String) {
+362:fun saveTeacherProfileRecord(
+395:fun approveTeacherWorkflowRecord(recordId: String, approve: Boolean, remarks: String) {
+405:fun saveTeacherExitClearance(teacherUid: String, teacherName: String, cleared: Boolean, remarks: String) {
+429:fun decideTeacherAcademicRecord(recordId: String, approve: Boolean, remarks: String, verified: Boolean = false) {
+440:fun decideTeacherClassroomRecord(recordId: String, status: String, remarks: String) {
+458:fun saveParentAdminRecord(
+503:fun createParentServiceRecord(parentUid: String, parentName: String, studentId: String, serviceType: String) {
+523:fun updateParentServiceStatus(recordId: String, status: String, remarks: String) {
+539:fun updateTeacherWorkflowDecision(recordId: String, status: String, remarks: String) {
+551:fun publishAcademicCalendarEvent(
+573:fun publishInstitutionalCircular(title: String, description: String, audience: String = "STAFF") {
+588:fun clearAll() {
+594:override fun onCleared() {
+600:companion object {
+604:internal fun registerInstance(vm: AdminEnterpriseViewModel) {
+608:internal fun unregisterInstance(vm: AdminEnterpriseViewModel) {
+613:fun clearAll() {
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/EnterprisePortalCalculators.kt
+```
+19:object EnterprisePortalCalculators {
+31:private fun dateIso(value: Date?): String =
+34:fun safePercent(numerator: Double, denominator: Double): Int {
+41:fun safeAverage(values: List<Double>): Double {
+48:fun maskAadhaar(raw: String): String {
+58:fun computeOverviewSummary(
+103:fun computeSubjectProgress(records: List<StudentAcademicRecord>): Map<String, Int> {
+114:fun computeSyllabusCoverage(records: List<StudentAcademicRecord>): Int {
+121:fun tierForScore(scorePercent: Int): String = when {
+129:fun computeSkillMatrix(
+157:fun detectAcademicGaps(records: List<StudentAcademicRecord>): List<AcademicGapItem> {
+193:fun computePerformanceSummary(
+217:fun computeEligibility(
+238:fun computeAttendancePercent(records: List<AttendanceRecord>): Int {
+250:fun computeCourseCompletion(
+271:fun buildAcademicTimeline(
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/EnterprisePortalModels.kt
+```
+11:data class StudentDocumentRecord(
+23:fun toMap(): Map<String, Any> = mapOf(
+35:companion object {
+36:fun fromMap(id: String, map: Map<String, Any?>): StudentDocumentRecord = StudentDocumentRecord(
+52:data class StudentAcademicRecord(
+76:fun toMap(): Map<String, Any> = mapOf(
+93:companion object {
+94:fun fromMap(id: String, map: Map<String, Any?>): StudentAcademicRecord = StudentAcademicRecord(
+115:data class StudentServiceRecord(
+125:fun toMap(): Map<String, Any> = mapOf(
+135:companion object {
+136:fun fromMap(id: String, map: Map<String, Any?>): StudentServiceRecord = StudentServiceRecord(
+150:data class StudentInfoRecord(
+163:fun toMap(): Map<String, Any> = mapOf(
+176:companion object {
+177:fun fromMap(id: String, map: Map<String, Any?>): StudentInfoRecord = StudentInfoRecord(
+194:data class AcademicCalendarEvent(
+204:fun toMap(): Map<String, Any> = mapOf(
+214:companion object {
+215:fun fromMap(id: String, map: Map<String, Any?>): AcademicCalendarEvent = AcademicCalendarEvent(
+233:data class StudentOverviewSummary(
+255:data class SkillCompetencyItem(
+262:data class AcademicGapItem(
+270:data class AcademicPerformanceSummary(
+280:data class AcademicEligibilitySummary(
+289:data class AcademicTimelineEntry(
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/EnterprisePortalRepository.kt
+```
+21:class EnterprisePortalRepository(
+30:suspend fun loadOwnedDocuments(uid: String): List<StudentDocumentRecord> =
+33:suspend fun loadOwnedAcademicRecords(uid: String): List<StudentAcademicRecord> =
+36:suspend fun loadOwnedServiceRecords(uid: String): List<StudentServiceRecord> =
+39:suspend fun loadOwnedInfoRecords(uid: String): List<StudentInfoRecord> =
+43:suspend fun loadAcademicCalendar(): List<AcademicCalendarEvent> {
+61:private suspend fun <T> queryOwned(
+89:suspend fun upsertStudentDocument(record: StudentDocumentRecord): Result<Unit> =
+94:suspend fun upsertAcademicRecord(record: StudentAcademicRecord): Result<Unit> =
+99:suspend fun upsertServiceRecord(record: StudentServiceRecord): Result<Unit> =
+104:suspend fun upsertInfoRecord(record: StudentInfoRecord): Result<Unit> =
+109:suspend fun upsertCalendarEvent(event: AcademicCalendarEvent): Result<Unit> =
+114:private suspend fun writeGuarded(collection: String, documentId: String, block: suspend () -> Unit): Result<Unit> =
+123:companion object {
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/EnterprisePortalViewModel.kt
+```
+17:data class EnterprisePortalUiState(
+36:class EnterprisePortalViewModel : ViewModel() {
+49:fun bind(uid: String, role: PortalRole) {
+60:fun loadAll() {
+87:fun clearAll() {
+93:override fun onCleared() {
+99:companion object {
+103:internal fun registerInstance(vm: EnterprisePortalViewModel) {
+107:internal fun unregisterInstance(vm: EnterprisePortalViewModel) {
+115:fun clearAll() {
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/TeacherEnterpriseModels.kt
+```
+13:data class TeacherProfileRecord(
+26:fun toMap(): Map<String, Any> = mapOf(
+39:companion object {
+40:fun fromMap(id: String, map: Map<String, Any?>): TeacherProfileRecord = TeacherProfileRecord(
+57:data class TeacherAcademicOpRecord(
+76:fun toMap(): Map<String, Any> = mapOf(
+95:companion object {
+96:fun fromMap(id: String, map: Map<String, Any?>): TeacherAcademicOpRecord = TeacherAcademicOpRecord(
+119:data class TeacherClassroomOpRecord(
+141:fun toMap(): Map<String, Any> = mapOf(
+163:companion object {
+164:fun fromMap(id: String, map: Map<String, Any?>): TeacherClassroomOpRecord = TeacherClassroomOpRecord(
+194:data class TeacherProfileSummary(
+205:data class ChapterTeachingProgressItem(
+214:data class TeacherWorkflowOpRecord(
+232:fun toMap(): Map<String, Any> = mapOf(
+250:companion object {
+251:fun fromMap(id: String, map: Map<String, Any?>): TeacherWorkflowOpRecord = TeacherWorkflowOpRecord(
+273:data class TeacherPerformanceRecord(
+284:fun toMap(): Map<String, Any> = mapOf(
+295:companion object {
+296:fun fromMap(id: String, map: Map<String, Any?>): TeacherPerformanceRecord = TeacherPerformanceRecord(
+311:data class TeacherWorkloadSummary(
+322:object TeacherEnterpriseCalculators {
+324:fun computeProfileCompletion(staff: StaffMember?, profile: UserProfile?): Int {
+339:fun computeProfileSummary(records: List<TeacherProfileRecord>): TeacherProfileSummary {
+378:fun computeChapterProgress(
+413:fun computeOwnWorkload(
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/TeacherEnterpriseRepository.kt
+```
+20:class TeacherEnterpriseRepository(
+29:suspend fun loadOwnProfileRecords(uid: String): List<TeacherProfileRecord> =
+32:suspend fun loadOwnAcademicOps(uid: String): List<TeacherAcademicOpRecord> =
+35:suspend fun loadOwnClassroomOps(uid: String): List<TeacherClassroomOpRecord> =
+38:suspend fun loadOwnWorkflowOps(uid: String): List<TeacherWorkflowOpRecord> =
+41:suspend fun loadOwnPerformanceRecords(uid: String): List<TeacherPerformanceRecord> =
+44:private suspend fun <T> queryOwned(
+71:suspend fun createAcademicOp(record: TeacherAcademicOpRecord): Result<String> = writeGuarded {
+86:suspend fun createClassroomOp(record: TeacherClassroomOpRecord): Result<String> = writeGuarded {
+100:suspend fun createWorkflowOp(record: TeacherWorkflowOpRecord): Result<String> = writeGuarded {
+118:suspend fun submitPracticalEvaluation(
+129:suspend fun submitVivaEvaluation(
+139:private suspend fun writeStudentEvaluation(
+175:private suspend fun resolveStudentPortalUid(studentRecordId: String): String {
+189:private fun requireUid(): String =
+193:private suspend fun <T> writeGuarded(block: suspend () -> T): Result<T> = runCatching { block() }
+195:companion object {
+209:fun forcedAcademicStatus(opType: String): String = when (opType.uppercase()) {
+219:fun forcedClassroomStatus(opType: String): String = when (opType.uppercase()) {
+228:fun forcedWorkflowStatus(opType: String): String = when (opType.uppercase()) {
+237:private fun newId(prefix: String): String =
+240:private fun todayIso(): String =
+243:private fun sanitize(raw: String, maxLength: Int): String =
+248:data class StudentRecordRef(
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/TeacherEnterpriseViewModel.kt
+```
+17:data class TeacherEnterpriseUiState(
+37:class TeacherEnterpriseViewModel : ViewModel() {
+50:fun isTeacherOrAdmin(role: PortalRole): Boolean =
+53:fun requireTeacherOrAdmin(role: PortalRole) {
+57:fun bind(uid: String, role: PortalRole) {
+66:fun loadAll() {
+92:fun postStatus(message: String) {
+100:fun submitLessonPlan(batchId: String, batchName: String, subject: String, topic: String, dateIso: String, notes: String) =
+103:fun logTeachingCoverage(batchId: String, batchName: String, subject: String, chapterName: String, hours: String, dateIso: String) {
+112:fun submitSubjectCompletion(batchId: String, batchName: String, subject: String, notes: String) =
+115:fun submitInternalModeration(batchId: String, batchName: String, subject: String, notes: String) =
+118:fun logRemedialFollowUp(batchId: String, batchName: String, studentId: String, studentName: String, notes: String) =
+121:fun logIntervention(batchId: String, batchName: String, studentId: String, studentName: String, notes: String) =
+124:fun submitSyllabusVerification(batchId: String, batchName: String, subject: String, notes: String) =
+127:private fun submitAcademicOp(
+178:fun submitPracticalEvaluation(
+188:fun submitVivaEvaluation(
+198:private fun submitStudentEvaluation(
+245:fun requestClassroomBooking(room: String, dateIso: String, timeSlot: String, purpose: String) =
+256:fun requestLabBooking(labName: String, pcCount: String, dateIso: String, timeSlot: String) {
+273:fun logEquipmentIssue(itemName: String, quantity: String, batchName: String, dateIso: String) {
+290:fun logEquipmentReturn(itemName: String, quantity: String, conditionNotes: String) {
+307:fun requestMaintenance(room: String, issueDescription: String, priority: String) =
+318:private fun submitClassroomOp(base: TeacherClassroomOpRecord) {
+346:fun logClassroomIncident(room: String, batchName: String, severity: String, description: String) =
+358:fun logStudentConduct(
+381:fun submitInventoryCheck(room: String, itemsChecked: String, discrepancies: String) =
+391:fun logLabUtilization(labName: String, batchName: String, pcsUsed: String, durationMins: String) {
+410:fun requestTeachingResource(resourceName: String, purpose: String) =
+424:fun submitWorkRequest(title: String, description: String, priority: String = "MEDIUM") =
+427:fun submitAdminTaskUpdate(taskTitle: String, progressNote: String) =
+430:fun escalateTask(taskTitle: String, reason: String) =
+433:fun submitDepartmentHandover(title: String, checklistNotes: String) =
+436:fun requestSubstitution(dateIso: String, batchName: String, proposedSubstitute: String, reason: String) =
+446:fun reportCalendarConflict(title: String, description: String, dateIso: String) =
+449:fun logMeetingMinutes(title: String, minutes: String) =
+452:fun acknowledgeCircular(circularTitle: String, note: String) =
+455:fun raiseInternalHelpdesk(title: String, description: String, priority: String = "MEDIUM") =
+458:fun raiseGrievance(title: String, description: String) =
+461:fun logPdRecord(title: String, description: String) =
+464:private fun submitWorkflowOp(
+504:fun computeWorkload(assignedBatchCount: Int): TeacherWorkloadSummary =
+511:fun clearAll() {
+517:override fun onCleared() {
+523:companion object {
+527:internal fun registerInstance(vm: TeacherEnterpriseViewModel) {
+531:internal fun unregisterInstance(vm: TeacherEnterpriseViewModel) {
+536:fun clearAll() {
+541:private fun todayIso(): String =
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/ui/AdminEnterpriseModulesPart1.kt
+```
+65:private data class AFieldSpec(val key: String, val label: String, val optional: Boolean = false)
+68:private fun AHubHeader(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+81:private fun AFunctionCard(number: Int, title: String, content: @Composable ColumnScope.() -> Unit) {
+106:private fun ARow(label: String, value: String) {
+115:private fun AHint(text: String) {
+120:private fun AChip(label: String, color: Color = WciColors.Info) {
+131:private fun AFormDialog(
+170:private fun ARemarkDialog(
+203:private fun AStudentSelector(students: List<com.example.data.model.StudentRecord>, selected: com.example.data.model.StudentRecord?, onSelect: (com.example.data.model.StudentRecord)
+216:private fun AProgress(label: String, percent: Int) {
+231:private fun serviceStatusColor(status: String): Color = when (status.uppercase(Locale.US)) {
+238:private fun adminHasPassedExam(state: InstituteUiState, studentId: String, studentName: String): Boolean =
+249:fun AdminStudentProfileRecordsHub(state: InstituteUiState, viewModel: InstituteViewModel, modifier: Modifier = Modifier) {
+443:private fun DocumentRows(documents: List<com.waqar.institute.enterprise.StudentDocumentRecord>, adminVm: AdminEnterpriseViewModel, showActions: Boolean) {
+479:private fun ServiceRows(records: List<StudentServiceRecord>, adminVm: AdminEnterpriseViewModel) {
+523:fun AdminStudentRequestsApprovalsHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+568:fun AdminStudentAcademicAdminHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/ui/AdminEnterpriseModulesPart2.kt
+```
+59:private data class A2FieldSpec(val key: String, val label: String, val optional: Boolean = false)
+61:private data class ADecisionRequest(
+69:private fun A2HubHeader(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+82:private fun A2FunctionCard(number: Int, title: String, content: @Composable ColumnScope.() -> Unit) {
+107:private fun A2Row(label: String, value: String) {
+116:private fun A2Hint(text: String) {
+121:private fun A2Chip(label: String, color: Color = WciColors.Info) {
+132:private fun A2Progress(label: String, percent: Int) {
+148:private fun A2TeacherSelector(staff: List<StaffMember>, selected: StaffMember?, onSelect: (StaffMember) -> Unit) {
+161:private fun A2FormDialog(
+200:private fun ADecisionDialog(request: ADecisionRequest, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+232:fun AdminTeacherAdminHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+433:private fun TeacherProfileRows(records: List<com.waqar.institute.enterprise.TeacherProfileRecord>, adminVm: AdminEnterpriseViewModel) {
+464:fun AdminAcademicClassroomControlHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+473:fun academicOf(type: String) = portal.teacherAcademicOps.filter { it.opType.equals(type, true) }
+474:fun classroomOf(vararg types: String) = portal.teacherClassroomOps.filter { op -> types.any { op.opType.equals(it, true) } }
+602:private fun AcademicRows(
+631:private fun StudentAcademicRows(
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/ui/AdminEnterpriseModulesPart3.kt
+```
+63:private data class A3FieldSpec(val key: String, val label: String, val optional: Boolean = false)
+66:private fun A3HubHeader(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+79:private fun A3FunctionCard(number: Int, title: String, content: @Composable ColumnScope.() -> Unit) {
+104:private fun A3Row(label: String, value: String) {
+113:private fun A3Hint(text: String) {
+118:private fun A3Chip(label: String, color: Color = WciColors.Info) {
+129:private fun A3Progress(label: String, percent: Int) {
+145:private fun A3FormDialog(
+183:private fun parentStatusColor(status: String): Color = when (status.uppercase(Locale.US)) {
+190:private fun ParentRecordRows(records: List<ParentAdminRecord>, type: String, adminVm: AdminEnterpriseViewModel) {
+216:private fun ParentServiceRows(records: List<ParentServiceRecord>, type: String, adminVm: AdminEnterpriseViewModel, decision: (ParentServiceRecord, String) -> Unit) {
+237:fun AdminParentGuardianHub(state: InstituteUiState, viewModel: InstituteViewModel, modifier: Modifier = Modifier) {
+441:private fun AccessPermissionDialog(onDismiss: () -> Unit, onSubmit: (String, String, Boolean, Boolean, Boolean, Boolean) -> Unit) {
+477:private fun PermissionCheck(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+502:fun AdminParentRequestsCommHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+557:fun AdminInstitutionalAdminHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+745:private fun WorkflowRows(
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/ui/StudentReadOnlyEnterpriseScreens.kt
+```
+61:private fun shortDate(value: Date?): String =
+64:private fun serviceStatusColor(status: String): Color = when (status.uppercase(Locale.US)) {
+71:private fun documentStatusColor(status: String): Color = when (status.uppercase(Locale.US)) {
+78:private fun HubHeader(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+91:private fun FunctionCard(
+126:private fun InfoRow(label: String, value: String) {
+142:private fun StatusChip(label: String, color: Color = WciColors.Info) {
+153:private fun Hint(text: String) {
+158:private fun PercentBar(label: String, percent: Int) {
+176:private fun documentStatusList(documents: List<StudentDocumentRecord>) =
+179:private fun academicOf(records: List<StudentAcademicRecord>, type: String) =
+182:private fun infoOf(records: List<StudentInfoRecord>, type: String) =
+190:fun StudentAcademicOverviewHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+344:fun StudentAcademicRecordsHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+475:fun StudentAcademicPerformanceHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+636:fun StudentServicesViewOnlyHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+682:fun StudentInformationHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+807:private fun inr(paise: Long): String = "\u20B9${paise / 100L}"
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/ui/TeacherEnterpriseModulesPart1.kt
+```
+66:private fun teacherTodayIso(): String =
+69:private fun teacherShortDate(value: Date?): String =
+73:private fun TeacherHubHeader(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+86:private fun TeacherFunctionCard(number: Int, title: String, content: @Composable ColumnScope.() -> Unit) {
+111:private fun TeacherInfoRow(label: String, value: String) {
+123:private fun TeacherStatusChip(label: String, color: Color = WciColors.Info) {
+134:private fun TeacherHint(text: String) {
+139:private fun TeacherProgress(label: String, percent: Int) {
+155:private fun TeacherBatchSelector(batches: List<BatchRecord>, selected: BatchRecord?, onSelect: (BatchRecord) -> Unit) {
+175:private fun TeacherStudentSelector(students: List<StudentRecord>, selected: StudentRecord?, onSelect: (StudentRecord) -> Unit) {
+194:private data class TeacherFieldSpec(val key: String, val label: String, val numeric: Boolean = false, val optional: Boolean = false)
+197:private fun TeacherOpFormDialog(
+254:fun TeacherProfessionalProfileHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+273:fun recordsOf(type: String): List<TeacherProfileRecord> =
+377:private fun ProfileRecordList(records: List<TeacherProfileRecord>, emptyText: String) {
+409:fun TeacherAcademicManagementHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+631:private fun OpHistory(records: List<com.waqar.institute.enterprise.TeacherAcademicOpRecord>, emptyText: String) {
+660:fun TeacherClassroomLabPart1Hub(state: InstituteUiState, modifier: Modifier = Modifier) {
+672:fun opsOf(type: String) = portal.classroomOps.filter { it.opType.equals(type, true) }
+864:private fun ClassroomHistory(records: List<com.waqar.institute.enterprise.TeacherClassroomOpRecord>) {
+```
+
+### app/src/main/java/com/waqar/institute/enterprise/ui/TeacherEnterpriseModulesPart2.kt
+```
+57:private data class T2FieldSpec(val key: String, val label: String, val optional: Boolean = false)
+60:private fun T2HubHeader(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+73:private fun T2FunctionCard(number: Int, title: String, content: @Composable ColumnScope.() -> Unit) {
+98:private fun T2Row(label: String, value: String) {
+110:private fun T2Hint(text: String) {
+115:private fun T2Chip(label: String, color: Color = WciColors.Info) {
+126:private fun T2FormDialog(
+170:private fun WorkflowHistory(records: List<TeacherWorkflowOpRecord>, emptyText: String) {
+198:private fun PerformanceList(records: List<TeacherPerformanceRecord>, emptyText: String) {
+223:fun TeacherWorkflowHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+232:fun opsOf(type: String): List<TeacherWorkflowOpRecord> =
+371:fun TeacherPerformanceDevHub(state: InstituteUiState, modifier: Modifier = Modifier) {
+380:fun perfOf(type: String): List<TeacherPerformanceRecord> =
+```
+
 ### app/src/main/java/com/waqar/institute/exam/ChatGptBulkMcqFileParser.kt
 ```
 6:data class MasterMcqQuestion(
@@ -1729,8 +2170,8 @@ Generated from the tracked source tree on 2026-12-06T11:39Z. Every entry is a de
 
 ### app/src/main/java/com/waqar/institute/navigation/AppDrawer.kt
 ```
-18:object AppDrawer {
-97:fun isSupportedForRole(role: PortalRole): Boolean = role in supportedRoles
+27:object AppDrawer {
+310:fun isSupportedForRole(role: PortalRole): Boolean = role in supportedRoles
 ```
 
 ### app/src/main/java/com/waqar/institute/performance/Smooth120HzOptimizer.kt
@@ -1796,11 +2237,11 @@ Generated from the tracked source tree on 2026-12-06T11:39Z. Every entry is a de
 375:fun verifyBiometricFrameWithQuantumAndLiveness(
 414:fun verifyPortalRouteAndAction(
 457:private fun resolveDefaultRouteAllowedRoles(routeId: String): Set<String> {
-478:fun scanCodeSafetyBeforeExecution(sourceCode: String): CodingSandboxCage.AstScanReport {
-482:suspend fun <T> executeSandboxedCodeBlock(
-498:fun guardFeeLedgerBatch(
-507:fun guardFeeLedgerBatch(feeAmountsPaise: List<Long>): Long {
-540:fun embedForensicExportWatermark(rawText: String, actorUid: String): String {
+482:fun scanCodeSafetyBeforeExecution(sourceCode: String): CodingSandboxCage.AstScanReport {
+486:suspend fun <T> executeSandboxedCodeBlock(
+502:fun guardFeeLedgerBatch(
+511:fun guardFeeLedgerBatch(feeAmountsPaise: List<Long>): Long {
+544:fun embedForensicExportWatermark(rawText: String, actorUid: String): String {
 ```
 
 ### app/src/main/java/com/waqar/institute/security/BytecodeMutator.kt
