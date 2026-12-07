@@ -281,6 +281,12 @@ class FirebaseAuthServiceProvider(
         eventType: String,
         auditDetails: String
     ) {
+        internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedLocalSession(
+            context = activityContext,
+            userId = session.sessionUid,
+            activeRole = session.role.key,
+            isAdmin = session.role == PortalRole.ADMIN
+        )
         internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(session.role.key.uppercase())
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
@@ -1624,6 +1630,13 @@ class FirebaseAuthServiceProvider(
                 linkedEntityId = existingCred.linkedEntityId,
                 deviceFingerprint = deviceFp
             )
+            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedLocalSession(
+                context = activityContext,
+                userId = resolvedUid,
+                activeRole = effectiveRole.key,
+                isAdmin = effectiveRole == PortalRole.ADMIN && existingCred.supportsRole(PortalRole.ADMIN)
+            )
+            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(effectiveRole.key.uppercase())
 
             // Non-blocking background sync preserving PBKDF2-HMAC-SHA256 12,000-iteration Web-Mobile parity
             val finalCred = existingCred

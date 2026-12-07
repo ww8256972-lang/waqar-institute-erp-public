@@ -1,6 +1,8 @@
 package com.waqar.institute.security
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
@@ -9,11 +11,19 @@ import com.example.ota.OtaDynamicManager
 import com.example.security.SessionFingerprintManager
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.Source
 import com.waqar.institute.updater.GitHubOtaUpdater
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -99,14 +109,48 @@ object DeviceRevocationGuard {
         }
     }
 
+    /**
+     * Only CONFIRMED device revocations (`DeviceRevoked`) trigger `RevokedDeviceLockdownScreen` and
+     * secret purging. Transient network timeouts/offline errors (`RevocationUnverified`) allow
+     * offline-first portal use while background re-verification runs silently.
+     */
+    fun shouldShowRevocationLockdown(state: DeviceLockdownState): Boolean =
+        state is DeviceLockdownState.DeviceRevoked
+
     private const val ALLOWED_RECHECK_COOLDOWN_MS = 30_000L
+    private const val BACKGROUND_RETRY_DELAY_MS = 15_000L
     private const val PREF_KEY_DEVICE_REVOKED = "wci_device_revoked_persisted_v1"
     private const val PREF_KEY_DEVICE_REVOKED_REASON = "wci_device_revoked_reason_v1"
     private const val PREF_KEY_DEVICE_REVOKED_AT_MS = "wci_device_revoked_at_ms_v1"
     private const val PREF_KEY_DEVICE_REVOKED_FP = "wci_device_revoked_fp_v1"
 
+    private val evaluateMutex = Mutex()
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var backgroundRetryJob: Job? = null
+
     @Volatile
     private var lastAllowedCheckEpochMs: Long = 0L
+
+    private fun isNetworkAvailable(context: Context): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return@runCatching true
+        val net = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(net) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
+
+    private fun scheduleSilentBackgroundReverification(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        if (backgroundRetryJob?.isActive == true) return
+        backgroundRetryJob = backgroundScope.launch {
+            delay(BACKGROUND_RETRY_DELAY_MS)
+            if (isNetworkAvailable(appCtx) && FirebaseAuth.getInstance().currentUser != null) {
+                runCatching { evaluateStartupAndResume(appCtx) }
+            }
+        }
+    }
 
     private fun readPersistedRevocation(context: Context): DeviceLockdownState.DeviceRevoked? {
         return runCatching {
@@ -163,114 +207,147 @@ object DeviceRevocationGuard {
             return@withContext _lockdownState.value
         }
 
-        readPersistedRevocation(context)?.let { persistedRevoked ->
-            runCatching { FirebaseAuth.getInstance().signOut() }
-            runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
-            runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
-            purgeLocalSecretsOnRevocation(context)
-            _lockdownState.value = persistedRevoked
-            return@withContext persistedRevoked
-        }
+        val appCtx = context.applicationContext ?: context
+        evaluateMutex.withLock {
+            readPersistedRevocation(appCtx)?.let { persistedRevoked ->
+                runCatching { FirebaseAuth.getInstance().signOut() }
+                runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(appCtx) }
+                runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
+                purgeLocalSecretsOnRevocation(appCtx)
+                _lockdownState.value = persistedRevoked
+                return@withLock persistedRevoked
+            }
 
-        val nowMs = System.currentTimeMillis()
-        if (_lockdownState.value is DeviceLockdownState.Allowed &&
-            lastAllowedCheckEpochMs > 0L &&
-            (nowMs - lastAllowedCheckEpochMs) < ALLOWED_RECHECK_COOLDOWN_MS
-        ) {
-            return@withContext DeviceLockdownState.Allowed
-        }
+            val nowMs = System.currentTimeMillis()
+            if (_lockdownState.value is DeviceLockdownState.Allowed &&
+                lastAllowedCheckEpochMs > 0L &&
+                (nowMs - lastAllowedCheckEpochMs) < ALLOWED_RECHECK_COOLDOWN_MS
+            ) {
+                return@withLock DeviceLockdownState.Allowed
+            }
 
-        // 1. Remote Config Force-Update Kill-Switch
-        val otaConfig = runCatching {
-            withTimeoutOrNull(4_000L) { OtaDynamicManager.initializeAndFetchOtaConfig() }
-        }.getOrNull()
+            // 1. Remote Config Force-Update Kill-Switch
+            val otaConfig = runCatching {
+                withTimeoutOrNull(4_000L) { OtaDynamicManager.initializeAndFetchOtaConfig() }
+            }.getOrNull()
 
-        if (otaConfig != null && isForceUpdateRequired(BuildConfig.VERSION_CODE, otaConfig.minSupportedVersionCode)) {
-            val latestRelease = runCatching { GitHubOtaUpdater.checkForUpdate() }.getOrNull()
-            val forceState = DeviceLockdownState.ForceUpdateRequired(
-                currentVersionCode = BuildConfig.VERSION_CODE,
-                minSupportedVersionCode = otaConfig.minSupportedVersionCode,
-                latestReleaseInfo = latestRelease
-            )
-            _lockdownState.value = forceState
-            return@withContext forceState
-        }
+            if (otaConfig != null && isForceUpdateRequired(BuildConfig.VERSION_CODE, otaConfig.minSupportedVersionCode)) {
+                val latestRelease = runCatching { GitHubOtaUpdater.checkForUpdate() }.getOrNull()
+                val forceState = DeviceLockdownState.ForceUpdateRequired(
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    minSupportedVersionCode = otaConfig.minSupportedVersionCode,
+                    latestReleaseInfo = latestRelease
+                )
+                _lockdownState.value = forceState
+                return@withLock forceState
+            }
 
-        // 2. Cloud Firestore Compromised Device Revocation Check (when authenticated)
-        val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
-        val deviceFp = runCatching {
-            SessionFingerprintManager.captureCurrentDeviceFingerprint(context.applicationContext ?: context)
-        }.getOrDefault("")
+            // 2. Cloud Firestore Compromised Device Revocation Check (when authenticated)
+            val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+            val deviceFp = runCatching {
+                SessionFingerprintManager.captureCurrentDeviceFingerprint(appCtx)
+            }.getOrDefault("")
 
-        // FAIL CLOSED: a missing device fingerprint must NOT silently transition to Allowed.
-        if (deviceFp.isBlank()) {
-            val restricted = DeviceLockdownState.RevocationUnverified(
-                reason = "Device fingerprint unavailable; device revocation cannot be verified.",
-                deviceFingerprint = ""
-            )
-            _lockdownState.value = restricted
-            return@withContext restricted
-        }
+            if (deviceFp.isBlank()) {
+                Log.w(TAG, "Device fingerprint unavailable; deferring revocation verification.")
+                val unverified = DeviceLockdownState.RevocationUnverified(
+                    reason = "Device fingerprint unavailable; device revocation check deferred.",
+                    deviceFingerprint = ""
+                )
+                _lockdownState.value = unverified
+                return@withLock unverified
+            }
 
-        if (currentUser != null) {
-            val safeFp = deviceFp.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(120)
-            // FAIL CLOSED: distinguish "not revoked" from "lookup failed / timed out".
-            val lookup: RevocationLookup = try {
-                withTimeoutOrNull(3_500L) {
-                    val snap = InstituteRepository.getConfiguredFirestore()
-                        .collection("revoked_devices")
-                        .document(safeFp)
-                        .get()
-                        .await()
-                    if (snap.exists() && snap.getBoolean("revoked") == true) {
-                        val reason = snap.getString("reason")
-                            ?: "Device access was revoked by the Institute Administrator."
-                        val updatedMs = snap.getLong("updatedAtMs") ?: System.currentTimeMillis()
+            if (currentUser != null) {
+                val safeFp = deviceFp.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(120)
+                val docRef = InstituteRepository.getConfiguredFirestore(appCtx)
+                    .collection("revoked_devices")
+                    .document(safeFp)
+                // Strictly separate CONFIRMED revocation (`revoked == true`) from transient network timeout/offline.
+                val lookup: RevocationLookup = try {
+                    withTimeoutOrNull(5_000L) {
+                        val snap = docRef.get(Source.SERVER).await()
+                        if (snap.exists() && snap.getBoolean("revoked") == true) {
+                            val reason = snap.getString("reason")
+                                ?: "Device access was revoked by the Institute Administrator."
+                            val updatedMs = snap.getLong("updatedAtMs") ?: System.currentTimeMillis()
+                            RevocationLookup.Revoked(
+                                deviceFingerprint = safeFp,
+                                reason = reason,
+                                revokedAtMs = updatedMs
+                            )
+                        } else {
+                            RevocationLookup.NotRevoked
+                        }
+                    } ?: run {
+                        // Server timed out; check local Firestore cache for a confirmed revocation before deferring.
+                        val cachedSnap = runCatching {
+                            withTimeoutOrNull(500L) { docRef.get(Source.CACHE).await() }
+                        }.getOrNull()
+                        if (cachedSnap != null && cachedSnap.exists() && cachedSnap.getBoolean("revoked") == true) {
+                            RevocationLookup.Revoked(
+                                deviceFingerprint = safeFp,
+                                reason = cachedSnap.getString("reason")
+                                    ?: "Device access was revoked by the Institute Administrator.",
+                                revokedAtMs = cachedSnap.getLong("updatedAtMs") ?: System.currentTimeMillis()
+                            )
+                        } else {
+                            RevocationLookup.Unavailable("Revocation lookup timed out.")
+                        }
+                    }
+                } catch (err: Throwable) {
+                    Log.w(TAG, "Revocation lookup transient error: ${err.localizedMessage}")
+                    val cachedSnap = runCatching {
+                        withTimeoutOrNull(500L) { docRef.get(Source.CACHE).await() }
+                    }.getOrNull()
+                    if (cachedSnap != null && cachedSnap.exists() && cachedSnap.getBoolean("revoked") == true) {
                         RevocationLookup.Revoked(
                             deviceFingerprint = safeFp,
-                            reason = reason,
-                            revokedAtMs = updatedMs
+                            reason = cachedSnap.getString("reason")
+                                ?: "Device access was revoked by the Institute Administrator.",
+                            revokedAtMs = cachedSnap.getLong("updatedAtMs") ?: System.currentTimeMillis()
                         )
                     } else {
-                        RevocationLookup.NotRevoked
+                        RevocationLookup.Unavailable(err.localizedMessage ?: "Revocation lookup failed.")
                     }
-                } ?: RevocationLookup.Unavailable("Revocation lookup timed out.")
-            } catch (err: Throwable) {
-                Log.d(TAG, "Revocation lookup failed: ${err.localizedMessage}")
-                RevocationLookup.Unavailable(err.localizedMessage ?: "Revocation lookup failed.")
+                }
+
+                when (lookup) {
+                    is RevocationLookup.Revoked -> {
+                        val revokedState = DeviceLockdownState.DeviceRevoked(
+                            deviceFingerprint = lookup.deviceFingerprint,
+                            reason = lookup.reason,
+                            revokedAtMs = lookup.revokedAtMs
+                        )
+                        persistRevocation(appCtx, revokedState)
+                        runCatching { FirebaseAuth.getInstance().signOut() }
+                        runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(appCtx) }
+                        runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
+                        purgeLocalSecretsOnRevocation(appCtx)
+                        _lockdownState.value = revokedState
+                        return@withLock revokedState
+                    }
+                    is RevocationLookup.Unavailable -> {
+                        // Transient offline/timeout: NEVER lock out or wipe Admin credentials; log and retry quietly.
+                        Log.w(TAG, "Deferring revocation verification (transient): ${lookup.reason}")
+                        val deferred = DeviceLockdownState.RevocationUnverified(
+                            reason = "Revocation check deferred: ${lookup.reason}",
+                            deviceFingerprint = safeFp
+                        )
+                        _lockdownState.value = deferred
+                        scheduleSilentBackgroundReverification(appCtx)
+                        return@withLock deferred
+                    }
+                    RevocationLookup.NotRevoked -> {
+                        backgroundRetryJob?.cancel()
+                    }
+                }
             }
 
-            when (lookup) {
-                is RevocationLookup.Revoked -> {
-                    val revokedState = DeviceLockdownState.DeviceRevoked(
-                        deviceFingerprint = lookup.deviceFingerprint,
-                        reason = lookup.reason,
-                        revokedAtMs = lookup.revokedAtMs
-                    )
-                    persistRevocation(context, revokedState)
-                    runCatching { FirebaseAuth.getInstance().signOut() }
-                    runCatching { com.waqar.institute.session.SessionManager.clearLocalSession(context) }
-                    runCatching { MemoryScrubberManager.scrubAllRegisteredBuffers() }
-                    purgeLocalSecretsOnRevocation(context)
-                    _lockdownState.value = revokedState
-                    return@withContext revokedState
-                }
-                is RevocationLookup.Unavailable -> {
-                    // FAIL CLOSED: failed/timed-out revocation lookup must NOT silently transition to Allowed.
-                    val restricted = DeviceLockdownState.RevocationUnverified(
-                        reason = "Revocation check could not be completed: ${lookup.reason}",
-                        deviceFingerprint = safeFp
-                    )
-                    _lockdownState.value = restricted
-                    return@withContext restricted
-                }
-                RevocationLookup.NotRevoked -> Unit // verified not revoked; proceed
-            }
+            lastAllowedCheckEpochMs = System.currentTimeMillis()
+            _lockdownState.value = DeviceLockdownState.Allowed
+            DeviceLockdownState.Allowed
         }
-
-        lastAllowedCheckEpochMs = System.currentTimeMillis()
-        _lockdownState.value = DeviceLockdownState.Allowed
-        DeviceLockdownState.Allowed
     }
 
     private sealed class RevocationLookup {
@@ -377,6 +454,8 @@ object DeviceRevocationGuard {
     }
 
     internal fun resetForTests() {
+        backgroundRetryJob?.cancel()
+        backgroundRetryJob = null
         lastAllowedCheckEpochMs = 0L
         _lockdownState.value = DeviceLockdownState.Allowed
     }

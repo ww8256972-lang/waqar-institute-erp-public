@@ -5,7 +5,6 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalContext
 import com.example.data.model.PortalRole
 import com.example.media.ScreenCapturePolicy
@@ -119,15 +118,6 @@ fun BindPortalWindowSecurity(
 ) {
     val context = LocalContext.current
     val activity = SecureWindowController.tailrecFindActivity(context)
-
-    SideEffect {
-        WindowSecureManager.applyPortalSecurity(
-            activity = activity,
-            portalRole = portalRole,
-            isAuthenticated = isAuthenticated,
-            allowAdminSecureOverride = allowAdminSecureOverride
-        )
-    }
 
     DisposableEffect(activity, portalRole, isAuthenticated, allowAdminSecureOverride) {
         WindowSecureManager.applyPortalSecurity(

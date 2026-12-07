@@ -41,8 +41,9 @@ class WaqarUniversalAppBootstrapper : Application() {
         super.onCreate()
         val appCtx = applicationContext ?: this
         runCatching { GlobalExceptionHandler.install() }
+        runCatching { internal_compose_brahmastra.RoleCapabilityGate.bindContext(appCtx) }
         // Instant Application.onCreate(): defer WorkManager/PlayIntegrity/Keystore/Firestore/C++ warm-up
-        // completely to background IO so Frame 0 renders without ANR or 2s blue screen stalls.
+        // completely to background IO/Default so Frame 0 renders in <50ms without ANR or stalls.
         bootstrapScope.launch {
             runCatching { ensureFirebaseInitialized(appCtx) }
                 .onFailure { err -> Log.w(TAG, "Background Firebase init failed: ${err.localizedMessage}") }

@@ -191,6 +191,9 @@ class InstituteViewModel(
     }
 
     init {
+        appContext?.let { ctx ->
+            internal_compose_brahmastra.RoleCapabilityGate.bindContext(ctx)
+        }
         // Resolve First-Run Admin setup state asynchronously without blocking Frame 0
         refreshAdminConfiguredState()
 
@@ -783,10 +786,18 @@ class InstituteViewModel(
                             authLockoutUntilEpochMs = 0L
                             com.waqar.institute.biometric.TeacherBiometricGateManager.clearLoginVerificationOnAuthChange()
                             val effectiveRole = result.session.role
-                            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(effectiveRole.key.uppercase())
-                            internal_compose_brahmastra.RoleCapabilityGate.refreshVerifiedJwtRoleFromFirebase()
-                            prefsManager.setSelectedPortalRole(effectiveRole.key)
                             val streamUid = auth.currentUser?.uid ?: result.profile.uid
+                            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedLocalSession(
+                                context = activityContext,
+                                userId = streamUid,
+                                activeRole = effectiveRole.key,
+                                isAdmin = effectiveRole == PortalRole.ADMIN || result.profile.isAdmin
+                            )
+                            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(effectiveRole.key.uppercase())
+                            if (auth.currentUser != null) {
+                                internal_compose_brahmastra.RoleCapabilityGate.refreshVerifiedJwtRoleFromFirebase()
+                            }
+                            prefsManager.setSelectedPortalRole(effectiveRole.key)
                             runCatching {
                                 com.waqar.institute.session.ConcurrentSessionManager.bindAndEnforceSingleDeviceSession(
                                     context = activityContext.applicationContext ?: activityContext,
@@ -893,7 +904,7 @@ class InstituteViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val configured = runCatching {
                 com.example.security.AdminEncryptedCredentialStore.isAdminConfigured(ctx)
-            }.getOrDefault(false)
+            }.getOrNull() ?: (_uiState.value.isAdminConfigured ?: false)
             _uiState.update { it.copy(isAdminConfigured = configured) }
         }
     }
@@ -923,10 +934,18 @@ class InstituteViewModel(
                         is AuthPortalResult.Success -> {
                             failedAuthAttempts = 0
                             authLockoutUntilEpochMs = 0L
-                            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole("ADMIN")
-                            internal_compose_brahmastra.RoleCapabilityGate.refreshVerifiedJwtRoleFromFirebase()
-                            prefsManager.setSelectedPortalRole(PortalRole.ADMIN.key)
                             val streamUid = auth.currentUser?.uid ?: result.profile.uid
+                            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedLocalSession(
+                                context = activityContext,
+                                userId = streamUid,
+                                activeRole = PortalRole.ADMIN.key,
+                                isAdmin = true
+                            )
+                            internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole("ADMIN")
+                            if (auth.currentUser != null) {
+                                internal_compose_brahmastra.RoleCapabilityGate.refreshVerifiedJwtRoleFromFirebase()
+                            }
+                            prefsManager.setSelectedPortalRole(PortalRole.ADMIN.key)
                             runCatching {
                                 com.waqar.institute.session.ConcurrentSessionManager.bindAndEnforceSingleDeviceSession(
                                     context = activityContext.applicationContext ?: activityContext,
@@ -1283,6 +1302,15 @@ class InstituteViewModel(
                         repository.saveUserProfile(profile.copy(totpSecret = ""))
                     }
                 }
+
+                internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedLocalSession(
+                    context = appContext,
+                    userId = profile.uid,
+                    activeRole = roleEnum.key,
+                    isAdmin = profile.isAdmin || roleEnum == PortalRole.ADMIN
+                )
+                internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(resolvedRole.uppercase())
+                internal_compose_brahmastra.RoleCapabilityGate.refreshVerifiedJwtRoleFromFirebase()
 
                 _uiState.update {
                     it.copy(
@@ -1742,11 +1770,15 @@ class InstituteViewModel(
         InstituteRepository.localStaffCache.clear()
         InstituteRepository.localGuardiansCache.clear()
         InstituteRepository.localCredentialsCache.clear()
+        val configuredNow = appContext?.let { ctx ->
+            runCatching { com.example.security.AdminEncryptedCredentialStore.isAdminConfigured(ctx) }.getOrNull()
+        } ?: _uiState.value.isAdminConfigured
         _uiState.update {
             it.copy(
                 activePortalRole = PortalRole.ADMIN,
                 isLockedByBiometric = false,
                 isAuthenticating = false,
+                isAdminConfigured = configuredNow,
                 pendingAdminSetupUsername = null,
                 isAiStreaming = false,
                 currentAiStreamText = "",

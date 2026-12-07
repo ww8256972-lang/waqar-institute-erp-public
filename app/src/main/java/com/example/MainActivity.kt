@@ -353,17 +353,11 @@ fun WaqarInstituteApp(
                 return@WaqarInstituteTheme
             }
             is com.waqar.institute.security.DeviceRevocationGuard.DeviceLockdownState.RevocationUnverified -> {
-                // FAIL-CLOSED / restricted: revocation could not be verified; do not silently allow.
-                RevokedDeviceLockdownScreen(
-                    deviceFingerprint = lock.deviceFingerprint,
-                    reason = lock.reason,
-                    onExitApp = {
-                        runCatching { viewModel.signOut() }
-                        runCatching { (context as? Activity)?.finishAffinity() }
-                        kotlin.system.exitProcess(0)
-                    }
-                )
-                return@WaqarInstituteTheme
+                // Transient offline/timeout: allow offline-first portal use and log warning while
+                // DeviceRevocationGuard silently re-verifies in background once network/auth is ready.
+                LaunchedEffect(lock.reason) {
+                    android.util.Log.w("MainActivity", "Offline-first portal allowed during transient revocation check: ${lock.reason}")
+                }
             }
             com.waqar.institute.security.DeviceRevocationGuard.DeviceLockdownState.Allowed -> Unit
         }

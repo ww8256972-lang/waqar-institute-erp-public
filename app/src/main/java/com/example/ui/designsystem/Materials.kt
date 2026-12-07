@@ -92,6 +92,12 @@ import kotlin.math.sin
 //    - ADMIN   -> Liquid Glass (Deep indigo base, lens-like panels with specular edge, violet & cyan glow)
 // ============================================================================
 
+fun shouldAnimateNeonWaves(uiTier: UiTier): Boolean =
+    uiTier == UiTier.HIGH || uiTier == UiTier.ULTRA
+
+fun shouldUseHeavyGlassEffects(uiTier: UiTier): Boolean =
+    uiTier == UiTier.HIGH || uiTier == UiTier.ULTRA
+
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
@@ -105,6 +111,8 @@ fun GlassCard(
     val isDark = LocalIsDarkTheme.current
     val palette = LocalRolePalette.current
     val portalRole = LocalPortalRole.current
+    val uiTier = LocalUiTier.current
+    val useHeavyEffects = shouldUseHeavyGlassEffects(uiTier)
     val isStudentClay = portalRole == PortalRole.STUDENT
     val isTeacherGlass = portalRole == PortalRole.TEACHER
     val isParentLiquid = portalRole == PortalRole.PARENT
@@ -247,7 +255,12 @@ fun GlassCard(
         modifier = modifier
             .scale(pressScale)
             .shadow(
-                elevation = if (isStudentClay) 18.dp else 10.dp,
+                elevation = when {
+                    uiTier == UiTier.REDUCED -> 0.dp
+                    !useHeavyEffects -> 2.dp
+                    isStudentClay -> 18.dp
+                    else -> 10.dp
+                },
                 shape = shape,
                 ambientColor = accentStart.copy(alpha = 0.48f),
                 spotColor = accentEnd.copy(alpha = 0.48f)
@@ -255,6 +268,7 @@ fun GlassCard(
             .clip(shape)
             .background(brush = surfaceBrush, shape = shape)
             .drawBehind {
+                if (!useHeavyEffects) return@drawBehind
                 val rPx = effectiveCorner.toPx()
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -621,16 +635,21 @@ fun ShimmerButton(
         animationSpec = WciMotion.bouncySpring(),
         label = "shimmerBtnScale"
     )
-    val transition = rememberInfiniteTransition(label = "shimmerTransition")
-    val shimmerProgress by transition.animateFloat(
-        initialValue = -0.4f,
-        targetValue = 1.4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmerSweep"
-    )
+    val animateShimmer = enabled && shouldAnimateNeonWaves(uiTier)
+    val shimmerProgress = if (animateShimmer) {
+        val transition = rememberInfiniteTransition(label = "shimmerTransition")
+        transition.animateFloat(
+            initialValue = -0.4f,
+            targetValue = 1.4f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "shimmerSweep"
+        ).value
+    } else {
+        -1f
+    }
 
     val shape = RoundedCornerShape(WciRadius.pill)
     Box(
@@ -639,7 +658,7 @@ fun ShimmerButton(
             .scale(pressScale)
             .heightIn(min = 48.dp)
             .shadow(
-                elevation = if (enabled) 10.dp else 0.dp,
+                elevation = if (!enabled || !animateShimmer) 0.dp else 10.dp,
                 shape = shape,
                 ambientColor = palette.start.copy(alpha = 0.6f),
                 spotColor = palette.end.copy(alpha = 0.6f)
@@ -654,7 +673,7 @@ fun ShimmerButton(
             .border(1.dp, Color.White.copy(alpha = 0.45f), shape)
             .drawWithContent {
                 drawContent()
-                if (enabled && uiTier != UiTier.REDUCED) {
+                if (animateShimmer) {
                     val xCenter = size.width * shimmerProgress
                     drawRect(
                         brush = Brush.linearGradient(
@@ -743,33 +762,38 @@ fun NeonWaveBackground(
 ) {
     val uiTier = LocalUiTier.current
     val isDark = LocalIsDarkTheme.current
-    val infiniteTransition = rememberInfiniteTransition(label = "waveBgTransition")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (uiTier == UiTier.REDUCED) 20000 else 8000,
-                easing = LinearEasing
+    val animateWaves = shouldAnimateNeonWaves(uiTier)
+    val phase = if (animateWaves) {
+        val infiniteTransition = rememberInfiniteTransition(label = "waveBgTransition")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = 8000,
+                    easing = LinearEasing
+                ),
+                repeatMode = RepeatMode.Restart
             ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase"
-    )
+            label = "wavePhase"
+        ).value
+    } else {
+        0.6f
+    }
 
     val animStartColor by animateColorAsState(
         targetValue = palette.start,
-        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (animateWaves) 550 else 180, easing = FastOutSlowInEasing),
         label = "bgWaveStartColor"
     )
     val animEndColor by animateColorAsState(
         targetValue = palette.end,
-        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (animateWaves) 550 else 180, easing = FastOutSlowInEasing),
         label = "bgWaveEndColor"
     )
 
-    val rememberedShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val rememberedShader = remember(animateWaves) {
+        if (animateWaves && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { RuntimeShader(NEON_AURORA_AGSL) }.getOrNull()
         } else {
             null
@@ -797,89 +821,106 @@ fun NeonWaveBackground(
                 )
             )
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            if (w <= 1f || h <= 1f) return@Canvas
+        if (animateWaves) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                if (w <= 1f || h <= 1f) return@Canvas
 
-            val shader = rememberedShader
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && uiTier == UiTier.ULTRA && isDark && shader != null) {
-                shader.setFloatUniform("uResolution", w, h)
-                shader.setFloatUniform("uTime", phase)
-                shader.setFloatUniform(
-                    "uColorStart",
-                    animStartColor.red,
-                    animStartColor.green,
-                    animStartColor.blue,
-                    1f
-                )
-                shader.setFloatUniform(
-                    "uColorEnd",
-                    animEndColor.red,
-                    animEndColor.green,
-                    animEndColor.blue,
-                    1f
-                )
-                drawRect(brush = ShaderBrush(shader))
-            } else {
-                // Multi-color radial aurora blooms + 4 flowing liquid sine waves
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(animStartColor.copy(alpha = 0.34f), Color.Transparent),
-                        center = Offset(w * (0.22f + 0.08f * sin(phase)), h * 0.20f),
-                        radius = w * 0.78f
+                val shader = rememberedShader
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && uiTier == UiTier.ULTRA && isDark && shader != null) {
+                    shader.setFloatUniform("uResolution", w, h)
+                    shader.setFloatUniform("uTime", phase)
+                    shader.setFloatUniform(
+                        "uColorStart",
+                        animStartColor.red,
+                        animStartColor.green,
+                        animStartColor.blue,
+                        1f
                     )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(animEndColor.copy(alpha = 0.30f), Color.Transparent),
-                        center = Offset(w * (0.80f - 0.08f * cos(phase)), h * 0.55f),
-                        radius = w * 0.75f
+                    shader.setFloatUniform(
+                        "uColorEnd",
+                        animEndColor.red,
+                        animEndColor.green,
+                        animEndColor.blue,
+                        1f
                     )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(WciColors.Info.copy(alpha = 0.22f), Color.Transparent),
-                        center = Offset(w * 0.45f, h * 0.85f),
-                        radius = w * 0.70f
+                    drawRect(brush = ShaderBrush(shader))
+                } else {
+                    // Multi-color radial aurora blooms + 4 flowing liquid sine waves
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(animStartColor.copy(alpha = 0.34f), Color.Transparent),
+                            center = Offset(w * (0.22f + 0.08f * sin(phase)), h * 0.20f),
+                            radius = w * 0.78f
+                        )
                     )
-                )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(animEndColor.copy(alpha = 0.30f), Color.Transparent),
+                            center = Offset(w * (0.80f - 0.08f * cos(phase)), h * 0.55f),
+                            radius = w * 0.75f
+                        )
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(WciColors.Info.copy(alpha = 0.22f), Color.Transparent),
+                            center = Offset(w * 0.45f, h * 0.85f),
+                            radius = w * 0.70f
+                        )
+                    )
 
-                val waveColors = listOf(
-                    animStartColor,
-                    animEndColor,
-                    WciColors.Info,
-                    Color(0xFFA855F7)
-                )
+                    val waveColors = listOf(
+                        animStartColor,
+                        animEndColor,
+                        WciColors.Info,
+                        Color(0xFFA855F7)
+                    )
 
-                for (waveIndex in 0..3) {
-                    val path = Path()
-                    val yBase = h * (0.22f + waveIndex * 0.20f)
-                    val amp = h * (0.045f - waveIndex * 0.006f)
-                    path.moveTo(0f, yBase)
-                    val step = (w / 36f).coerceAtLeast(8f)
-                    var x = 0f
-                    while (x <= w + step) {
-                        val angle = (x / w) * 2.2f * PI.toFloat() + phase * (1f + waveIndex * 0.25f) + waveIndex * 1.1f
-                        val y = yBase + sin(angle) * amp
-                        path.lineTo(x, y)
-                        x += step
+                    for (waveIndex in 0..3) {
+                        val path = Path()
+                        val yBase = h * (0.22f + waveIndex * 0.20f)
+                        val amp = h * (0.045f - waveIndex * 0.006f)
+                        path.moveTo(0f, yBase)
+                        val step = (w / 36f).coerceAtLeast(8f)
+                        var x = 0f
+                        while (x <= w + step) {
+                            val angle = (x / w) * 2.2f * PI.toFloat() + phase * (1f + waveIndex * 0.25f) + waveIndex * 1.1f
+                            val y = yBase + sin(angle) * amp
+                            path.lineTo(x, y)
+                            x += step
+                        }
+                        val c1 = waveColors[waveIndex % waveColors.size]
+                        val c2 = waveColors[(waveIndex + 1) % waveColors.size]
+                        drawPath(
+                            path = path,
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    c1.copy(alpha = 0.42f),
+                                    c2.copy(alpha = 0.48f),
+                                    c1.copy(alpha = 0.35f)
+                                )
+                            ),
+                            style = Stroke(width = (3.5f - waveIndex * 0.4f).dp.toPx(), cap = StrokeCap.Round)
+                        )
                     }
-                    val c1 = waveColors[waveIndex % waveColors.size]
-                    val c2 = waveColors[(waveIndex + 1) % waveColors.size]
-                    drawPath(
-                        path = path,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                c1.copy(alpha = 0.42f),
-                                c2.copy(alpha = 0.48f),
-                                c1.copy(alpha = 0.35f)
-                            )
-                        ),
-                        style = Stroke(width = (3.5f - waveIndex * 0.4f).dp.toPx(), cap = StrokeCap.Round)
-                    )
                 }
             }
+        } else if (uiTier == UiTier.STANDARD) {
+            // Static lightweight accent tint for <4GB RAM phones: zero per-frame wave Path/sin/blur redraws
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                animStartColor.copy(alpha = if (isDark) 0.14f else 0.07f),
+                                Color.Transparent,
+                                animEndColor.copy(alpha = if (isDark) 0.12f else 0.06f)
+                            )
+                        )
+                    )
+            )
         }
         content()
     }

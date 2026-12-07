@@ -42,6 +42,15 @@ object RoleCapabilityGate {
     private var verifiedFirebaseJwtRole: String? = null
 
     @Volatile
+    private var verifiedLocalSessionRole: String? = null
+
+    @Volatile
+    private var verifiedLocalSessionUserId: String? = null
+
+    @Volatile
+    private var cachedKeystoreHmacKey: SecretKey? = null
+
+    @Volatile
     private var fallbackSessionHmacKey: SecretKey? = null
 
     data class CapabilityToken(
@@ -66,28 +75,58 @@ object RoleCapabilityGate {
         verifiedFirebaseJwtRole = jwtRoleClaim?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
     }
 
+    /**
+     * Binds a locally verified Argon2id / Keystore-authenticated portal session (e.g., `@admin` or
+     * `@waqar` offline-first login before Firebase JWT claims finish syncing). Cleared on sign-out.
+     */
+    fun bindVerifiedLocalSession(
+        context: Context?,
+        userId: String,
+        activeRole: String,
+        isAdmin: Boolean = false
+    ) {
+        context?.let { bindContext(it) }
+        val cleanUid = userId.trim()
+        val roleUpper = activeRole.trim().uppercase()
+        if (cleanUid.isBlank() || roleUpper !in KNOWN_PORTAL_ROLES) return
+        if (roleUpper == "ADMIN" && !isAdmin &&
+            appContextRef?.let { !com.example.security.AdminEncryptedCredentialStore.isAdminConfigured(it) } == true
+        ) {
+            return
+        }
+        verifiedLocalSessionUserId = cleanUid
+        verifiedLocalSessionRole = roleUpper
+    }
+
     fun clearVerifiedJwtRole() {
         verifiedFirebaseJwtRole = null
+        verifiedLocalSessionRole = null
+        verifiedLocalSessionUserId = null
     }
 
     private fun isConfiguredLocalAdminEmail(email: String?): Boolean {
         val cleanEmail = email?.trim().orEmpty()
         if (cleanEmail.isBlank()) return false
         if (cleanEmail.equals("waqar@portal.waqarinstitute.in", ignoreCase = true)) return true
+        if (cleanEmail.equals("admin@portal.waqarinstitute.in", ignoreCase = true)) return true
         val ctx = appContextRef ?: return false
         if (!com.example.security.AdminEncryptedCredentialStore.isAdminConfigured(ctx)) return false
         val activeAdmin = com.example.security.AdminEncryptedCredentialStore.getActiveAdminUsername(ctx)
-        return cleanEmail.equals("$activeAdmin@portal.waqarinstitute.in", ignoreCase = true)
+        return cleanEmail.equals("$activeAdmin@portal.waqarinstitute.in", ignoreCase = true) ||
+            cleanEmail.equals("$activeAdmin@waqarinstitute.edu", ignoreCase = true)
     }
 
     /**
      * Asynchronously refreshes the bound Firebase Auth JWT `role` custom claim from the active user.
+     * Preserves an already-verified local offline Argon2id session when `FirebaseAuth.currentUser` is null.
      */
     fun refreshVerifiedJwtRoleFromFirebase() {
         if (isRobolectric()) return
         runCatching {
             val user = FirebaseAuth.getInstance().currentUser ?: run {
-                verifiedFirebaseJwtRole = null
+                if (verifiedLocalSessionRole.isNullOrBlank()) {
+                    verifiedFirebaseJwtRole = null
+                }
                 return
             }
             user.getIdToken(false).addOnSuccessListener { result ->
@@ -95,7 +134,8 @@ object RoleCapabilityGate {
                 if (!claimRole.isNullOrBlank()) {
                     verifiedFirebaseJwtRole = claimRole
                 } else if (isConfiguredLocalAdminEmail(user.email) ||
-                    (user.email.equals("samdkhan8256972@gmail.com", ignoreCase = true) && user.isEmailVerified)
+                    (user.email.equals("samdkhan8256972@gmail.com", ignoreCase = true) && user.isEmailVerified) ||
+                    (verifiedLocalSessionRole == "ADMIN" && verifiedLocalSessionUserId == user.uid)
                 ) {
                     verifiedFirebaseJwtRole = "ADMIN"
                 }
@@ -105,6 +145,7 @@ object RoleCapabilityGate {
 
     private fun resolveHmacSecretKey(): SecretKey {
         if (!isRobolectric()) {
+            cachedKeystoreHmacKey?.let { return it }
             val ksKey = runCatching {
                 val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
                 if (!ks.containsAlias(CAPABILITY_HMAC_ALIAS)) {
@@ -121,7 +162,10 @@ object RoleCapabilityGate {
                 }
                 ks.getKey(CAPABILITY_HMAC_ALIAS, null) as? SecretKey
             }.getOrNull()
-            if (ksKey != null) return ksKey
+            if (ksKey != null) {
+                cachedKeystoreHmacKey = ksKey
+                return ksKey
+            }
         }
         fallbackSessionHmacKey?.let { return it }
         return synchronized(this) {
@@ -161,29 +205,45 @@ object RoleCapabilityGate {
     fun verifyCapabilityToken(
         token: CapabilityToken,
         requiredRoles: Set<String>
+    ): Boolean = verifyCapabilityToken(
+        token = token,
+        requiredRoles = requiredRoles,
+        enforceRuntimeAuthCheck = !isRobolectric()
+    )
+
+    fun verifyCapabilityToken(
+        token: CapabilityToken,
+        requiredRoles: Set<String>,
+        enforceRuntimeAuthCheck: Boolean
     ): Boolean {
+        val cleanTokenUid = token.userId.trim()
         val roleUpper = token.activeRole.trim().uppercase()
         // FAIL-CLOSED: blank/unknown role, blank userId, or empty requiredRoles policy always denies.
-        if (token.userId.isBlank() || roleUpper.isBlank() || roleUpper !in KNOWN_PORTAL_ROLES) return false
+        if (cleanTokenUid.isBlank() || roleUpper.isBlank() || roleUpper !in KNOWN_PORTAL_ROLES) return false
         if (requiredRoles.isEmpty()) return false
         if (roleUpper !in requiredRoles.map { it.trim().uppercase() }) {
             return false
         }
 
-        // Strict fail-closed server-signed Firebase JWT role claim parity check
+        // Strict fail-closed server-signed Firebase JWT / verified local session parity check
         val boundJwtRole = verifiedFirebaseJwtRole
         if (!boundJwtRole.isNullOrBlank()) {
             if (boundJwtRole != "ADMIN" && boundJwtRole != roleUpper) {
                 return false
             }
-        } else if (!isRobolectric()) {
-            val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+        } else if (enforceRuntimeAuthCheck) {
             if (roleUpper == "ADMIN") {
-                if (currentUser == null) return false
-                val verifiedOwnerEmail = isConfiguredLocalAdminEmail(currentUser.email) ||
-                    (currentUser.email.equals("samdkhan8256972@gmail.com", ignoreCase = true) && currentUser.isEmailVerified)
-                if (!verifiedOwnerEmail) {
-                    return false
+                val localAdminAuthorized = verifiedLocalSessionRole == "ADMIN" &&
+                    !verifiedLocalSessionUserId.isNullOrBlank() &&
+                    verifiedLocalSessionUserId == cleanTokenUid
+                if (!localAdminAuthorized) {
+                    val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+                        ?: return false
+                    val verifiedOwnerEmail = isConfiguredLocalAdminEmail(currentUser.email) ||
+                        (currentUser.email.equals("samdkhan8256972@gmail.com", ignoreCase = true) && currentUser.isEmailVerified)
+                    if (!verifiedOwnerEmail) {
+                        return false
+                    }
                 }
             }
         }

@@ -322,10 +322,14 @@ private fun PortalShellBody(
     var showProfileSheet by remember { mutableStateOf(false) }
     var showSignOutConfirmation by remember { mutableStateOf(false) }
     val sessionExpiredMsg by ConcurrentSessionManager.sessionExpiredMessage.collectAsState()
+    val effectiveUserId = state.userProfile?.uid?.takeIf { it.isNotBlank() }
+        ?: state.currentUser?.uid?.takeIf { it.isNotBlank() }
+        ?: state.userProfile?.username?.takeIf { it.isNotBlank() }
+        ?: ""
     val routeAllowed: (String) -> Boolean = { routeId ->
-        routeId in allowedRouteIds && runCatching {
+        routeId in allowedRouteIds && effectiveUserId.isNotBlank() && runCatching {
             com.waqar.institute.security.BrahmastraUnifiedWiringOrchestrator.verifyPortalRouteAndAction(
-                userId = state.userProfile?.uid.orEmpty(),
+                userId = effectiveUserId,
                 activeRole = activeRole.key,
                 routeId = routeId,
                 allowedRoles = setOf(activeRole.key.uppercase())
@@ -333,8 +337,8 @@ private fun PortalShellBody(
         }.getOrDefault(false)
     }
 
-    LaunchedEffect(activeRole, currentRoute, state.userProfile?.uid) {
-        if (!routeAllowed(currentRoute)) {
+    LaunchedEffect(activeRole, currentRoute, effectiveUserId) {
+        if (effectiveUserId.isNotBlank() && !routeAllowed(currentRoute)) {
             currentRoute = "M01_DASHBOARD"
             viewModel.postMessage("This destination is not authorized for the active portal role.")
         }
@@ -345,7 +349,9 @@ private fun PortalShellBody(
     }
 
     LaunchedEffect(Unit) {
-        OtaDynamicManager.initializeAndFetchOtaConfig()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            OtaDynamicManager.initializeAndFetchOtaConfig()
+        }
     }
 
     BindPortalWindowSecurity(

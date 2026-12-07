@@ -49,6 +49,7 @@ object ZeroHangSecurityGovernor {
 
     private val tier1SingleFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val tier1JobRef = java.util.concurrent.atomic.AtomicReference<Job?>(null)
+    private val jankMonitorAttached = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun resetTier1ScheduleForTests() {
         tier1JobRef.getAndSet(null)?.cancel()
@@ -269,8 +270,20 @@ object ZeroHangSecurityGovernor {
      * optional Tier2 physical sensors; falls back to Camera liveness. NEVER disables Tier0/1.
      */
     fun attachFrameJankMonitor(view: View, context: Context) {
+        if (!jankMonitorAttached.compareAndSet(false, true)) return
         val appCtx = context.applicationContext ?: context
         val choreographer = Choreographer.getInstance()
+        val powerManager = runCatching { appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager }.getOrNull()
+        val cachedThermalSevere = java.util.concurrent.atomic.AtomicBoolean(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
+            runCatching {
+                cachedThermalSevere.set(powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE)
+                val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                    cachedThermalSevere.set(status >= PowerManager.THERMAL_STATUS_SEVERE)
+                }
+                powerManager.addThermalStatusListener(listener)
+            }
+        }
         val sampleCounter = AtomicInteger(0)
         val jankCounter = AtomicInteger(0)
         var lastFrameNanos = 0L
@@ -282,14 +295,7 @@ object ZeroHangSecurityGovernor {
                     val deltaMs = (frameTimeNanos - last) / 1_000_000.0
                     if (deltaMs > 32.0) jankCounter.incrementAndGet()
                     if (sampleCounter.incrementAndGet() >= 30) {
-                        val thermalSevere = runCatching {
-                            val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm != null) {
-                                val s = pm.currentThermalStatus
-                                s >= PowerManager.THERMAL_STATUS_SEVERE
-                            } else false
-                        }.getOrDefault(false)
-                        nonCriticalThrottled = jankCounter.get() >= 3 || thermalSevere
+                        nonCriticalThrottled = jankCounter.get() >= 3 || cachedThermalSevere.get()
                         sampleCounter.set(0)
                         jankCounter.set(0)
                     }

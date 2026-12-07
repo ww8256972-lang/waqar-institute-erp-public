@@ -111,6 +111,12 @@ class PortalLoginViewModel : ViewModel() {
 
                 result.fold(
                     onSuccess = { session: FirebaseAuthServiceProvider.AuthenticatedPortalSession ->
+                        internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedLocalSession(
+                            context = context,
+                            userId = session.sessionUid,
+                            activeRole = session.role.key,
+                            isAdmin = session.role == PortalRole.ADMIN
+                        )
                         internal_compose_brahmastra.RoleCapabilityGate.bindVerifiedFirebaseJwtRole(session.role.key.uppercase())
                         _securityState.update { state ->
                             state.copy(

@@ -341,7 +341,6 @@ abstract class InstituteLocalDatabase : RoomDatabase() {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE?.let { return@synchronized it }
                 val appCtx = context.applicationContext ?: context
-                val isMainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
 
                 val instance = runCatching {
                     System.loadLibrary("sqlcipher")
@@ -356,12 +355,10 @@ abstract class InstituteLocalDatabase : RoomDatabase() {
                         )
                             .openHelperFactory(supportFactory)
                             .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                        .addCallback(FTS_SYNC_CALLBACK)
+                            .addCallback(FTS_SYNC_CALLBACK)
                             .build()
-                        // Never block UI Frame 0 opening SQLCipher synchronously on the Main Thread
-                        if (!isMainThread) {
-                            encryptedDb.openHelper.writableDatabase
-                        }
+                        // Opening writableDatabase is deferred to warmUpAsync/databaseDispatcher outside this lock
+                        // so Main-thread Factory.create() never blocks waiting for SQLCipher initialization.
                         isSqlCipherActive = true
                         databaseEncryptionLabel = "SQLCipher 256-Bit AES (KeyStore Bound)"
                         encryptedDb

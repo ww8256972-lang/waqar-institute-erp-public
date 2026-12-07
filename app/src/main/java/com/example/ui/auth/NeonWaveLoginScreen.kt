@@ -76,9 +76,16 @@ fun NeonWaveLoginScreen(
     var failedAttempts by remember { mutableIntStateOf(0) }
     var lockoutUntilEpochMs by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(isAdminConfigured) {
+    LaunchedEffect(isAdminConfigured, selectedRole) {
         if (isAdminConfigured) {
             manualFirstRunSetupOpen = false
+            setupSubmitted = false
+            if (!pendingAdminSetupUsername.isNullOrBlank()) {
+                onDismissFirstRunAdminSetup()
+            }
+        } else if (selectedRole != PortalRole.ADMIN) {
+            manualFirstRunSetupOpen = false
+            setupSubmitted = false
         }
     }
 
@@ -87,6 +94,8 @@ fun NeonWaveLoginScreen(
             val isInformationalNotice = externalStatusMessage.startsWith("Signed out", ignoreCase = true) ||
                 externalStatusMessage.startsWith("Session expired", ignoreCase = true) ||
                 externalStatusMessage.startsWith("Signed in", ignoreCase = true) ||
+                externalStatusMessage.startsWith("Admin account", ignoreCase = true) ||
+                externalStatusMessage.startsWith("Manual logout", ignoreCase = true) ||
                 externalStatusMessage.startsWith("Language set", ignoreCase = true) ||
                 externalStatusMessage.startsWith("No internet", ignoreCase = true) ||
                 externalStatusMessage.startsWith("Unable to reach", ignoreCase = true)
@@ -101,11 +110,19 @@ fun NeonWaveLoginScreen(
     }
 
     val activeMessage = localErrorMessage ?: externalStatusMessage
+    val isInfoActiveMessage = activeMessage != null && (
+        activeMessage.startsWith("Signed out", ignoreCase = true) ||
+            activeMessage.startsWith("Session expired", ignoreCase = true) ||
+            activeMessage.startsWith("Signed in", ignoreCase = true) ||
+            activeMessage.startsWith("Admin account", ignoreCase = true) ||
+            activeMessage.startsWith("Manual logout", ignoreCase = true) ||
+            activeMessage.startsWith("Language set", ignoreCase = true)
+        )
 
-    // Error horizontal shake animation
+    // Error horizontal shake animation (only on actual error messages, not sign-out info notices)
     val shakeOffset = remember { Animatable(0f) }
     LaunchedEffect(activeMessage) {
-        if (activeMessage != null) {
+        if (activeMessage != null && !isInfoActiveMessage) {
             for (delta in listOf(-12f, 12f, -8f, 8f, -4f, 4f, 0f)) {
                 shakeOffset.animateTo(delta, tween(45))
             }
@@ -116,11 +133,12 @@ fun NeonWaveLoginScreen(
         // 1. Live Neon Wave + Particle Field Background
         NeonWaveBackground(palette = palette)
 
-        // 2. Scrollable Foreground Content inside Safe Drawing Insets
+        // 2. Scrollable Foreground Content inside Safe Drawing & IME Insets
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -302,7 +320,7 @@ fun NeonWaveLoginScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Username Input
+                    // Username Input (always visible & editable across all 4 portals)
                     OutlinedTextField(
                         value = usernameInput,
                         onValueChange = {
@@ -322,6 +340,16 @@ fun NeonWaveLoginScreen(
                                 }
                             )
                         },
+                        placeholder = {
+                            Text(
+                                when (selectedRole) {
+                                    PortalRole.ADMIN -> "Enter Admin username"
+                                    PortalRole.STUDENT -> "Enter username or Roll No"
+                                    PortalRole.TEACHER -> "Enter username or Employee code"
+                                    PortalRole.PARENT -> "Enter username or Guardian ID"
+                                }
+                            )
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = when (selectedRole) {
@@ -335,20 +363,13 @@ fun NeonWaveLoginScreen(
                             )
                         },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = palette.start,
-                            unfocusedBorderColor = if (LocalIsDarkTheme.current) WciColors.GlassBorderLight else WciColors.GlassBorderLightMode,
-                            focusedTextColor = WciColors.textPrimary,
-                            unfocusedTextColor = WciColors.textPrimary,
-                            focusedLabelColor = palette.start,
-                            unfocusedLabelColor = WciColors.textMuted
-                        ),
+                        colors = wciOutlinedTextFieldColors(palette),
                         shape = RoundedCornerShape(WciRadius.md)
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Password Input
+                    // Password Input (always visible & editable across all 4 portals with toggle)
                     OutlinedTextField(
                         value = passwordInput,
                         onValueChange = {
@@ -361,6 +382,9 @@ fun NeonWaveLoginScreen(
                         label = {
                             Text("Password")
                         },
+                        placeholder = {
+                            Text("Enter your password")
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Lock,
@@ -369,7 +393,10 @@ fun NeonWaveLoginScreen(
                             )
                         },
                         trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            IconButton(
+                                onClick = { passwordVisible = !passwordVisible },
+                                modifier = Modifier.testTag("login_password_visibility_toggle")
+                            ) {
                                 Icon(
                                     imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                     contentDescription = if (passwordVisible) "Hide password" else "Show password",
@@ -380,14 +407,7 @@ fun NeonWaveLoginScreen(
                         visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = palette.start,
-                            unfocusedBorderColor = if (LocalIsDarkTheme.current) WciColors.GlassBorderLight else WciColors.GlassBorderLightMode,
-                            focusedTextColor = WciColors.textPrimary,
-                            unfocusedTextColor = WciColors.textPrimary,
-                            focusedLabelColor = palette.start,
-                            unfocusedLabelColor = WciColors.textMuted
-                        ),
+                        colors = wciOutlinedTextFieldColors(palette),
                         shape = RoundedCornerShape(WciRadius.md)
                     )
 
@@ -428,9 +448,7 @@ fun NeonWaveLoginScreen(
 
                     AnimatedVisibility(visible = activeMessage != null) {
                         val msg = activeMessage.orEmpty()
-                        val isInfoNotice = msg.startsWith("Signed out", ignoreCase = true) ||
-                            msg.startsWith("Signed in", ignoreCase = true) ||
-                            msg.startsWith("Language set", ignoreCase = true)
+                        val isInfoNotice = isInfoActiveMessage
                         val bannerAccent = if (isInfoNotice) WciColors.infoColor else WciColors.dangerColor
                         Box(
                             modifier = Modifier
@@ -594,7 +612,9 @@ fun NeonWaveLoginScreen(
         )
     }
 
-    val showFirstRunAdminDialog = manualFirstRunSetupOpen || !pendingAdminSetupUsername.isNullOrBlank()
+    val showFirstRunAdminDialog = (selectedRole == PortalRole.ADMIN) &&
+        !isAdminConfigured &&
+        (manualFirstRunSetupOpen || !pendingAdminSetupUsername.isNullOrBlank())
     if (showFirstRunAdminDialog) {
         val initialSetupUsername = remember(pendingAdminSetupUsername, manualFirstRunSetupOpen) {
             pendingAdminSetupUsername?.takeIf { it.isNotBlank() } ?: usernameInput.trim()

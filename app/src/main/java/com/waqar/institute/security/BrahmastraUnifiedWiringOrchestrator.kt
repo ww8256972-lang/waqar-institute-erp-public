@@ -454,22 +454,75 @@ object BrahmastraUnifiedWiringOrchestrator : SensorEventListener {
         return roleAllowed
     }
 
+    private val ADMIN_ONLY_MODULE_ROUTES = setOf(
+        "M04_ADMISSIONS",
+        "M09_LEDGER",
+        "M13_STAFF",
+        "M19_REPORTS",
+        "M20_INVENTORY",
+        "M22_SECURITY",
+        "M23_BACKUP",
+        "M26_ADMIN_CONVERSION"
+    )
+
+    private val SHARED_PORTAL_ROUTES = setOf(
+        "M01_DASHBOARD",
+        "M03_STUDENTS",
+        "M06_BATCHES",
+        "M07_ATTENDANCE",
+        "M08_FEES",
+        "M10_EXAMS",
+        "M11_RESULTS",
+        "M12_MATERIALS",
+        "M13_CERTIFICATES",
+        "M16_ANNOUNCEMENTS",
+        "M17_LIVE_CLASSES",
+        "M18_AI_HUB",
+        "M21_HELPDESK",
+        "M24_SETTINGS",
+        "M25_CODING_SANDBOX",
+        "M26_ACADEMIC_PRO_SUITE",
+        "M28_TALLY_SIMULATOR",
+        "M29_TERMS_AND_CONDITIONS",
+        "TALLY",
+        "CODING_SANDBOX",
+        "ACADEMIC_PRO",
+        "ACADEMIC_PRO_SUITE",
+        "TERMS",
+        "TERMS_AND_CONDITIONS"
+    )
+
+    private val MODULE_PREFIX_REGEX = Regex("^M\\d{2}_.*")
+
     private fun resolveDefaultRouteAllowedRoles(routeId: String): Set<String> {
         val normalized = routeId.trim().uppercase()
         return when {
-            // Admin enterprise hubs are strictly Admin-only.
-            normalized.startsWith("A0") -> setOf("ADMIN")
-            normalized.startsWith("T0") -> setOf("ADMIN", "TEACHER")
-            normalized.startsWith("ADMIN_") ||
+            // Admin enterprise hubs & sensitive operational modules are strictly Admin-only.
+            normalized.startsWith("A0") ||
+                normalized.matches(Regex("^A\\d{2}_.*")) ||
+                normalized.startsWith("ADMIN_") ||
                 normalized.contains("LEDGER") ||
                 normalized.contains("SECURITY_VAULT") ||
-                normalized in setOf(
-                    "M13_STAFF", "M19_REPORTS", "M20_INVENTORY",
-                    "M22_SECURITY", "M23_BACKUP", "M26_ADMIN_CONVERSION"
-                ) ->
+                normalized in ADMIN_ONLY_MODULE_ROUTES ->
                 setOf("ADMIN")
-            normalized == "M01_DASHBOARD" || normalized.startsWith("M0") || normalized.startsWith("M1") || normalized.startsWith("M2") ||
-                normalized.startsWith("S0") ->
+            // Teacher enterprise hubs & faculty-only curriculum/payroll routes.
+            normalized.startsWith("T0") ||
+                normalized.matches(Regex("^T\\d{2}_.*")) ||
+                normalized in setOf("M05_COURSES", "M14_PAYROLL") ->
+                setOf("ADMIN", "TEACHER")
+            // Parent guardian desk routes.
+            normalized in setOf("M15_PARENTS", "M15_GUARDIANS") ->
+                setOf("ADMIN", "PARENT")
+            // UPI & Auto-EMI Vault (Admin, Student, Parent).
+            normalized in setOf("M27_UPI_EMI_COMMAND", "UPI", "UPI_EMI") ->
+                setOf("ADMIN", "STUDENT", "PARENT")
+            // Student read-only enterprise hubs (Student + Admin preview).
+            normalized.startsWith("S0") ||
+                normalized.matches(Regex("^S\\d{2}_.*")) ->
+                setOf("ADMIN", "STUDENT")
+            // Explicit shared modules & future M01..M99 modules.
+            normalized in SHARED_PORTAL_ROUTES ||
+                normalized.matches(MODULE_PREFIX_REGEX) ->
                 setOf("ADMIN", "TEACHER", "STAFF", "STUDENT", "PARENT")
             else -> emptySet() // Fail closed for unrecognized routes without explicit policy
         }
