@@ -288,7 +288,7 @@
         badge.className = "badge verified";
         badge.textContent = "VERIFIED • OFFICIAL";
         subtitle.textContent = ed25519Present
-          ? "Official certificate verified against BOTH Cloud Firestore Registry and 64-byte Ed25519 Institute Digital Signature."
+          ? "Official certificate matched against the Cloud Firestore registry. The QR signature is shown for reference only; cryptographic verification happens in the Waqar ERP app."
           : "Official certificate matched directly against Waqar Computer Institute Cloud Firestore academic registry.";
         const displayHash = dbRecord.verificationHash || "VERIFIED";
         hashFooter.textContent = displayHash.length > 28 ? `${displayHash.slice(0, 24)}…` : displayHash;
