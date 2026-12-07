@@ -555,7 +555,7 @@ private fun ForceUpdateLockdownScreen(
                         } else {
                             runCatching {
                                 val owner = BuildConfig.GITHUB_OTA_OWNER.ifBlank { "ww8256972-lang" }
-                                val repo = BuildConfig.GITHUB_OTA_REPO.ifBlank { "waqar-institute-erp-secure" }
+                                val repo = BuildConfig.GITHUB_OTA_REPO.ifBlank { "waqar-institute-erp-public" }
                                 val intent = Intent(
                                     Intent.ACTION_VIEW,
                                     Uri.parse("https://github.com/$owner/$repo/releases/latest")

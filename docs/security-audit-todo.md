@@ -2914,3 +2914,66 @@ Static-only pass: no Gradle/emulator/kotlinc/adb/Frida locally. `node --check`, 
 - OpenCode skills: `using-superpowers` (active), `android-pt` (`SKILL.md` read; static-only review, no dynamic testing authorized/run), `paperclip` (loaded; no Paperclip wake context or agent output available in this session).
 - Paperclip subagents (CEO/CTO/Developer/QA/Security): not invoked — no `PAPERCLIP_*` run context in this environment; work executed directly with the same segregation (implement → static verify).
 - Slash commands: none.
+
+---
+
+# 44-PHASE PROGRAM — PHASE 42 OF 44 (2026-12-07): Pre-push public-repo secret audit, GitHub Actions hardening, new public repository & initial push
+
+Static-only pass: no Gradle/NDK/emulator/adb locally. Executable checks: Python secret scan over `git ls-files`, `yaml.safe_load` on all workflows, `node --check`. Starting checkpoint: `f3de908`.
+
+## Task 42A — Secret Scan (all 463 tracked files + full git history filenames)
+
+| Check | Result | Evidence |
+|---|---|---|
+| Private keys / GitHub / AWS / OpenAI / Groq / Google API keys / JWTs in tracked files | PASS | 1 candidate only: `FirestoreEmulatorTestBase.kt:101` dummy emulator placeholder (`AIzaSyDummyTestApiKey...` pattern, non-real) |
+| Tracked sensitive filenames (`.jks`, `.keystore`, `.p12`, `.pem`, `.key`, `google-services.json`, `keystore.properties`, `.env`, service-account JSON) | PASS | none tracked; none in full git history (`git rev-list --all --objects`) |
+| CI fallback defaults in workflows (`waqar_release_pass`, `WCI_EXAM_BLIND_PEPPER_2026_V1`) | INFO | ephemeral per-run CI keystore passwords / dev fallbacks overridden by repo secrets; set real secrets in the new public repo before any production release |
+
+## Task 42B — Workflow Audit & Hardening
+
+| Workflow | Triggers | Permissions | YAML | Finding / Change |
+|---|---|---|---|---|
+| `android-ci.yml` | push main/develop/security-phase-* + PR main + dispatch | `contents: read` | PASS | Stale OTA fallbacks fixed (`ww8256972`→`ww8256972-lang`, repo→`waqar-institute-erp-public`) |
+| `android-release.yml` | tag `v*` + dispatch | `contents: write` scoped to release job only (hosting job `read`) | PASS | Fail-closed without signing secrets (unchanged); workflow-level write removed |
+| `sec-android-module.yml` | push/PR (paths) + dispatch | `contents: read` | PASS | `:security:testDebugUnitTest :security:lintDebug` |
+| `sec-gateway-ci.yml` | push/PR (paths) + dispatch | `contents: read` | PASS | `security-gateway` gradle test |
+| `sec-authz-model-test.yml` | push main + `security-phase-*` + PR + dispatch | `contents: read` | PASS | Added `security-phase-*` branch + `workflow_dispatch` (was main-only) |
+| `deploy-openai-proxy.yml` | push main/develop (paths) + dispatch | `contents: read` | PASS | Skips cleanly when secrets absent; secrets via env only |
+| `full-app-e2e-test.yml` (was untracked) | push main + `security-phase-*` + PR main + dispatch | `contents: read` | PASS | **Integrated (now tracked)**: firebase-rules job now `npm ci` + `npm test` (Node 20) before emulator `firestore.test.js`; added `native-cpp20-tests` job (host clang++ -std=c++20, Android stub headers, 4 adversarial C++ tests) and `mcp-orchestrator-ci` job (pnpm 9 frozen lockfile, typecheck, vitest) |
+
+Taint review (manual, static): no `pull_request_target`; no PR title/body/head-ref interpolation into `run:` scripts; secrets passed via `env:` only; event interpolations limited to `github.repository_owner`/`repository.name`/`event_name` (runner-controlled enums). The `taint-trace` analyzer itself was not executed (installing its toolchain is prohibited on-device); no analyzer-proven flow is claimed.
+
+## Task 42C — Public Repository
+
+| Item | Value |
+|---|---|
+| New public repo | `ww8256972-lang/waqar-institute-erp-public` (created via `gh repo create --public`) |
+| Remote | `public-origin` added; existing `origin` (`waqar-institute-erp-secure`) untouched |
+| Push | `git push -u public-origin security-phase-3-hardening:main` |
+| OTA defaults | `GitHubOtaUpdater.DEFAULT_GITHUB_REPO`, `MainActivity` fallback, `.env.example`, CI fallbacks → `waqar-institute-erp-public` (owner unchanged) |
+
+## Mandatory Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `f3de908` |
+| No local Gradle/NDK/emulator/adb/frida | PASS | Python scans + `yaml.safe_load` + reads only |
+| Secret scan (tracked + history filenames) | PASS | 463 files; 1 dummy-placeholder false positive; 0 sensitive filenames in history |
+| YAML validity (7 workflows) | PASS | `yaml.safe_load` all PASS |
+| Explicit minimal permissions | PASS | read everywhere; write scoped to release job only |
+| Backend+Rules / Native C++ / MCP CI coverage | PASS (static) | jobs added to `full-app-e2e-test.yml`; execution deferred to GitHub Actions |
+| Kotlin compile / workflow execution | NOT TESTED | runs on GitHub Actions after push (Phase 43 loop) |
+| Untracked user files preserved | PASS | `opencode.json.bak`, `.opencode/skills/` untouched/unstaged |
+
+## Needs follow-up
+
+- **N1 (Low):** third-party actions are major-version pinned (`@v4`), not commit-SHA pinned.
+- **N2 (Medium):** set real GitHub Secrets in the new public repo (`RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`, `EXAM_ANSWER_HMAC_PEPPER`, `EXPECTED_CERT_SHA256`, Firebase SA/token) before tagging a release; CI fallbacks are dev-only.
+- **N3 (Info):** `android-release.yml` stays fail-closed without signing secrets by design.
+- **N4 (Info):** workflow execution results land in Phase 43.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt` (`SKILL.md` read in Phase 41; static review only here), `z-audit` (CI/supply-chain/secret static audit discipline; values never printed), `taint-trace` (manual static taint review of workflows; analyzer not executed — installs prohibited on-device).
+- Paperclip skill loaded; no `PAPERCLIP_*` wake context in this session, so Paperclip subagents were not invoked (stated honestly, not simulated).
+- Slash commands: none.

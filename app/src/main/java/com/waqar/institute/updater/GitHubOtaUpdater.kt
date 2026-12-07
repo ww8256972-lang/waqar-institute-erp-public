@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
 object GitHubOtaUpdater {
 
     const val DEFAULT_GITHUB_OWNER: String = "ww8256972-lang"
-    const val DEFAULT_GITHUB_REPO: String = "waqar-institute-erp-secure"
+    const val DEFAULT_GITHUB_REPO: String = "waqar-institute-erp-public"
 
     /** Hard cap for an OTA APK download (defense against storage exhaustion / runaway streams). */
     private const val MAX_OTA_APK_BYTES: Long = 300L * 1024L * 1024L

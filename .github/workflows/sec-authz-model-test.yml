@@ -6,6 +6,8 @@ on:
   push:
     branches:
       - main
+      - "security-phase-*"
+  workflow_dispatch:
     paths:
       - 'authz/**'
 permissions:

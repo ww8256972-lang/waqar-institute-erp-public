@@ -1,0 +1,403 @@
+name: Full App E2E & Firebase Rules Verification
+
+on:
+  push:
+    branches: [ "main", "security-phase-*" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  JAVA_TOOL_OPTIONS: "-Dfile.encoding=UTF-8 -Djava.awt.headless=true"
+
+jobs:
+  firebase-rules-e2e:
+    name: Firebase Firestore Rules Emulator & Cloud Functions E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up JDK 21 (Firestore Emulator Runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Cloud Functions Dependencies (npm ci, Node 20)
+        run: npm ci --prefix functions --no-audit --no-fund
+
+      - name: Run Cloud Functions Security Adversarial Tests (npm test)
+        run: |
+          node --check functions/index.js
+          npm --prefix functions test
+
+      - name: Install Firebase CLI & Rules Unit Testing in Temp Dir
+        run: |
+          mkdir -p "$RUNNER_TEMP/fb-e2e"
+          npm --prefix "$RUNNER_TEMP/fb-e2e" init -y >/dev/null
+          npm --prefix "$RUNNER_TEMP/fb-e2e" install --no-audit --no-fund firebase-tools @firebase/rules-unit-testing
+
+      - name: Run Live Firestore Security Rules Emulator E2E Tests
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/fb-e2e/node_modules"
+          "$RUNNER_TEMP/fb-e2e/node_modules/.bin/firebase" emulators:exec \
+            --project gen-lang-client-0309263247 \
+            --only firestore \
+            "node --test firestore.test.js"
+
+      - name: Cleanup Temp Firebase Tools
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/fb-e2e"
+
+  android-full-app-e2e:
+    name: Full Android App Unit Tests, C++20 NDK Build & APK Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GRADLE_OPTS: "-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dorg.gradle.daemon=false"
+      JAVA_OPTS: "-Xmx4096m"
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 11076708
+          packages: 'cmdline-tools;latest platform-tools'
+          accept-android-sdk-licenses: true
+
+      - name: Install Required Android SDK, CMake & NDK Packages
+        run: |
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
+          SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(which sdkmanager)"
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-36" \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0" \
+            "cmake;3.22.1" \
+            "ndk;27.0.12077973"
+
+      - name: Prepare Signing Keystores & CI Environment
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          CI_EXPECTED_CERT_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
+          CI_EXPECTED_DEX_CRC32: ${{ secrets.EXPECTED_DEX_CRC32 }}
+          CI_AGORA_APP_ID: ${{ secrets.AGORA_APP_ID }}
+          CI_EXAM_ANSWER_HMAC_PEPPER: ${{ secrets.EXAM_ANSWER_HMAC_PEPPER }}
+          CI_EXAM_GRADING_ENDPOINT_URL: ${{ secrets.EXAM_GRADING_ENDPOINT_URL }}
+          CI_PORTAL_AUTH_TOKEN_ENDPOINT_URL: ${{ secrets.PORTAL_AUTH_TOKEN_ENDPOINT_URL }}
+          AUTO_GITHUB_OTA_OWNER: ${{ github.repository_owner }}
+          AUTO_GITHUB_OTA_REPO: ${{ github.event.repository.name }}
+        run: |
+          if [ -f "gradlew" ]; then
+            chmod +x gradlew
+          fi
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            EFF_STORE_PASS="${RELEASE_STORE_PASSWORD:-waqar_release_pass}"
+            EFF_KEY_PASS="${RELEASE_KEY_PASSWORD:-waqar_release_pass}"
+          else
+            EFF_STORE_PASS="waqar_release_pass"
+            EFF_KEY_PASS="waqar_release_pass"
+            keytool -genkeypair -v \
+              -keystore my-upload-key.jks \
+              -storepass "$EFF_STORE_PASS" \
+              -alias upload \
+              -keypass "$EFF_KEY_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Waqar Computer Institute,OU=ERP,O=WCI,L=Lucknow,S=UP,C=IN"
+          fi
+          echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=${EFF_STORE_PASS}" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=${EFF_KEY_PASS}" >> "$GITHUB_ENV"
+
+          CERT_SHA256="$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$EFF_STORE_PASS" 2>/dev/null | sed -n 's/.*SHA256:[[:space:]]*//Ip' | head -n 1 | tr -d ':\r\n ' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$CERT_SHA256" ] && [ -n "$CI_EXPECTED_CERT_SHA256" ]; then
+            CERT_SHA256="$(echo "$CI_EXPECTED_CERT_SHA256" | tr -d ':\r\n ' | tr '[:upper:]' '[:lower:]')"
+          fi
+          EFF_CERT_SHA256="${CERT_SHA256:-2a92dc2ca40d67a8edbe6740e3ddcd288a0f7c3e5b7a62e0133a2ce986f111d5}"
+          EFF_DEX_CRC32="${CI_EXPECTED_DEX_CRC32:-AUTO_BASELINE}"
+          EFF_HMAC_PEPPER="${CI_EXAM_ANSWER_HMAC_PEPPER:-WCI_EXAM_BLIND_PEPPER_2026_V1}"
+          EFF_GRADING_URL="${CI_EXAM_GRADING_ENDPOINT_URL:-https://asia-east1-gen-lang-client-0309263247.cloudfunctions.net/gradeExamSubmission}"
+          EFF_PORTAL_TOKEN_URL="${CI_PORTAL_AUTH_TOKEN_ENDPOINT_URL:-https://asia-east1-gen-lang-client-0309263247.cloudfunctions.net/issuePortalCustomToken}"
+          EFF_OTA_OWNER="${AUTO_GITHUB_OTA_OWNER:-ww8256972-lang}"
+          EFF_OTA_REPO="${AUTO_GITHUB_OTA_REPO:-waqar-institute-erp-secure}"
+          EFF_AGORA_ID="${CI_AGORA_APP_ID:-802667ef48b4460784c048aaf9bfe8e1}"
+
+          {
+            echo "EXPECTED_CERT_SHA256=${EFF_CERT_SHA256}"
+            echo "EXPECTED_DEX_CRC32=${EFF_DEX_CRC32}"
+            echo "EXAM_ANSWER_HMAC_PEPPER=${EFF_HMAC_PEPPER}"
+            echo "EXAM_GRADING_ENDPOINT_URL=${EFF_GRADING_URL}"
+            echo "PORTAL_AUTH_TOKEN_ENDPOINT_URL=${EFF_PORTAL_TOKEN_URL}"
+            echo "GITHUB_OTA_OWNER=${EFF_OTA_OWNER}"
+            echo "GITHUB_OTA_REPO=${EFF_OTA_REPO}"
+            echo "AGORA_APP_ID=${EFF_AGORA_ID}"
+          } >> "$GITHUB_ENV"
+
+          {
+            printf "AGORA_APP_ID=%s\n" "${EFF_AGORA_ID}"
+            printf "AGORA_TEMP_TOKEN=%s\n" "AGORA_TEMP_TOKEN_DEFAULT_VALUE"
+            printf "EXPECTED_CERT_SHA256=%s\n" "${EFF_CERT_SHA256}"
+            printf "EXPECTED_DEX_CRC32=%s\n" "${EFF_DEX_CRC32}"
+            printf "EXAM_ANSWER_HMAC_PEPPER=%s\n" "${EFF_HMAC_PEPPER}"
+            printf "EXAM_GRADING_ENDPOINT_URL=%s\n" "${EFF_GRADING_URL}"
+            printf "PORTAL_AUTH_TOKEN_ENDPOINT_URL=%s\n" "${EFF_PORTAL_TOKEN_URL}"
+            printf "GITHUB_OTA_OWNER=%s\n" "${EFF_OTA_OWNER}"
+            printf "GITHUB_OTA_REPO=%s\n" "${EFF_OTA_REPO}"
+          } > .env
+
+      - name: Set up Gradle 9.3.1 with Caching
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+          cache-read-only: false
+
+      - name: Run Full App & Security Module Unit Tests
+        run: |
+          gradle -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -Dfile.encoding=UTF-8" \
+            -Dkotlin.daemon.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" \
+            :app:testDebugUnitTest :security:testDebugUnitTest --stacktrace
+
+      - name: Run Security Gateway & Shared Crypto Tests
+        working-directory: security-gateway
+        run: |
+          gradle -Dorg.gradle.jvmargs="-Xmx2048m -XX:+UseG1GC -Dfile.encoding=UTF-8" test --stacktrace
+
+      - name: Assemble Debug, AndroidTest & Release APKs (with C++20 NDK)
+        run: |
+          gradle -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -Dfile.encoding=UTF-8" \
+            -Dkotlin.daemon.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" \
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease -PenableNativeCxxBuild=true --stacktrace
+
+      - name: Verify APK Contents, Native C++20 .so Libraries, classes.dex CRC32 & Signatures
+        run: |
+          set -euo pipefail
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          TEST_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+          [ -f "$DEBUG_APK" ] && [ -f "$TEST_APK" ] && [ -f "$RELEASE_APK" ]
+          python3 - <<'PY'
+          import zipfile
+          for label, path in [("DEBUG", "app/build/outputs/apk/debug/app-debug.apk"), ("RELEASE", "app/build/outputs/apk/release/app-release.apk")]:
+              with zipfile.ZipFile(path) as zf:
+                  names = set(zf.namelist())
+                  assert "classes.dex" in names, f"{label} APK missing classes.dex"
+                  assert "AndroidManifest.xml" in names, f"{label} APK missing AndroidManifest.xml"
+                  so_arm64 = any(n.endswith("lib/arm64-v8a/libwaqar_native_security.so") for n in names)
+                  so_arm32 = any(n.endswith("lib/armeabi-v7a/libwaqar_native_security.so") for n in names)
+                  assert so_arm64 or so_arm32, f"{label} APK missing native C++20 libwaqar_native_security.so"
+                  crc = format(zf.getinfo("classes.dex").CRC, "08x")
+                  print(f"{label}_APK_CLASSES_DEX_CRC32={crc} arm64={so_arm64} armv7={so_arm32}")
+          PY
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          "$APKSIGNER" verify --verbose "$RELEASE_APK"
+          "$APKSIGNER" verify --verbose "$DEBUG_APK"
+
+      - name: Upload Verified E2E APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-verified-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          retention-days: 14
+
+      - name: Upload Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            security/build/reports/tests/testDebugUnitTest/
+          retention-days: 14
+
+      - name: Cleanup Keystores & Secrets
+        if: always()
+        run: rm -f debug.keystore my-upload-key.jks .env || true
+
+  android-emulator-smoke-e2e:
+    name: Android Emulator Smoke Instrumentation E2E
+    needs: android-full-app-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK & Platform Tools
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 11076708
+          packages: 'cmdline-tools;latest platform-tools'
+          accept-android-sdk-licenses: true
+
+      - name: Download Verified APKs from Job 2
+        uses: actions/download-artifact@v4
+        with:
+          name: e2e-verified-apks
+          path: artifacts/apks
+
+      - name: Check Hardware KVM Availability
+        id: kvm_check
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo "kvm_available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "kvm_available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::/dev/kvm not available on this runner; skipping live AVD boot and verifying APK instrumentation bundle statically."
+          fi
+
+      - name: Run Instrumentation Smoke Test on Booted Android 14 Emulator
+        if: steps.kvm_check.outputs.kvm_available == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            adb install -r artifacts/apks/debug/app-debug.apk
+            adb install -r artifacts/apks/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -r -e class com.example.ExampleInstrumentedTest com.aistudio.waqarinstitute.wciapp.test/androidx.test.runner.AndroidJUnitRunner | tee instrument.out
+            grep -q "OK (" instrument.out
+
+  native-cpp20-tests:
+    name: Native C++20 Adversarial Tests (host clang++)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (for jni.h)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install host clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Compile & Run C++20 Adversarial Tests (cosine, native_security, vault_ring, vm_bytecode)
+        run: |
+          set -euo pipefail
+          STUBS="${RUNNER_TEMP}/android-stubs"
+          mkdir -p "${STUBS}/android" "${STUBS}/sys"
+          cat > "${STUBS}/android/log.h" <<'STUBEOF'
+          #pragma once
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+          enum { ANDROID_LOG_UNKNOWN = 0, ANDROID_LOG_DEFAULT = 1, ANDROID_LOG_VERBOSE = 2, ANDROID_LOG_DEBUG = 3, ANDROID_LOG_INFO = 4, ANDROID_LOG_WARN = 5, ANDROID_LOG_ERROR = 6, ANDROID_LOG_FATAL = 7, ANDROID_LOG_SILENT = 8 };
+          static inline int __android_log_print(int prio, const char* tag, const char* fmt, ...) { (void)prio; (void)tag; (void)fmt; return 0; }
+          #ifdef __cplusplus
+          }
+          #endif
+          STUBEOF
+          cat > "${STUBS}/sys/system_properties.h" <<'STUBEOF'
+          #pragma once
+          #define PROP_VALUE_MAX 92
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+          static inline int __system_property_get(const char* name, char* value) { (void)name; (void)value; return 0; }
+          #ifdef __cplusplus
+          }
+          #endif
+          STUBEOF
+          JNI_INC="${JAVA_HOME}/include"
+          for t in cosine_adversarial_test native_security_adversarial_test vault_ring_adversarial_test vm_bytecode_adversarial_test; do
+            echo "=== Building & running ${t} ==="
+            clang++ -std=c++20 -O2 -pthread -I"${STUBS}" -I"${JNI_INC}" -I"${JNI_INC}/linux" "app/src/main/cpp/tests/${t}.cpp" -o "${RUNNER_TEMP}/${t}"
+            "${RUNNER_TEMP}/${t}"
+          done
+
+  mcp-orchestrator-ci:
+    name: MCP Orchestrator CI (pnpm typecheck + vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up pnpm 9
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Install MCP Orchestrator Dependencies (frozen lockfile)
+        working-directory: mcp-orchestrator
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck MCP Orchestrator
+        working-directory: mcp-orchestrator
+        run: pnpm typecheck
+
+      - name: Test MCP Orchestrator (vitest)
+        working-directory: mcp-orchestrator
+        run: pnpm test

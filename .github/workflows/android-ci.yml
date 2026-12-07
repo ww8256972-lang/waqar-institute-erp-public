@@ -130,8 +130,8 @@ jobs:
           EFF_HMAC_PEPPER="${CI_EXAM_ANSWER_HMAC_PEPPER:-WCI_EXAM_BLIND_PEPPER_2026_V1}"
           EFF_GRADING_URL="${CI_EXAM_GRADING_ENDPOINT_URL:-https://asia-east1-gen-lang-client-0309263247.cloudfunctions.net/gradeExamSubmission}"
           EFF_PORTAL_TOKEN_URL="${CI_PORTAL_AUTH_TOKEN_ENDPOINT_URL:-https://asia-east1-gen-lang-client-0309263247.cloudfunctions.net/issuePortalCustomToken}"
-          EFF_OTA_OWNER="${AUTO_GITHUB_OTA_OWNER:-ww8256972}"
-          EFF_OTA_REPO="${AUTO_GITHUB_OTA_REPO:-Waqar-first-project-}"
+          EFF_OTA_OWNER="${AUTO_GITHUB_OTA_OWNER:-ww8256972-lang}"
+          EFF_OTA_REPO="${AUTO_GITHUB_OTA_REPO:-waqar-institute-erp-public}"
           EFF_AGORA_ID="${CI_AGORA_APP_ID:-802667ef48b4460784c048aaf9bfe8e1}"
 
           {
