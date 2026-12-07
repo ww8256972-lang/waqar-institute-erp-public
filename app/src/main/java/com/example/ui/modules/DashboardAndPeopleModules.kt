@@ -870,7 +870,7 @@ fun AdminDashboardModule(
                         modifier = Modifier.weight(1f)
                     )
                     ClayActionTile(
-                        title = "Exams",
+                        title = "Results",
                         subtitle = "CBT & Marksheets",
                         icon = Icons.Default.Quiz,
                         accentColor = WciColors.PurpleVibrant,
