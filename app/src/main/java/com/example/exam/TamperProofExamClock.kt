@@ -22,7 +22,6 @@ import kotlin.math.abs
  *    unlock an upcoming exam early or stall an active window.
  */
 object TamperProofExamClock {
-
     @Volatile
     private var anchoredEpochMs: Long? = null
 
@@ -192,8 +191,65 @@ object TamperProofExamClock {
         return runCatching {
             SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply {
                 isLenient = false
+                // Institute time is IST; the device timezone must never shift the exam epoch.
+                timeZone = TimeZone.getTimeZone(IST_ZONE_ID)
             }.parse(combined)?.time ?: 0L
         }.getOrDefault(0L)
+    }
+
+    const val IST_ZONE_ID: String = "Asia/Kolkata"
+
+    /**
+     * Pure deterministic 24x7 IST date/time to epoch milliseconds.
+     * `isLenient = false` rejects impossible dates such as 31 February (returns 0).
+     */
+    fun istDateTimeToEpochMs(year: Int, month1To12: Int, day: Int, hour24: Int, minute: Int): Long {
+        if (year !in 1970..2100 || month1To12 !in 1..12 || day !in 1..31 ||
+            hour24 !in 0..23 || minute !in 0..59
+        ) {
+            return 0L
+        }
+        return runCatching {
+            java.util.Calendar.getInstance(TimeZone.getTimeZone(IST_ZONE_ID)).apply {
+                isLenient = false
+                clear()
+                set(year, month1To12 - 1, day, hour24, minute, 0)
+            }.timeInMillis
+        }.getOrDefault(0L)
+    }
+
+    /** `yyyy-MM-dd HH:mm` in IST, suitable for storage and round-tripping. */
+    fun formatIstInput(year: Int, month1To12: Int, day: Int, hour24: Int, minute: Int): String =
+        "%04d-%02d-%02d %02d:%02d".format(Locale.US, year, month1To12, day, hour24, minute)
+
+    /** `dd MMM yyyy, hh:mm a IST` display. Returns "--" for a non-positive epoch. */
+    fun formatIstDisplay(epochMs: Long): String {
+        if (epochMs <= 0L) return "--"
+        val formatted = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone(IST_ZONE_ID)
+        }.format(java.util.Date(epochMs))
+        return "$formatted IST"
+    }
+
+    /** `2d 04:15:09`, or `00:05:12` when under a day. */
+    fun formatCountdownDdHhMmSs(remainingMs: Long): String {
+        val totalSec = remainingMs.coerceAtLeast(0L) / 1000L
+        val days = totalSec / 86_400L
+        val hours = (totalSec % 86_400L) / 3_600L
+        val mins = (totalSec % 3_600L) / 60L
+        val secs = totalSec % 60L
+        return if (days > 0L) {
+            "%dd %02d:%02d:%02d".format(Locale.US, days, hours, mins, secs)
+        } else {
+            "%02d:%02d:%02d".format(Locale.US, hours, mins, secs)
+        }
+    }
+
+    /** Computes the release window state from a trusted clock. */
+    fun evaluateExamWindow(trustedNowMs: Long, startEpochMs: Long, endEpochMs: Long): ExamWindowState {
+        if (startEpochMs > 0L && trustedNowMs < startEpochMs) return ExamWindowState.UPCOMING
+        if (endEpochMs > 0L && trustedNowMs > endEpochMs) return ExamWindowState.ENDED
+        return ExamWindowState.LIVE
     }
 
     /**
@@ -256,3 +312,6 @@ object TamperProofExamClock {
         }.getOrNull()
     }
 }
+
+/** Release window of an exam relative to the trusted clock. */
+enum class ExamWindowState { UPCOMING, LIVE, ENDED }

@@ -98,6 +98,34 @@ class ExamViewModel(
             )
             return
         }
+        // SERVER-ANCHORED SCHEDULE LOCK: a tampered device clock can never open an exam early here,
+        // and startExamSession enforces the same window server-side.
+        if (!isAdminPreview) {
+            val trustedNow = com.example.exam.TamperProofExamClock.currentTrustedEpochMs()
+            val scheduledStartMs = exam.scheduledStartEpochMs
+            val scheduledEndMs = exam.scheduledEndEpochMs
+            when (com.example.exam.TamperProofExamClock.evaluateExamWindow(trustedNow, scheduledStartMs, scheduledEndMs)) {
+                com.example.exam.ExamWindowState.UPCOMING -> {
+                    _examState.value = ActiveProctoredExamState(
+                        exam = exam,
+                        studentId = studentId,
+                        studentName = studentName,
+                        securityAlertBanner = "EXAM NOT STARTED: opens ${com.example.exam.TamperProofExamClock.formatIstDisplay(scheduledStartMs)}."
+                    )
+                    return
+                }
+                com.example.exam.ExamWindowState.ENDED -> {
+                    _examState.value = ActiveProctoredExamState(
+                        exam = exam,
+                        studentId = studentId,
+                        studentName = studentName,
+                        securityAlertBanner = "EXAM WINDOW CLOSED: this exam is no longer available."
+                    )
+                    return
+                }
+                com.example.exam.ExamWindowState.LIVE -> Unit
+            }
+        }
         activeExamActivityRef = activity?.let { WeakReference(it) }
         appContextRef = activity?.applicationContext
         startRandomizedProctoringScheduler()

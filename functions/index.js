@@ -2226,9 +2226,22 @@ exports.startExamSession = onRequest(
           return res.status(403).json({ error: "This exam is not published." });
         }
         const scheduledStartMs = Number(examData.scheduledStartEpochMs || 0);
+        const scheduledEndMs = Number(examData.scheduledEndEpochMs || 0);
         const nowMs = Date.now();
-        if (scheduledStartMs > 0 && nowMs + 60_000 < scheduledStartMs) {
-          return res.status(403).json({ error: "This exam has not started yet.", opensAtMs: scheduledStartMs });
+        // SERVER-ANCHORED TIME LOCK: a tampered client clock can never open an exam early.
+        if (scheduledStartMs > 0 && nowMs < scheduledStartMs) {
+          return res.status(403).json({
+            error: "Exam has not started yet",
+            serverNowMs: nowMs,
+            scheduledStartEpochMs: scheduledStartMs,
+          });
+        }
+        if (scheduledEndMs > 0 && nowMs > scheduledEndMs) {
+          return res.status(403).json({
+            error: "The exam window has closed.",
+            serverNowMs: nowMs,
+            scheduledEndEpochMs: scheduledEndMs,
+          });
         }
         if (scheduledStartMs > 0 && nowMs > scheduledStartMs + authoritativeDurationSec * 1000 + 30 * 60 * 1000) {
           return res.status(403).json({ error: "The exam window has closed." });

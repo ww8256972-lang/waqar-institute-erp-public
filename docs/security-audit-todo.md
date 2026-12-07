@@ -2776,6 +2776,63 @@ Static-only pass: no Gradle/emulator/kotlinc/adb/Frida locally. A Kotlin-aware l
 - Slash commands: none.
 - Mutation testing tooling: not run; strike-limit, multi-face, screen-capture and Admin fast-login guards reviewed manually.
 
+---
+
+# 40-PHASE PROGRAM (44 PHASES) — PHASE 40 OF 44 (2026-12-07): Exact 24x7 IST exam release scheduler with server-anchored countdown and instant unlock
+
+Static-only pass: no Gradle/emulator/kotlinc/adb/Frida locally. `node --check` and the Kotlin-aware lexer were the only executable checks. Starting checkpoint: `227b92a`.
+
+## File-by-File Implementation & Security Table
+
+| # | File | Status | Change | Zero-regression confirmation |
+|---|---|---|---|---|
+| 1 | `app/src/main/java/com/example/data/model/InstituteModels.kt` | **UPGRADED** | `ExamRecord.scheduledStartIsoIst` / `scheduledEndEpochMs` (defaults) serialized in `toMap()`. | Existing constructor defaults and `scheduledStartEpochMs` unchanged |
+| 2 | `app/src/main/java/com/example/exam/TamperProofExamClock.kt` | **UPGRADED** | `istDateTimeToEpochMs` (IST `Calendar`, `isLenient = false`), `formatIstInput`, `formatIstDisplay`, `formatCountdownDdHhMmSs`, `ExamWindowState` + `evaluateExamWindow`; `parse24HourScheduleEpochMs` is now explicitly IST-anchored. | Existing functions preserved; monotonic anchoring untouched |
+| 3 | `app/src/main/java/com/example/exam/AdminExamSchedulerViewModel.kt` | **UPGRADED** | `scheduleExactIstExam` for any year/month/day + 24h `HH:mm` IST with calendar/duration validation. | Existing scheduling methods unchanged |
+| 4 | `app/src/main/java/com/example/exam/ExamRepository.kt` | **UPGRADED** | Additive `scheduledStartIsoIst` / `scheduledEndEpochMs` parameters persisted into `ExamRecord`. | Defaults keep all existing callers unchanged |
+| 5 | `app/src/main/java/com/example/exam/ExamViewModel.kt` | **UPGRADED** | Server-anchored schedule lock before unlocking: `UPCOMING`/`ENDED` refuse with a clear banner (Admin preview exempt). | Biometric gate and proctoring unchanged |
+| 6 | `app/src/main/java/com/example/exam/StudentExamPortalViewModel.kt` | **UPGRADED** | `countdownDdHhMmSs` state; 500 ms trusted tick flips `UPCOMING` → `LIVE` in place. | Existing fields preserved |
+| 7 | `app/src/main/java/com/example/ui/modules/ExamsMaterialsCertificatesLiveAiModules.kt` | **UPGRADED** | 1-second trusted snapshot; `IstExamLiveCountdown` in hero + each exam card ("UPCOMING EXAM • starts in DDd HH:MM:SS" / "LIVE NOW - Face Verify & Start" / "EXAM ENDED"); Admin IST release preview + invalid-date publish gate. | Existing exam UI preserved |
+| 8 | `app/src/main/java/com/example/viewmodel/InstituteViewModel.dart` (`InstituteViewModel.kt`) | **UPGRADED** | `createExam` persists the IST ISO label and the scheduled end epoch. | No signature changed |
+| 9 | `functions/index.js` (`startExamSession`) | **UPGRADED** | Strict server lock: `Date.now() < scheduledStartEpochMs` → HTTP 403 `{ error, serverNowMs, scheduledStartEpochMs }`; `scheduledEndEpochMs` expiry enforced. | `_pure` exports and adversarial test contracts untouched |
+| 10 | `firestore.rules` (`isValidExamPaper`) | **UPGRADED** | Adds `scheduledStartIsoIst` / `scheduledEndEpochMs` to `allowedKeys`. | No rule loosened |
+
+## Mandatory Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Target files read before edit | PASS | Full reads across Phases 5/6/8/11/25 |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `227b92a` |
+| No Gradle/emulator/kotlinc/adb/frida | PASS | reads, greps, `git`, `node --check`, Python lexer |
+| Kotlin compile | NOT TESTED | deferred to Phases 42–44 |
+| `node --check functions/index.js` | PASS | syntax OK |
+| Kotlin-aware lexer on modified Kotlin | PASS | 7 files (0,0); `InstituteViewModel.kt` result identical to HEAD (pre-existing artifact) |
+| `firestore.rules` balance | PASS | 207/207 braces, 1,363/1,363 parens |
+| Server-side clock-tamper lock | PASS (static) | `Date.now()` comparison in `startExamSession` |
+| Client-side schedule lock | PASS (static) | `beginProctoredExamSession` window check |
+| Instant UPCOMING → LIVE transition | PASS (static) | 1 s trusted tick, no restart required |
+| Invalid IST dates rejected | PASS (static) | non-lenient `Calendar` + publish-button gate |
+| Existing exam fields/tests preserved | PASS | defaults only, additive keys |
+
+## Needs follow-up
+
+- **N1 (Info):** countdown granularity is one second (the task's "exact second").
+- **N2 (Medium):** the trusted clock relies on server `Date` header sync; offline it falls back to a wall-clock anchor (Phase 11 N7) - the server lock remains the backstop.
+- **N3 (Info):** the schedule lock is skipped in Admin preview by design.
+- **N4 (Info):** `scheduledStartIsoIst` is informational; the epoch fields are authoritative.
+- **N5 (Low):** the UI module's older `evaluateExamScheduleWindow` still exists for item status while the new countdown uses `TamperProofExamClock`.
+- **N6 (Info):** staff preview access in `startExamSession` is unchanged.
+- **N7 (Low):** the rules validator does not type-check the new schedule fields (allowed keys only).
+- **N8 (Info):** execution is deferred to Phases 42–44.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; IST epoch conversion, clock-forward rejection and instant state transition reviewed manually.
+
+
 
 
 

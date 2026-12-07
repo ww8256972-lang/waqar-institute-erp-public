@@ -620,7 +620,9 @@ class ExamRepository(
         startTime24h: String = "10:00",
         scheduledStartEpochMs: Long = 0L,
         durationSeconds: Int = 0,
-        createdByRole: String = "admin"
+        createdByRole: String = "admin",
+        scheduledStartIsoIst: String = "",
+        scheduledEndEpochMs: Long = 0L
     ): ExamRecord {
         val safeNow = Timestamp(Date(System.currentTimeMillis() - 1000))
         val effectiveSecs = if (durationSeconds > 0) durationSeconds.coerceAtLeast(10) else durationMinutes.coerceIn(1, 360) * 60
@@ -642,6 +644,8 @@ class ExamRepository(
             totalMarks = totalMarks.coerceAtLeast(1),
             passingMarks = passingMarks.coerceIn(1, totalMarks.coerceAtLeast(1)),
             scheduledDateIso = examDateIso.trim(),
+            scheduledStartIsoIst = scheduledStartIsoIst.trim(),
+            scheduledEndEpochMs = scheduledEndEpochMs,
             questionsJson = "[]",
             status = "SCHEDULED",
             ownerUid = ownerUid,

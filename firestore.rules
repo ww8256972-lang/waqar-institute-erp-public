@@ -328,7 +328,7 @@ service cloud.firestore {
     }
 
     function isValidExamPaper(data) {
-      let allowedKeys = ['id', 'title', 'courseId', 'courseName', 'batchId', 'batchName', 'examType', 'durationMinutes', 'durationSeconds', 'startTime24h', 'scheduledStartEpochMs', 'autoAssignLabPcSeats', 'createdByRole', 'totalMarks', 'passingMarks', 'scheduledDateIso', 'questionsJson', 'status', 'published', 'ownerUid', 'createdAt'];
+      let allowedKeys = ['id', 'title', 'courseId', 'courseName', 'batchId', 'batchName', 'examType', 'durationMinutes', 'durationSeconds', 'startTime24h', 'scheduledStartEpochMs', 'scheduledStartIsoIst', 'scheduledEndEpochMs', 'autoAssignLabPcSeats', 'createdByRole', 'totalMarks', 'passingMarks', 'scheduledDateIso', 'questionsJson', 'status', 'published', 'ownerUid', 'createdAt'];
       return data.keys().hasAll(['id', 'title', 'courseName', 'batchName', 'durationMinutes', 'totalMarks', 'passingMarks', 'scheduledDateIso', 'createdAt']) &&
         data.keys().hasOnly(allowedKeys) &&
         isValidString(data.id, 1, 80) &&

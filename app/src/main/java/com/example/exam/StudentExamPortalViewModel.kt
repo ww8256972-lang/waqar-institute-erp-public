@@ -24,6 +24,7 @@ data class StudentExamGatewayState(
     val exam: ExamRecord? = null,
     val isLockedWaitingForStart: Boolean = false,
     val countdownHhMmSs: String = "00:00:00",
+    val countdownDdHhMmSs: String = "00:00:00",
     val isExamUnlocked: Boolean = true,
     val remainingExamSeconds: Int = 3600,
     val remainingFormattedMmSs: String = "60:00",
@@ -61,6 +62,7 @@ class StudentExamPortalViewModel : ViewModel() {
                         exam = exam,
                         isLockedWaitingForStart = true,
                         countdownHhMmSs = TamperProofExamClock.formatHhMmSs(totalSecs),
+                        countdownDdHhMmSs = TamperProofExamClock.formatCountdownDdHhMmSs(diffMs),
                         isExamUnlocked = false,
                         remainingExamSeconds = totalDurationSeconds,
                         remainingFormattedMmSs = TamperProofExamClock.formatMmSs(totalDurationSeconds)
@@ -71,6 +73,7 @@ class StudentExamPortalViewModel : ViewModel() {
                         exam = exam,
                         isLockedWaitingForStart = false,
                         countdownHhMmSs = "00:00:00",
+                        countdownDdHhMmSs = "00:00:00",
                         isExamUnlocked = true,
                         remainingExamSeconds = totalDurationSeconds,
                         remainingFormattedMmSs = TamperProofExamClock.formatMmSs(totalDurationSeconds)

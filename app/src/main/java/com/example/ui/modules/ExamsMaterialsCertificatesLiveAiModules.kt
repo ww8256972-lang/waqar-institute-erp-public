@@ -190,7 +190,7 @@ fun ExamsMaterialsCertificatesModuleScreen(
     val currentStuName = activeStudentRecord?.fullName ?: state.userProfile?.displayName.orEmpty()
     val nowSnapshot by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
-            delay(10_000L)
+            delay(1_000L)
             value = System.currentTimeMillis()
         }
     }
@@ -393,6 +393,10 @@ fun ExamsMaterialsCertificatesModuleScreen(
                                     }
                                 }
                             }
+                            IstExamLiveCountdown(
+                                startEpochMs = latestScheduledExam?.scheduledStartEpochMs ?: 0L,
+                                endEpochMs = latestScheduledExam?.scheduledEndEpochMs ?: 0L
+                            )
                             if (canManageAssessments) {
                                 ShimmerButton(
                                     text = "+ Schedule Exam",
@@ -519,6 +523,10 @@ fun ExamsMaterialsCertificatesModuleScreen(
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
+                                    IstExamLiveCountdown(
+                                        startEpochMs = exam.scheduledStartEpochMs,
+                                        endEpochMs = exam.scheduledEndEpochMs
+                                    )
                                     Text(
                                         text = exam.title,
                                         style = MaterialTheme.typography.titleMedium.copy(
@@ -1340,6 +1348,19 @@ fun ExamsMaterialsCertificatesModuleScreen(
                             singleLine = true
                         )
                     }
+                    val istPreviewEpoch = com.example.exam.TamperProofExamClock
+                        .parse24HourScheduleEpochMs(examDateIso, examTime24h)
+                    Text(
+                        text = if (istPreviewEpoch > 0L) {
+                            "IST release: ${com.example.exam.TamperProofExamClock.formatIstDisplay(istPreviewEpoch)}"
+                        } else {
+                            "Enter a valid IST date (YYYY-MM-DD) and 24h start time (HH:mm)."
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMono,
+                            color = if (istPreviewEpoch > 0L) WciColors.Success else WciColors.Warning
+                        )
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1563,7 +1584,9 @@ fun ExamsMaterialsCertificatesModuleScreen(
             confirmButton = {
                 ShimmerButton(
                     text = "Publish Exam (${customQuestions.count { it.question.isNotBlank() }} Qs)",
-                    enabled = title.isNotBlank() && !isParsingPdf,
+                    enabled = title.isNotBlank() && !isParsingPdf &&
+                        (examDateIso.isBlank() ||
+                            com.example.exam.TamperProofExamClock.parse24HourScheduleEpochMs(examDateIso, examTime24h) > 0L),
                     onClick = {
                         val validItems = customQuestions.mapIndexedNotNull { idx, q ->
                             if (q.question.isBlank()) return@mapIndexedNotNull null
@@ -3202,4 +3225,48 @@ fun AiHubModuleScreen(
             }
         }
     }
+}
+
+/**
+ * Live server-anchored countdown for an exam release window. Flips to LIVE exactly at
+ * `startEpochMs` (1-second trusted tick) without restarting the app.
+ */
+@Composable
+private fun IstExamLiveCountdown(
+    startEpochMs: Long,
+    endEpochMs: Long,
+    modifier: Modifier = Modifier
+) {
+    if (startEpochMs <= 0L) return
+    var trustedNowMs by remember(startEpochMs) {
+        mutableStateOf(com.example.exam.TamperProofExamClock.currentTrustedEpochMs())
+    }
+    LaunchedEffect(startEpochMs, endEpochMs) {
+        while (true) {
+            trustedNowMs = com.example.exam.TamperProofExamClock.currentTrustedEpochMs()
+            delay(1_000L)
+        }
+    }
+    val window = com.example.exam.TamperProofExamClock
+        .evaluateExamWindow(trustedNowMs, startEpochMs, endEpochMs)
+    val label = when (window) {
+        com.example.exam.ExamWindowState.UPCOMING ->
+            "UPCOMING EXAM • starts in ${com.example.exam.TamperProofExamClock.formatCountdownDdHhMmSs(startEpochMs - trustedNowMs)}"
+        com.example.exam.ExamWindowState.LIVE -> "LIVE NOW - Face Verify & Start"
+        com.example.exam.ExamWindowState.ENDED -> "EXAM ENDED"
+    }
+    val tint = when (window) {
+        com.example.exam.ExamWindowState.UPCOMING -> WciColors.Warning
+        com.example.exam.ExamWindowState.LIVE -> WciColors.Success
+        com.example.exam.ExamWindowState.ENDED -> WciColors.Danger
+    }
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontFamily = JetBrainsMono,
+            color = tint,
+            fontWeight = FontWeight.ExtraBold
+        ),
+        modifier = modifier
+    )
 }

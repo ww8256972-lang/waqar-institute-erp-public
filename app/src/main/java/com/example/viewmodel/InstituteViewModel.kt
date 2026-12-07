@@ -3054,6 +3054,8 @@ class InstituteViewModel(
             durationSeconds = effectiveDurationSecs,
             startTime24h = cleanStartTime24h,
             scheduledStartEpochMs = startEpochMs,
+            scheduledStartIsoIst = if (startEpochMs > 0L) "$cleanDate $cleanStartTime24h" else "",
+            scheduledEndEpochMs = if (startEpochMs > 0L) startEpochMs + effectiveDurationSecs * 1000L else 0L,
             autoAssignLabPcSeats = autoAssignLabPcSeats,
             createdByRole = roleTag,
             totalMarks = totalMarks.coerceIn(1, 1000),
