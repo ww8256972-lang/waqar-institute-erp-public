@@ -30,6 +30,19 @@ object AdminEncryptedCredentialStore {
     private const val KEY_ADMIN_UPDATED_AT_MS = "wci_sec_admin_updated_at_ms_v3"
     private const val LEGACY_KEY_SHA256 = "wci_sec_admin_pwd_sha256_v2"
 
+    // In-memory cache: Compose can read the Admin identity without touching Keystore-backed prefs.
+    // Invalidated on every vault mutation.
+    @Volatile
+    private var cachedIsConfigured: Boolean? = null
+
+    @Volatile
+    private var cachedActiveUsername: String? = null
+
+    private fun invalidateCredentialCache() {
+        cachedIsConfigured = null
+        cachedActiveUsername = null
+    }
+
     /** Explicit failure when the encrypted-storage commit of Admin credentials fails. */
     class AdminCredentialStoreCommitException(message: String) : RuntimeException(message)
 
@@ -91,27 +104,36 @@ object AdminEncryptedCredentialStore {
         val prefs = openVaultPrefs(context)
         if (prefs.contains(LEGACY_KEY_SHA256)) {
             prefs.edit().remove(LEGACY_KEY_SHA256).commit()
+            invalidateCredentialCache()
         }
     }
 
     /**
      * Returns `true` only after an explicit First-Run Admin Setup or Admin Settings password save
      * has stored a valid Argon2id hash in Android Keystore-backed EncryptedSharedPreferences.
+     * Cached in memory after the first read (invalidated on every vault write).
      */
     fun isAdminConfigured(context: Context): Boolean {
+        cachedIsConfigured?.let { return it }
         ensureInitialized(context)
         val prefs = openVaultPrefs(context)
         val username = prefs.getString(KEY_ADMIN_USERNAME, null)
         val hash = prefs.getString(KEY_ADMIN_PASSWORD_ARGON2, null)
-        return !username.isNullOrBlank() && !hash.isNullOrBlank() && Argon2CredentialHasher.isArgon2idFormat(hash)
+        val configured = !username.isNullOrBlank() && !hash.isNullOrBlank() && Argon2CredentialHasher.isArgon2idFormat(hash)
+        if (configured) cachedActiveUsername = username
+        cachedIsConfigured = configured
+        return configured
     }
 
     fun getActiveAdminUsername(context: Context): String {
+        cachedActiveUsername?.let { return it }
         ensureInitialized(context)
-        return openVaultPrefs(context)
+        val resolved = openVaultPrefs(context)
             .getString(KEY_ADMIN_USERNAME, null)
             ?.takeIf { it.isNotBlank() }
             ?: PLACEHOLDER_ADMIN_USERNAME
+        cachedActiveUsername = resolved
+        return resolved
     }
 
     fun isCustomizedByAdmin(context: Context): Boolean {
@@ -214,16 +236,20 @@ object AdminEncryptedCredentialStore {
         // CHECK COMMIT RESULT: only return a success result if commit() persists atomically.
         val committed = editor.commit()
         if (!committed) {
+            invalidateCredentialCache()
             // Explicit failure; do NOT report success for an unpersisted credential update.
             throw AdminCredentialStoreCommitException(
                 "Failed to persist Admin credentials to encrypted storage (editor.commit() returned false)."
             )
         }
-
+        // Prime the cache for instant subsequent reads.
+        cachedActiveUsername = cleanNewUser
+        cachedIsConfigured = true
         return cleanNewUser to argonDigest.encodedHash
     }
 
     fun purgeAdminCredentialsOnRevocation(context: Context): Boolean {
+        invalidateCredentialCache()
         return openVaultPrefs(context).edit()
             .remove(KEY_ADMIN_PREVIOUS_USERNAME)
             .remove(KEY_ADMIN_USERNAME)
@@ -238,6 +264,7 @@ object AdminEncryptedCredentialStore {
      * Clears Admin credential store back to an unconfigured first-run state for unit tests.
      */
     internal fun resetToDefaultForTest(context: Context) {
+        invalidateCredentialCache()
         openVaultPrefs(context).edit()
             .remove(KEY_ADMIN_PREVIOUS_USERNAME)
             .remove(KEY_ADMIN_USERNAME)

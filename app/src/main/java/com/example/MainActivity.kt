@@ -122,6 +122,8 @@ class MainActivity : ComponentActivity() {
                 val callback = Activity.ScreenCaptureCallback {
                     // Log screenshot event telemetry without locking the entire application screen
                     android.util.Log.w("MainActivity", "Screenshot capture detected by system")
+                    // Forward to the active proctored exam as an anti-cheat violation.
+                    com.example.exam.ExamViolationRelay.report("SCREENSHOT_CAPTURE_DETECTED")
                 }
                 screenCaptureCallback = callback
                 registerScreenCaptureCallback(mainExecutor, callback)
@@ -175,11 +177,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Exam integrity: the clipboard is scrubbed on resume while a proctored exam is active.
+        if (com.example.exam.ActiveExamAntiCheatGuard.isAnyStudentExamActive()) {
+            runCatching { com.example.security.PreExamSecurityGate.scrubSystemClipboard(this) }
+        }
         val appCtx = applicationContext
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 com.waqar.institute.security.DeviceRevocationGuard.evaluateStartupAndResume(appCtx)
             }
+        }
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode)
+        if (isInMultiWindowMode) {
+            com.example.exam.ExamViolationRelay.report("MULTI_WINDOW_MODE")
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode)
+        if (isInPictureInPictureMode) {
+            com.example.exam.ExamViolationRelay.report("PICTURE_IN_PICTURE_MODE")
         }
     }
 

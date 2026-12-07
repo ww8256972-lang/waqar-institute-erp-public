@@ -2,6 +2,9 @@ package com.waqar.institute.biometric
 
 import android.content.Context
 import android.graphics.Bitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -228,4 +231,33 @@ object MultiStageBiometricCoordinator {
         lastAdminStepUpVerifiedEpochMs.set(0L)
         examViolationCountsByStudent.clear()
     }
+
+    /**
+     * Detects the face count in a live proctoring frame and extracts the primary 128-D
+     * embedding (null when no face is present). Fail-safe: (0, null) on processing errors.
+     */
+    suspend fun detectFaceCountAndEmbedding(bitmap: Bitmap): Pair<Int, FloatArray?> =
+        withContext(Dispatchers.Default) {
+            runCatching {
+                val options = com.google.mlkit.vision.face.FaceDetectorOptions.Builder()
+                    .setPerformanceMode(com.google.mlkit.vision.face.FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                    .setLandmarkMode(com.google.mlkit.vision.face.FaceDetectorOptions.LANDMARK_MODE_NONE)
+                    .setMinFaceSize(0.15f)
+                    .build()
+                val detector = com.google.mlkit.vision.face.FaceDetection.getClient(options)
+                try {
+                    val faces = detector.process(
+                        com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0)
+                    ).await()
+                    val primary = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                    val embedding = primary?.let {
+                        FaceBiometricVerificationEngine.extractUnified128DFaceIdentityEmbedding(bitmap, it)
+                            .takeIf { vec -> FaceBiometricVerificationEngine.isValidEmbeddingVector(vec) }
+                    }
+                    faces.size to embedding
+                } finally {
+                    runCatching { detector.close() }
+                }
+            }.getOrDefault(0 to null)
+        }
 }

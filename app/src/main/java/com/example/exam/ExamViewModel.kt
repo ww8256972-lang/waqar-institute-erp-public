@@ -61,6 +61,18 @@ class ExamViewModel(
     val examState: StateFlow<ActiveProctoredExamState> = _examState.asStateFlow()
     private var activeExamActivityRef: WeakReference<Activity>? = null
 
+    @Volatile
+    private var appContextRef: android.content.Context? = null
+
+    private val secureRandom = java.security.SecureRandom()
+
+    private var proctoringJob: kotlinx.coroutines.Job? = null
+
+    private val _proctoringCheckDue = MutableStateFlow(0L)
+
+    /** Increments (monotonic ms) whenever a randomized mid-exam proctoring capture is due. */
+    val proctoringCheckDue: StateFlow<Long> = _proctoringCheckDue.asStateFlow()
+
     /**
      * Initializes a new 50-question Fisher-Yates shuffled exam session and restores any cached answers.
      */
@@ -87,6 +99,9 @@ class ExamViewModel(
             return
         }
         activeExamActivityRef = activity?.let { WeakReference(it) }
+        appContextRef = activity?.applicationContext
+        startRandomizedProctoringScheduler()
+        observePlatformViolations()
 
         // Rule 2: Enforce FLAG_SECURE screenshot & screen-recording shield
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -240,28 +255,118 @@ class ExamViewModel(
     }
 
     /**
+     * Randomized mid-exam proctoring (90-180 s, SecureRandom) on the monotonic clock.
+     * The UI observes [proctoringCheckDue], captures one live frame and reports back through
+     * [auditProctoringFrame].
+     */
+    private fun startRandomizedProctoringScheduler() {
+        proctoringJob?.cancel()
+        proctoringJob = viewModelScope.launch {
+            while (true) {
+                val waitMs = 90_000L + secureRandom.nextInt(90_001)
+                kotlinx.coroutines.delay(waitMs)
+                val current = _examState.value
+                if (current.exam == null || current.isSubmitted) break
+                _proctoringCheckDue.value = android.os.SystemClock.elapsedRealtime()
+            }
+        }
+    }
+
+    /** Platform-level violations (screenshot, split-screen, PiP) from MainActivity. */
+    private fun observePlatformViolations() {
+        viewModelScope.launch {
+            ExamViolationRelay.violations.collect { reason ->
+                val current = _examState.value
+                if (current.exam != null && !current.isSubmitted) {
+                    recordViolationStrike(
+                        reason = "Platform violation: $reason",
+                        strikeWeight = 2,
+                        ownerUid = current.studentId
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Single 2-strike ceiling shared by every anti-cheat signal. A critical signal uses
+     * weight 2 so it still submits immediately (never weaker than before).
+     */
+    fun recordViolationStrike(reason: String, strikeWeight: Int = 1, ownerUid: String) {
+        val current = _examState.value
+        if (current.exam == null || current.isSubmitted) return
+        val weight = strikeWeight.coerceIn(1, current.maxAllowedStrikes)
+        val nextStrikes = (current.backgroundStrikes + weight).coerceAtMost(current.maxAllowedStrikes)
+        val reachedLimit = nextStrikes >= current.maxAllowedStrikes
+        _examState.value = current.copy(
+            backgroundStrikes = nextStrikes,
+            securityAlertBanner = if (reachedLimit) {
+                "ANTI-CHEAT LOCKDOWN: $reason. Exam auto-submitted."
+            } else {
+                "WARNING ($nextStrikes/${current.maxAllowedStrikes}): $reason"
+            }
+        )
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            logExamViolation(reason, nextStrikes)
+        }
+        if (reachedLimit) {
+            submitExamNow(
+                ownerUid = ownerUid,
+                violationReason = "Anti-Cheat Violation: $reason ($nextStrikes strikes)"
+            )
+        }
+    }
+
+    /** Mid-exam proctoring result: 0 faces, >1 faces or a sub-threshold match each strike. */
+    fun auditProctoringFrame(faceCount: Int, cosine: Float?, ownerUid: String) {
+        val current = _examState.value
+        if (current.exam == null || current.isSubmitted) return
+        when {
+            faceCount <= 0 -> recordViolationStrike(
+                "Proctoring: candidate face missing or camera covered",
+                ownerUid = ownerUid
+            )
+            faceCount > 1 -> recordViolationStrike(
+                "Proctoring: multiple faces detected ($faceCount)",
+                ownerUid = ownerUid
+            )
+            cosine == null || !cosine.isFinite() || cosine < 0.88f -> recordViolationStrike(
+                "Proctoring: face mismatch (impersonation suspected)",
+                ownerUid = ownerUid
+            )
+            else -> _examState.value = _examState.value.copy(
+                securityAlertBanner = "Proctoring check passed (${(cosine * 100).toInt()}% match)."
+            )
+        }
+    }
+
+    private fun logExamViolation(reason: String, strikes: Int) {
+        val ctx = appContextRef ?: return
+        val current = _examState.value
+        runCatching {
+            val repo = com.example.data.firestore.InstituteRepository.create(ctx)
+            com.waqar.institute.security.SecurityIncidentLogger.dispatchSecurityViolation(
+                context = ctx,
+                repository = repo,
+                actorUid = current.studentId,
+                username = current.studentName,
+                fullName = current.studentName,
+                phoneNumber = "",
+                studentIdOrEnrollment = current.studentId,
+                violationType = "EXAM_ANTI_CHEAT_STRIKE",
+                violationDetails = "$reason (strikes=$strikes)"
+            )
+        }
+    }
+
+    /**
      * Rule 1: Triggered when the Activity moves to the background (`ON_STOP` / Home / Recents).
      * Auto-submits the exam on reaching `maxAllowedStrikes`.
      */
     fun onAppBackgroundedOrSwitched(ownerUid: String) {
         val current = _examState.value
         if (current.isSubmitted || current.exam == null) return
-        val newStrikes = current.backgroundStrikes + 1
-        if (newStrikes >= current.maxAllowedStrikes) {
-            _examState.value = current.copy(
-                backgroundStrikes = newStrikes,
-                securityAlertBanner = "ANTI-CHEAT LOCKDOWN: App switched $newStrikes times! Exam auto-submitted."
-            )
-            submitExamNow(
-                ownerUid = ownerUid,
-                violationReason = "Anti-Cheat Rule 1 Violation: App switched to background ($newStrikes strikes)"
-            )
-        } else {
-            _examState.value = current.copy(
-                backgroundStrikes = newStrikes,
-                securityAlertBanner = "WARNING ($newStrikes/${current.maxAllowedStrikes}): Do NOT leave the exam screen! Next switch will auto-submit your paper."
-            )
-        }
+        recordViolationStrike("App switched to background", strikeWeight = 1, ownerUid = ownerUid)
     }
 
     /**
@@ -275,9 +380,11 @@ class ExamViewModel(
                 isMultiWindowBlocked = true,
                 securityAlertBanner = "ANTI-CHEAT RULE 3: Split-Screen / Floating Window detected! Exam locked."
             )
-            submitExamNow(
-                ownerUid = ownerUid,
-                violationReason = "Anti-Cheat Rule 3 Violation: Split-Screen / Multi-Window detected"
+            // Critical violation: weight 2 preserves the immediate auto-submit behavior.
+            recordViolationStrike(
+                "Split-screen / multi-window detected",
+                strikeWeight = 2,
+                ownerUid = ownerUid
             )
             return
         }
@@ -303,7 +410,6 @@ class ExamViewModel(
         val exam = current.exam ?: return
         if (current.isSubmitted) return
 
-        ActiveExamAntiCheatGuard.clearActiveExamSession(current.studentId)
         runCatching { com.waqar.institute.security.NativeSecurityBridge.armHighSecurityExamWatchdog(false) }
         disengageAndroidKioskLockTaskMode(activeExamActivityRef?.get())
         viewModelScope.launch {
@@ -342,6 +448,10 @@ class ExamViewModel(
                 submittedResult = outcome.savedResult,
                 lastGradingOutcome = outcome
             )
+            // The anti-cheat guard stays locked until the authoritative submission succeeded.
+            proctoringJob?.cancel()
+            proctoringJob = null
+            ActiveExamAntiCheatGuard.clearActiveExamSession(current.studentId)
         }
     }
 

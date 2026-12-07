@@ -2197,6 +2197,63 @@ fun ExamsMaterialsCertificatesModuleScreen(
             }
         }
 
+        // Randomized mid-exam proctoring capture (VM scheduler -> one live frame -> strike audit).
+        val proctoringDue by proctoredExamViewModel.proctoringCheckDue.collectAsState()
+        val proctoringScope = androidx.compose.runtime.rememberCoroutineScope()
+        var showProctoringPrompt by remember(exam.id) { mutableStateOf(false) }
+        LaunchedEffect(proctoringDue, faceVerified, isAdminPreview) {
+            if (proctoringDue > 0L && faceVerified && !isAdminPreview) {
+                showProctoringPrompt = true
+            }
+        }
+        val proctoringCameraLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.TakePicturePreview()
+        ) { capturedBitmap ->
+            showProctoringPrompt = false
+            if (capturedBitmap == null) {
+                proctoredExamViewModel.auditProctoringFrame(faceCount = 0, cosine = null, ownerUid = ownerUid)
+            } else {
+                proctoringScope.launch {
+                    val (faceCount, embedding) = com.waqar.institute.biometric.MultiStageBiometricCoordinator
+                        .detectFaceCountAndEmbedding(capturedBitmap)
+                    val template = com.example.biometric.StudentFaceEnrollmentManager
+                        .fetchAuthoritativeTemplateForStudent(context, studentId)
+                    val cosine = if (faceCount == 1 && embedding != null && template != null) {
+                        com.waqar.institute.biometric.FaceBiometricVerificationEngine
+                            .computeCosineSimilaritySafe(embedding, template.embedding)
+                    } else {
+                        null
+                    }
+                    proctoredExamViewModel.auditProctoringFrame(faceCount, cosine, ownerUid)
+                }
+            }
+        }
+        if (showProctoringPrompt) {
+            AlertDialog(
+                onDismissRequest = { /* must complete the check */ },
+                containerColor = WciColors.elevatedSurface,
+                title = { Text("Random Proctoring Check", color = WciColors.textPrimary) },
+                text = {
+                    Text(
+                        "Stay on camera. This check verifies that only you are present and that you match your Admin-enrolled profile photo.",
+                        color = WciColors.textSecondary
+                    )
+                },
+                confirmButton = {
+                    ShimmerButton(
+                        text = "Open Camera & Verify",
+                        onClick = {
+                            runCatching { proctoringCameraLauncher.launch(null) }
+                                .onFailure {
+                                    showProctoringPrompt = false
+                                    proctoredExamViewModel.auditProctoringFrame(0, null, ownerUid)
+                                }
+                        }
+                    )
+                }
+            )
+        }
+
         // Guided multi-frame capture: open eyes -> blink -> open eyes + randomized head turn.
         val selfieCameraLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.TakePicturePreview()

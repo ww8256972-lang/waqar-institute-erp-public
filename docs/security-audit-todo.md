@@ -2719,6 +2719,64 @@ Program note: the remaining phases were renumbered to 44; CI/CD now occupies Pha
 - Slash commands: none.
 - Mutation testing tooling: not run; liveness, spoof, cosine-threshold and missing-template fail-closed guards reviewed manually.
 
+---
+
+# 40-PHASE PROGRAM (RENUMBERED TO 44) — PHASE 39 OF 44 (2026-12-07): Continuous mid-exam anti-cheat proctoring + instant zero-freeze 8-digit Admin setup/login
+
+Static-only pass: no Gradle/emulator/kotlinc/adb/Frida locally. A Kotlin-aware lexer was the only executable check. Starting checkpoint: `eded881`.
+
+## Part A - Exam anti-cheat
+
+| # | File | Status | Change | Zero-regression confirmation |
+|---|---|---|---|---|
+| A1 | `app/src/main/java/com/example/exam/ExamViolationRelay.kt` | **ADDED** | Process-wide `SharedFlow` bridging platform violations from MainActivity to the active ExamViewModel. | New file |
+| A2 | `app/src/main/java/com/example/MainActivity.kt` | **UPGRADED** | API 34+ `ScreenCaptureCallback` reports `SCREENSHOT_CAPTURE_DETECTED`; `onMultiWindowModeChanged`/`onPictureInPictureModeChanged` report violations; clipboard scrubbed on resume while a proctored exam is active. | Existing callbacks preserved |
+| A3 | `app/src/main/java/com/example/exam/ExamViewModel.kt` | **UPGRADED** | Unified 2-strike ceiling (`recordViolationStrike`; critical signals weight 2 = immediate submit, never weaker), randomized 90–180 s `SecureRandom` proctoring scheduler (`proctoringCheckDue`), `auditProctoringFrame` (0 faces / >1 faces / cosine < 0.88), incident logging on IO, anti-cheat guard cleared only after authoritative submission success. | Existing public methods kept; submit behavior equal or stricter |
+| A4 | `app/src/main/java/com/waqar/institute/biometric/MultiStageBiometricCoordinator.kt` | **UPGRADED** | Real ML Kit `detectFaceCountAndEmbedding(bitmap)` helper (fail-safe `(0, null)`). | Additive |
+| A5 | `app/src/main/java/com/example/ui/modules/ExamsMaterialsCertificatesLiveAiModules.kt` | **UPGRADED** | Non-dismissible random proctoring prompt -> camera capture -> face count + cosine against the Admin vault template -> strike engine. Phase 38 pass-token gate unchanged. | Existing gates preserved |
+
+## Part B - Instant zero-freeze Admin setup/login
+
+| # | File | Status | Change | Zero-regression confirmation |
+|---|---|---|---|---|
+| B1 | `app/src/main/java/com/example/security/AdminEncryptedCredentialStore.kt` | **UPGRADED** | In-memory cache for `isAdminConfigured`/`getActiveAdminUsername` (invalidated on every vault mutation, primed after a successful save) so Compose never repeats Keystore-backed reads. | Verification path unchanged |
+| B2 | `AdminEncryptedCredentialStore.kt` / `FirebaseAuthServiceProvider.kt` / `InstituteViewModel.kt` / `NeonWaveLoginScreen.kt` | **VERIFIED** | Argon2id/PBKDF2 and vault I/O already run off-main on every live path (`Dispatchers.IO` in the VM, `Dispatchers.Default` inside the hasher); first-run setup commits locally then syncs to Firebase fire-and-forget; 8-digit passwords are accepted consistently (store ≥8, setup dialog ≥8, login ≥3); submit buttons are disabled while authenticating (double-tap safe). | No hardcoded Admin password; MFA hydration and constant-time verification intact |
+
+## Evidence checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| Target files read before edit | PASS | Full reads in Phases 1/3/8/10/11/25 |
+| Correct branch / starting checkpoint | PASS | `security-phase-3-hardening`, HEAD `eded881` |
+| No Gradle/emulator/kotlinc/adb/frida | PASS | reads, greps, `git`, Python lexer only |
+| Kotlin compile | NOT TESTED | deferred to Phases 42–44 |
+| Kotlin brace/paren balance | PASS | Kotlin-aware lexer: 6 files (0,0), ending in code mode |
+| `firestore.rules` | PASS | untouched this phase |
+| Screen capture / PiP / multi-window forwarding | PASS (static) | relay consumed by the active VM |
+| 2-strike ceiling across all signals | PASS (static) | weight-2 critical signals keep immediate submit |
+| Guard stays locked until submission | PASS (static) | cleared only after authoritative success |
+| 8-digit first-run + re-login parity | PASS (static) | matches `FirstRunAdminSetupEightDigitTest` contract |
+| No Admin password default / weak verification | PASS (static) | Argon2id constant-time, no hardcoded secret |
+| Double-tap prevention / loading feedback | PASS (static) | `enabled = !isAuthenticating` with progress labels |
+
+## Needs follow-up
+
+- **N1 (Medium):** mid-exam proctoring captures one guided frame per random check (not a continuous CameraX stream).
+- **N2 (Low):** the platform relay is process-wide; a single active exam instance consumes it in practice.
+- **N3 (Info):** the screenshot callback requires `DETECT_SCREEN_CAPTURE` (already in the manifest) and only fires on API 34+.
+- **N4 (Low):** the clipboard is scrubbed on resume only while the anti-cheat guard is active.
+- **N5 (Info):** the 8-digit regression tests are executed only in CI.
+- **N6 (Low):** the credential cache is invalidated on all internal mutations; direct external pref clears must be preceded by `resetToDefaultForTest` (tests do that).
+- **N7 (Info):** program renumbered to 44.
+
+## Skills / agents / commands used
+
+- OpenCode skills: `using-superpowers` (active), `android-pt`, `z-audit`, `taint-trace`, `mutation-testing`.
+- Paperclip subagent: no result delivered in this phase.
+- Slash commands: none.
+- Mutation testing tooling: not run; strike-limit, multi-face, screen-capture and Admin fast-login guards reviewed manually.
+
+
 
 
 
