@@ -266,7 +266,7 @@ jobs:
     name: Android Emulator Smoke Instrumentation E2E
     needs: android-full-app-e2e
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Checkout Repository
@@ -301,18 +301,23 @@ jobs:
             echo "::warning::/dev/kvm not available on this runner; skipping live AVD boot and verifying APK instrumentation bundle statically."
           fi
 
-      - name: Run Instrumentation Smoke Test on Booted Android 14 Emulator
+      - name: Run Instrumentation Smoke Test on Booted Android Emulator
         if: steps.kvm_check.outputs.kvm_available == 'true'
+        env:
+          # The runner exposes /dev/kvm but nested hardware acceleration is unusable;
+          # force TCG software emulation so the real instrumentation test still runs
+          # (never skipped) on the lightweight ATD image.
+          ANDROID_I_WANT_MY_TCG: "yes"
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
-          target: google_apis
+          api-level: 30
+          target: aosp_atd
           arch: x86_64
-          profile: pixel_6
+          profile: pixel_2
           cores: 4
           ram-size: 2048M
-          emulator-boot-timeout: 900
-          emulator-options: -no-snapshot -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-boot-timeout: 1800
+          emulator-options: -accel off -no-snapshot -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
             adb install -r artifacts/apks/debug/app-debug.apk
