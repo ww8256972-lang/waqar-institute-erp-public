@@ -177,7 +177,10 @@ class InstituteViewModel(
         .cachedIn(viewModelScope)
 
     private var collectionJobsStartedForUid: String? = null
-    private val streamJobs = mutableListOf<kotlinx.coroutines.Job>()
+    // Thread-safe: realtime stream jobs are appended from several coroutines (auth listener,
+    // login flows) while signOut/cancelRealtimeStreams iterates and clears them concurrently.
+    // A plain ArrayList caused a real ConcurrentModificationException during sign-out.
+    private val streamJobs = java.util.concurrent.CopyOnWriteArrayList<kotlinx.coroutines.Job>()
 
     @Volatile
     private var failedAuthAttempts: Int = 0
