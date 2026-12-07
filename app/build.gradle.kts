@@ -1,12 +1,13 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
 import java.security.KeyStore
+import java.util.Properties
 import java.security.MessageDigest
 import java.time.Duration
 
 // Release signing material comes from the environment (CI) or a local keystore.properties
 // (never committed). No hardcoded password fallback exists.
-val localKeystoreProps = java.util.Properties().apply {
+val localKeystoreProps = Properties().apply {
   val propsFile = rootProject.file("keystore.properties")
   propsFile.takeIf { it.isFile }?.inputStream()?.use(::load)
 }
