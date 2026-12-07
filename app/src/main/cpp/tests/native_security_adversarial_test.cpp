@@ -6,10 +6,6 @@
 #include <vector>
 #include <array>
 
-// Host-side stub for Android-only __android_log_print so real native-security.cpp links on Linux.
-// The security primitives under test never depend on log output; this satisfies the linker only.
-extern "C" int __android_log_print(int, const char*, const char*, ...) { return 0; }
-
 /*********************************************************************************************
  * PHASE 3 — Native C++20 Adversarial Self-Test Harness
  *
