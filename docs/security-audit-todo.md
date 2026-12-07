@@ -2977,3 +2977,59 @@ Taint review (manual, static): no `pull_request_target`; no PR title/body/head-r
 - OpenCode skills: `using-superpowers` (active), `android-pt` (`SKILL.md` read in Phase 41; static review only here), `z-audit` (CI/supply-chain/secret static audit discipline; values never printed), `taint-trace` (manual static taint review of workflows; analyzer not executed — installs prohibited on-device).
 - Paperclip skill loaded; no `PAPERCLIP_*` wake context in this session, so Paperclip subagents were not invoked (stated honestly, not simulated).
 - Slash commands: none.
+
+---
+
+# 44-PHASE PROGRAM — PHASE 43 OF 44 (2026-12-07): Continuous self-healing CI loop Part 1 — Functions, Firestore Rules Emulator, Native C++20, security-gateway, OpenFGA & mcp-orchestrator ALL GREEN
+
+Self-healing loop executed against `ww8256972-lang/waqar-institute-erp-public` (`public-origin`) only. No local Gradle/NDK/clang/emulator/pnpm. No rule loosened, no `continue-on-error`, no test skipped or commented out. Android `:app` job failures are Phase 44 scope.
+
+## Part 1 CI Green Verification (commit `caf6ed1`)
+
+| Suite | Workflow / Run ID | Job ID | Result |
+|---|---|---|---|
+| Cloud Functions (Node 20, `npm ci` + `npm test`, 36 adversarial tests) | Full App E2E `47777812857` | `146489191034` (shared job) | PASS |
+| Firestore Rules Emulator (`firestore.test.js`, 15 tests incl. 180 enterprise collections, query caps, `studentFaceVault`, 5-min `examResults` release gate) | Full App E2E `47777812857` | `146489191034` | PASS |
+| Native C++20 host adversarial tests (cosine 12/12, native_security, vault_ring, vm_bytecode) | Full App E2E `47777812857` | `146489190591` | PASS |
+| MCP Orchestrator (`pnpm install --frozen-lockfile`, `typecheck`, `vitest`) | Full App E2E `47777812857` | `146489191146` | PASS |
+| OpenFGA (`fga model test --tests model.fga.yaml`) | sec-authz `47777812445` | `146489189199` | PASS |
+| Security Gateway (Ktor `GatewayPipelineTest`) | sec-gateway `47778001429` (dispatch on `caf6ed1`) | `146489812607` | PASS |
+
+Run URLs: `https://github.com/ww8256972-lang/waqar-institute-erp-public/actions/runs/<run-id>`.
+
+## Root-Cause Fixes Applied
+
+| # | Failure (first seen) | Root cause | Fix (`file`) | Commit |
+|---|---|---|---|---|
+| 1 | MCP job: `packages field missing or empty` (run `47776289912`) | `pnpm-workspace.yaml` had no `packages:` field; pnpm 9 workspace root requires it | Added `packages: ['.']` (`mcp-orchestrator/pnpm-workspace.yaml`) | `48dc48f` |
+| 2 | Native job compile: `static declaration of '__android_log_print' follows non-static declaration` | CI stub header defined `static inline __android_log_print`, but `native_security_adversarial_test.cpp:11` already defines its own stub in the same TU | Stub `android/log.h` is now a plain `extern "C"` declaration (test provides the definition); `__system_property_get` inline stub unchanged (`.github/workflows/full-app-e2e-test.yml`) | `48dc48f` |
+| 3 | Emulator test 9: evaluation error `Property ownerUid is undefined` on `ai_shared_cache` get | Rule used direct `resource.data.ownerUid`; server-seeded shared docs have no `ownerUid` | Split `allow get` (admin, or signed-in with `ownerUid == ''` shared OR owner match) / `allow list` (admin, or owner-bound query ≤35); writes stay Admin-only (`firestore.rules`) | `48dc48f` |
+| 4 | Emulator test 15 (latent, would fail after `where()` fix): teacher-ops allows denied with evaluation error | `isTeacherOrAdmin()` called at rules L1383/1392/1401 but **never defined** (real rules bug found by Paperclip Security Reviewer) | Defined `isTeacherOrAdmin() { return isTeacher(); }` — security-neutral alias (`firestore.rules:85-87`) | `48dc48f` |
+| 5 | Tests 4/5: users create denied (plain false) | Test payloads stale vs hardened validator: self-create with `linkedEntityId != ''`; profile seed with non-empty legacy `totpSecret` | Test seeds aligned (`linkedEntityId: ''`, `totpSecret: ''`, kept an `assertFails` on the seeded secret for coverage) (`firestore.test.js`) | `48dc48f` |
+| 6 | Test 6: teacher biometric enrollment denied | Test wrote `faceEmbedding` into `/teachers`; hardened rules forbid templates outside `/teacherBiometricVault` | Enrollment assertions moved to `/teacherBiometricVault` with the exact vault schema (`teacherId/faceEmbedding/updatedAt`); `/teachers` embedding write asserted denied (`firestore.test.js`) | `48dc48f` |
+| 7 | Test 12: admin usernames list denied | Unbounded `.get()` vs anti-scraping bounded-list rule | `.limit(10)` (`firestore.test.js`) | `48dc48f` |
+| 8 | Test 13: `Expected request to fail, but it succeeded` | Other-teacher wrote its OWN vault doc (owner write legitimately allowed) | Retargeted write to victim teacher doc id + `teacherId` (`firestore.test.js`) | `48dc48f` |
+| 9 | Test 15: `whereEqualTo is not a function` | Java/Android SDK method name used in JS SDK test | `where('ownerUid', '==', ...)` (`firestore.test.js`) | `48dc48f` |
+| 10 | Native job: `FAIL: constantTimeHexEquals(expected, normalizeHexLower(spaced))` (PASS=36 FAIL=1) | Test bug: case-flip `c - 'a' + 'A'` applied to hex DIGITS too, producing non-hex chars that normalization drops | Case-flip only for `a`-`f` (`app/src/main/cpp/tests/native_security_adversarial_test.cpp`); production `normalizeHexLower` untouched | `caf6ed1` |
+
+Paperclip peer review (local subagents, read-only): Security Reviewer — conditional agree on `ai_shared_cache` (required get/list split, applied), agree on stub + test alignments, found fix #4. QA — agree on all fixes incl. #4 addendum; verified both proposed and applied diffs at `48dc48f`.
+
+## Mandatory Evidence Checklist
+
+| Check | Result | Evidence |
+|---|---|---|
+| No local Gradle/NDK/clang/emulator/pnpm/adb/frida | PASS | `gh` CLI + static checks only |
+| Zero security weakening / zero test skipping | PASS | Rules changes are error→false robustness + defined alias; writes remain Admin-only; tests aligned to hardened design, none removed/skipped |
+| Functions adversarial (36 tests) | PASS | Run `47777812857` job `146489191034` |
+| Firestore emulator (15 tests) | PASS | Same job; initial run `47776289912` failed 7 tests, all root-caused above |
+| Native C++20 (4 suites) | PASS | Run `47777812857` job `146489190591` |
+| MCP typecheck + vitest | PASS | Run `47777812857` job `146489191146` |
+| OpenFGA model tests | PASS | Run `47777812445` |
+| Security Gateway tests | PASS | Run `47778001429` (dispatch on `caf6ed1`) |
+| Android `:app` job | NOT TESTED (Phase 44) | Fails on `caf6ed1` run in Gradle unit-test step — Phase 44 scope, unchanged by Part 1 fixes |
+
+## Skills / Local Paperclip Subagents / Files Used
+
+- Skills: `using-superpowers` (active), `android-pt` (`SKILL.md` read Phase 41; static-only here), `z-audit`, `taint-trace` (manual static review; analyzer not executed — installs prohibited on-device).
+- Local Paperclip subagents (invoked via OpenCode Task tool, read-only): `paperclip-security-reviewer` (found undefined `isTeacherOrAdmin`, required get/list split), `paperclip-qa` (verified all fixes + traced tests 12/13/15 end-to-end).
+- Files changed: `firestore.rules`, `firestore.test.js`, `mcp-orchestrator/pnpm-workspace.yaml`, `.github/workflows/full-app-e2e-test.yml`, `app/src/main/cpp/tests/native_security_adversarial_test.cpp`, `docs/security-audit-todo.md`.
