@@ -74,6 +74,11 @@ test('valid-format cert_id renders honestly with no false verification claim', a
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
+  // CI runners have live network access. Abort Firestore so the test
+  // deterministically exercises the offline/failed-lookup fallback instead
+  // of depending on whether this demo ID exists in the live registry.
+  await page.route('https://firestore.googleapis.com/**', (route) => route.abort('failed'));
+
   await page.goto('/verify/?cert_id=WCI-2026-DEMO01');
   await page.waitForLoadState('networkidle');
 

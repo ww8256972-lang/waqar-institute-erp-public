@@ -1,0 +1,68 @@
+name: Playwright Multi-Device Web E2E
+
+on:
+  push:
+    branches: [main, security-phase-3-hardening]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  playwright-4-device-hosting-e2e:
+    name: Playwright 4-Device Hosting E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Attach eBPF Runtime Guard
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+          # sudo intentionally NOT disabled: `npx playwright install --with-deps`
+          # needs apt-get to install WebKit/Chromium OS libraries on Ubuntu.
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies and Playwright browsers
+        working-directory: e2e-web
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+          npx playwright install --with-deps chromium webkit
+
+      - name: Run Playwright 4-device suite (iPhone SE, iPhone 14 Pro, Pixel 7, Galaxy S9+)
+        working-directory: e2e-web
+        run: npx playwright test
+
+      - name: Upload Playwright reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-reports
+          path: |
+            e2e-web/playwright-report
+            e2e-web/test-results
+          if-no-files-found: ignore
+          retention-days: 14

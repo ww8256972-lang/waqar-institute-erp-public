@@ -1,0 +1,147 @@
+name: Android Multi-Version E2E Matrix
+
+on:
+  push:
+    branches: [main, security-phase-3-hardening]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-4-version-emulator-matrix:
+    name: Android 4-Version Emulator Matrix (${{ matrix.android-name }})
+    runs-on: ubuntu-latest
+    # Full google_apis images under TCG boot far slower than the proven
+    # aosp_atd API 30 job; 60 min / 1800 s matches that proven job's budget.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api-level: 24
+            android-name: Android-7-Nougat-minSdk
+            target: default
+            arch: x86
+          - api-level: 29
+            android-name: Android-10-Q
+            target: default
+            arch: x86_64
+          - api-level: 33
+            android-name: Android-13-Tiramisu
+            target: google_apis
+            arch: x86_64
+          - api-level: 35
+            android-name: Android-15-VanillaIceCream
+            target: google_apis
+            arch: x86_64
+    env:
+      GRADLE_OPTS: "-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dorg.gradle.daemon=false"
+      JAVA_OPTS: "-Xmx4096m"
+      JAVA_TOOL_OPTIONS: "-Dfile.encoding=UTF-8 -Djava.awt.headless=true"
+      # GitHub-hosted runners here expose /dev/kvm but nested hardware
+      # acceleration is unusable; force TCG software emulation (proven green
+      # in full-app-e2e-test.yml on aosp_atd API 30).
+      ANDROID_I_WANT_MY_TCG: "yes"
+    steps:
+      - name: Attach eBPF Runtime Guard
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 11076708
+          packages: 'cmdline-tools;latest platform-tools'
+          accept-android-sdk-licenses: true
+
+      - name: Install Required Android SDK, CMake & NDK Packages
+        run: |
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
+          SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(which sdkmanager)"
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-36" \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0" \
+            "cmake;3.22.1" \
+            "ndk;27.0.12077973"
+
+      - name: Prepare Debug Keystore
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Set up Gradle 9.3.1 with Caching
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+          cache-read-only: false
+
+      - name: Run FullPortalNavigationE2ETest on Android ${{ matrix.api-level }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: pixel_2
+          cores: 4
+          ram-size: 2048M
+          emulator-boot-timeout: 1800
+          emulator-options: -accel off -no-snapshot -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          # `gradle` (installed by setup-gradle) is the proven convention here:
+          # the repository does not track gradle-wrapper.jar, so ./gradlew would fail.
+          # SINGLE LINE REQUIRED: android-emulator-runner@v2 splits script blocks
+          # per-line into separate `sh -c` calls, so backslash continuations break.
+          script: gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.FullPortalNavigationE2ETest --stacktrace
+
+      - name: Upload connected test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-e2e-report-api-${{ matrix.api-level }}
+          path: app/build/reports/androidTests/connected/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Cleanup Keystores
+        if: always()
+        run: rm -f debug.keystore || true

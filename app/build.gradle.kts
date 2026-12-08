@@ -131,7 +131,10 @@ android {
     buildConfigField("String", "PORTAL_AUTH_TOKEN_ENDPOINT_URL", "\"$portalAuthTokenEndpointUrl\"")
 
     ndk {
-      abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+      // Additive x86 (32-bit) support so the API 24 minSdk matrix leg can
+      // install on a 32-bit x86 system image; native-security.cpp already
+      // has __i386__ guarded code paths.
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
     }
 
     externalNativeBuild {
