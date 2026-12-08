@@ -42,11 +42,15 @@
           },
           {
             "key": "Cache-Control",
-            "value": "public, max-age=0, must-revalidate"
+            "value": "public, max-age=60"
           },
           {
             "key": "Cross-Origin-Embedder-Policy",
             "value": "credentialless"
+          },
+          {
+            "key": "Cross-Origin-Resource-Policy",
+            "value": "same-origin"
           },
           {
             "key": "Cross-Origin-Opener-Policy",
@@ -54,7 +58,7 @@
           },
           {
             "key": "Content-Security-Policy",
-            "value": "default-src 'self'; script-src 'self' 'sha256-NQpIIK1Rrv2SuXxU4qeyDThpdRHA2tKZxuUYN9Q7+eE=' 'sha256-1lvnc0ydx05GjUKL1TcDKGt1GLRMlVb8HNbAqv8beVc='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self';"
+            "value": "default-src 'self'; script-src 'self' 'sha256-NQpIIK1Rrv2SuXxU4qeyDThpdRHA2tKZxuUYN9Q7+eE=' 'sha256-1lvnc0ydx05GjUKL1TcDKGt1GLRMlVb8HNbAqv8beVc='; style-src 'self' 'unsafe-hashes' 'sha256-gzgCX7/ht43NNhvg3OJJ7iN2U4hpYcAmrDnL2x81Kdc=' 'sha256-T8Y/RAk192+pBUoPWjgeE6+EL/AUEQc06TDE0r5G9VA=' 'sha256-v55D7Er+hxFjZsxqv/V4tXpIFkefTsRExXvZ6Yyo2DA=' 'sha256-Nh20sjKgrJw9yZMgxGO+cHDIHG0osKKiJVeW7O7Z9FA=' 'sha256-JZbI6x+4803d0uKrCppPSS76ORhB7oZtZTMooz6cOcw=' 'sha256-QAHDcvDDDt4mRA/jBjm4rTqiIHo7OeW3Rb9KGqyOz48=' 'sha256-biLFinpqYMtWHmXfkA1BPeCY0/fNt46SAZ+BBk5YUog=' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self';"
           }
         ]
       }

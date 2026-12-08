@@ -48,7 +48,7 @@ jobs:
         with:
           scan-type: 'fs'
           scan-ref: '.'
-          vuln-type: 'config,vuln'
+          vuln-type: 'os,library'
           severity: 'HIGH,CRITICAL'
           exit-code: '1'
 
@@ -91,4 +91,5 @@ jobs:
           ! grep -q "allow read, write: if true;" firestore.rules
       - name: Static RBAC Gate — Admin Routes Admin-Only
         run: |
-          grep -A5 'normalized.startsWith("A0")' app/src/main/java/com/waqar/institute/security/BrahmastraUnifiedWiringOrchestrator.kt | grep -q 'setOf("ADMIN")'
+          # The ADMIN branch closes 6 lines after the A0 guard, not within 5.
+          grep -A7 'normalized.startsWith("A0")' app/src/main/java/com/waqar/institute/security/BrahmastraUnifiedWiringOrchestrator.kt | grep -q 'setOf("ADMIN")'
