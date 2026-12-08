@@ -49,3 +49,28 @@ jobs:
             -workers auto \
             -config formal/ExamSubmissionClock.cfg \
             formal/ExamSubmissionClock.tla
+
+  z3-theorem-prover:
+    name: Z3 SMT Theorem Prover
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Attach eBPF Runtime Guard
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+          disable-sudo: true
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Z3 Solver (pinned)
+        run: python -m pip install --no-cache-dir z3-solver==4.13.4.0
+      - name: Run RBAC & Grading SMT Proofs
+        run: python3 formal/rbac_and_grading_proofs.py
