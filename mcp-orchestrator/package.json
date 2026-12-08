@@ -29,7 +29,12 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@noorfatima123456/cyber-chef-mcp": "1.0.16",
-    "zod": "^3.25.76"
+    "zod": "^4.6.6"
+  },
+  "pnpm": {
+    "overrides": {
+      "zod": "^4.6.6"
+    }
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

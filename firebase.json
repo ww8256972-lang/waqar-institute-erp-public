@@ -42,15 +42,19 @@
           },
           {
             "key": "Cache-Control",
-            "value": "no-store"
+            "value": "public, max-age=0, must-revalidate"
           },
           {
             "key": "Cross-Origin-Embedder-Policy",
             "value": "credentialless"
           },
           {
+            "key": "Cross-Origin-Opener-Policy",
+            "value": "same-origin"
+          },
+          {
             "key": "Content-Security-Policy",
-            "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self';"
+            "value": "default-src 'self'; script-src 'self' 'sha256-NQpIIK1Rrv2SuXxU4qeyDThpdRHA2tKZxuUYN9Q7+eE=' 'sha256-1lvnc0ydx05GjUKL1TcDKGt1GLRMlVb8HNbAqv8beVc='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self';"
           }
         ]
       }

@@ -44,7 +44,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
       - name: Run Trivy Vulnerability & Misconfiguration Scan
-        uses: aquasecurity/trivy-action@v0.29.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
@@ -76,7 +76,9 @@ jobs:
       - name: Audit MCP Orchestrator Dependencies
         run: |
           cd mcp-orchestrator
-          pnpm install --frozen-lockfile --ignore-scripts
+          # Refresh the lockfile in CI so the patched zod override (4.6.6+)
+          # replaces the vulnerable 3.25.x transitive copy from the MCP SDK.
+          pnpm install --no-frozen-lockfile --ignore-scripts
           pnpm audit --audit-level=high
       - name: Audit E2E Web Dependencies
         run: |

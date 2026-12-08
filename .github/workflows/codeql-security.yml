@@ -33,7 +33,8 @@ jobs:
             build-mode: 'none'
             queries: 'security-extended,security-and-quality'
           - language: 'java-kotlin'
-            build-mode: 'none'
+            # Compiled language: CodeQL cannot extract sources with build-mode none.
+            build-mode: 'manual'
             queries: 'security-extended'
           - language: 'cpp'
             build-mode: 'manual'
@@ -46,12 +47,56 @@ jobs:
           disable-sudo: true
       - name: Checkout Repository
         uses: actions/checkout@v4
+      - name: Set up JDK 21 (java-kotlin)
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Set up Android SDK (java-kotlin)
+        if: matrix.language == 'java-kotlin'
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 11076708
+          packages: 'cmdline-tools;latest platform-tools'
+          accept-android-sdk-licenses: true
+      - name: Install Android SDK packages (java-kotlin)
+        if: matrix.language == 'java-kotlin'
+        run: |
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=${ANDROID_SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platforms;android-36" "build-tools;36.0.0" \
+            "cmake;3.22.1" "ndk;27.0.12077973"
+      - name: Set up Gradle 9.3.1 (java-kotlin)
+        if: matrix.language == 'java-kotlin'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Prepare CI-only debug keystores (java-kotlin)
+        if: matrix.language == 'java-kotlin'
+        run: |
+          keytool -genkeypair -v -keystore debug.keystore -storepass android \
+            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          keytool -genkeypair -v -keystore my-upload-key.jks -storepass wci_ci_pass \
+            -alias upload -keypass wci_ci_pass -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=WCI CodeQL CI,O=WCI,C=PK"
+          echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=wci_ci_pass" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=wci_ci_pass" >> "$GITHUB_ENV"
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: ${{ matrix.queries }}
+      - name: Build Kotlin/Java sources for CodeQL manual mode
+        if: matrix.language == 'java-kotlin'
+        run: gradle :app:compileDebugKotlin :security:compileDebugKotlin --stacktrace
       - name: Build C++20 adversarial tests (cpp)
         if: matrix.language == 'cpp'
         run: |
