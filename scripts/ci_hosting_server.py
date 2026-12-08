@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parent.parent
 HOSTING_PROD = ROOT / "firebase" / "hosting-prod"
 FIREBASE_JSON = ROOT / "firebase.json"
 
+# Resolved serve directory (set from --dir in main(); defaults to hosting-prod).
+SERVE_DIR = HOSTING_PROD
+
 
 def load_headers():
     """Load hosting.headers from firebase.json. Return list of (key, value) tuples."""
@@ -49,14 +52,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def __init__(self, *args, **kwargs):
         self._headers = load_headers()
-        super().__init__(*args, directory=str(HOSTING_PROD), **kwargs)
+        self._serve_404 = False
+        super().__init__(*args, directory=str(SERVE_DIR), **kwargs)
+
+    def send_response(self, code, message=None):
+        """Keep the 404.html body but report the real 404 status (Firebase behavior)."""
+        if self._serve_404 and code == 200:
+            code = 404
+        super().send_response(code, message)
 
     def send_head(self):
-        """Override to inject configured security headers on every response."""
-        # Call parent to resolve path and check existence
+        """Serve 404.html with a 404 status for missing paths or index-less directories."""
+        self._serve_404 = False  # never leak the 404 status into a later request
         path = self.translate_path(self.path)
-        if not os.path.exists(path) or os.path.isdir(path):
-            # Serve 404.html for missing paths or directories (Firebase Hosting behavior)
+        if os.path.isdir(path):
+            has_index = any(
+                os.path.exists(os.path.join(path, name)) for name in ("index.html", "index.htm")
+            )
+            if not has_index:
+                self._serve_404 = True
+                self.path = "/404.html"
+        elif not os.path.exists(path):
+            self._serve_404 = True
             self.path = "/404.html"
         return super().send_head()
 
@@ -65,6 +82,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         for key, value in self._headers:
             self.send_header(key, value)
         super().end_headers()
+
+    def _method_not_allowed(self):
+        """405 with the RFC 9110 required Allow header (and the configured headers)."""
+        self.send_response(405, "Method Not Allowed")
+        self.send_header("Allow", "GET, HEAD")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_PUT(self):
+        self._method_not_allowed()
+
+    def do_DELETE(self):
+        self._method_not_allowed()
+
+    def do_POST(self):
+        self._method_not_allowed()
 
 
 def main():
@@ -78,15 +111,14 @@ def main():
         print(f"[ci_hosting_server] ERROR: binding to {args.bind} is unsafe; use 127.0.0.1 only", file=sys.stderr)
         sys.exit(1)
 
-    if not HOSTING_PROD.exists():
-        print(f"[ci_hosting_server] ERROR: {HOSTING_PROD} does not exist", file=sys.stderr)
+    global SERVE_DIR
+    SERVE_DIR = Path(args.dir).resolve()
+    if not SERVE_DIR.exists():
+        print(f"[ci_hosting_server] ERROR: {SERVE_DIR} does not exist", file=sys.stderr)
         sys.exit(1)
 
-    # Prevent directory listing: missing index.html -> serve 404.html
-    # (send_head handles this via path rewrite to /404.html)
-
     server = http.server.ThreadingHTTPServer((args.bind, args.port), Handler)
-    print(f"[ci_hosting_server] Serving {HOSTING_PROD} on http://{args.bind}:{args.port}")
+    print(f"[ci_hosting_server] Serving {SERVE_DIR} on http://{args.bind}:{args.port}")
     print(f"[ci_hosting_server] Press Ctrl+C to stop")
 
     try:

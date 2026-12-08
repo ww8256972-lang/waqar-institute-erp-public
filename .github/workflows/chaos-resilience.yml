@@ -1,0 +1,41 @@
+name: Chaos Resilience
+
+on:
+  push:
+    branches: [main, security-phase-3-hardening]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chaos-fault-injection-suite:
+    name: Chaos Fault-Injection Suite (Node.js)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Attach eBPF Runtime Guard
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+          disable-sudo: true
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # ChaosResilienceTest.kt runs automatically inside android-ci.yml's
+      # :app:testDebugUnitTest job - no emulator needed here.
+      - name: Run zero-dependency Node.js chaos suite
+        run: node --test chaos/chaos_fault_injection.test.mjs
