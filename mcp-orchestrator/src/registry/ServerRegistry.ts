@@ -27,7 +27,8 @@ export const ServerConfigSchema = z.object({
   command: z.string().optional(),
   args: z.array(z.string()).default([]),
   /** env passthrough: value may reference ${VAR} from process env; only these are passed */
-  env: z.record(z.string()).default({}),
+  // zod 4 requires both key and value schemas.
+  env: z.record(z.string(), z.string()).default({}),
   cwd: z.string().optional(),
   /** restrict which agents may use this server; empty = any (still policy-gated) */
   allowedAgentIds: z.array(z.string()).default([]),

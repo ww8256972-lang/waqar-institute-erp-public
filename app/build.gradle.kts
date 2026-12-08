@@ -26,8 +26,11 @@ fun configuredKeystoreFile(): File = file(
 // PKCS12 (DER SEQUENCE 0x30 0x82); reading it as JKS fails packageRelease with
 // BadPaddingException. Detect the on-disk format so legacy JKS still works.
 fun configuredKeystoreType(): String = try {
-  val magic = configuredKeystoreFile().openStream().use { it.readNBytes(4) }
-  if (magic.size >= 2 && magic[0] == 0xFE.toByte() && magic[1] == 0xED.toByte()) "JKS" else "PKCS12"
+  // inputStream()/read(ByteArray) are available in Gradle's Kotlin DSL;
+  // openStream()/readNBytes() are not on its restricted Kotlin classpath.
+  val magic = ByteArray(2)
+  configuredKeystoreFile().inputStream().use { it.read(magic) }
+  if (magic[0] == 0xFE.toByte() && magic[1] == 0xED.toByte()) "JKS" else "PKCS12"
 } catch (_: Exception) {
   "PKCS12"
 }

@@ -105,7 +105,7 @@ export function createServer(deps: ServerDeps): McpServer {
         agentId: z.string().optional(),
         toolServer: z.string().optional(),
         toolName: z.string().optional(),
-        toolArgs: z.record(z.unknown()).optional(),
+        toolArgs: z.record(z.string(), z.unknown()).optional(),
       },
       annotations: DISPATCH,
     },
@@ -137,7 +137,7 @@ export function createServer(deps: ServerDeps): McpServer {
       description: "Call a namespaced downstream MCP tool `server.tool`. Policy-checked; audited; deny-by-default.",
       inputSchema: {
         name: z.string().min(1).describe("namespaced server.tool"),
-        args: z.record(z.unknown()).optional(),
+        args: z.record(z.string(), z.unknown()).optional(),
         agent: z.string().default("mcp-client"),
       },
       annotations: DISPATCH,
