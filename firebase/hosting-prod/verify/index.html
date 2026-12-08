@@ -124,6 +124,9 @@
       flex-wrap: wrap;
       gap: 8px;
     }
+    /* CSP-safe replacements for former inline style attributes. */
+    .status-subtitle { color: var(--muted); font-size: 0.9rem; line-height: 1.45; }
+    .grid.is-hidden { display: none; }
   </style>
 </head>
 <body>
@@ -141,12 +144,12 @@
       <button type="submit">Verify</button>
     </form>
 
-    <p id="statusSubtitle" style="color: var(--muted); font-size: 0.9rem; line-height: 1.45;">
+    <p id="statusSubtitle" class="status-subtitle">
       Looking up the official Cloud Firestore academic registry...
     </p>
 
     <div id="cryptoBanner" class="crypto-banner"></div>
-    <section id="detailsGrid" class="grid" style="display: none;"></section>
+    <section id="detailsGrid" class="grid is-hidden"></section>
 
     <div class="footer">
       <span>Authorized Signatory: <strong>Waqar</strong></span>

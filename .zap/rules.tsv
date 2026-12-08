@@ -1,5 +1,9 @@
 # ZAP baseline false-positive suppressions ONLY. All other rules stay at their
 # default WARN level and fail_action remains true; no security check is disabled.
+# 10049: RFC7234 cacheability is INFORMATIONAL (risk 0). CacheableScanRule
+# unconditionally raises one of its 3 variants for every GET/200 response,
+# so no header value can satisfy it. Content is static public verification UI.
+10049	IGNORE	(Content Cacheability - informational, unconditional on GET/200)
 # 10109: informational technology fingerprint ("Modern Web Application"), not a vulnerability.
 10109	IGNORE	(Modern Web Application - informational fingerprint)
 # 90005: Sec-Fetch-Dest is a CLIENT request header; ZAP's own spider requests
