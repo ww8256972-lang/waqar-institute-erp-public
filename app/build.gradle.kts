@@ -22,6 +22,16 @@ fun configuredKeystoreFile(): File = file(
     ?: "${rootDir}/my-upload-key.jks"
 )
 
+// AGP defaults to JKS. The CI release keystore provisioned for this project is
+// PKCS12 (DER SEQUENCE 0x30 0x82); reading it as JKS fails packageRelease with
+// BadPaddingException. Detect the on-disk format so legacy JKS still works.
+fun configuredKeystoreType(): String = try {
+  val magic = configuredKeystoreFile().openStream().use { it.readNBytes(4) }
+  if (magic.size >= 2 && magic[0] == 0xFE.toByte() && magic[1] == 0xED.toByte()) "JKS" else "PKCS12"
+} catch (_: Exception) {
+  "PKCS12"
+}
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -179,6 +189,7 @@ android {
   signingConfigs {
     create("release") {
       storeFile = configuredKeystoreFile()
+      storeType = configuredKeystoreType()
       storePassword = releaseSecret("STORE_PASSWORD", "storePassword")
       keyAlias = localKeystoreProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() } ?: "upload"
       keyPassword = releaseSecret("KEY_PASSWORD", "keyPassword")

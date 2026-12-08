@@ -4,14 +4,17 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.waitForIdle
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+
+// Compose 1.7 exposes waitForIdle/assertExists/assertDoesNotExist as members
+// of ComposeTestRule / SemanticsNodeInteraction — importing them as top-level
+// functions does not compile. onNodeWithText is a real extension function.
 
 /**
  * Full Portal Navigation E2E Regression Suite (Sprint Phase 4 of 21).
@@ -41,7 +44,9 @@ class FullPortalNavigationE2ETest {
         // If the first-run setup button is visible, admin is not yet configured.
         val setupButton =
             composeRule.onNodeWithTag("open_first_run_admin_setup_button")
-        if (setupButton.assertIsDisplayed().isDisplayed) {
+        // Null-safe presence check: on later tests the first-run node is absent,
+        // so isDisplayed()/assertIsDisplayed() would throw before setup is skipped.
+        if (setupButton.fetchSemanticsNodeOrNull() != null) {
             composeRule.onNodeWithTag("open_first_run_admin_setup_button")
                 .performClick()
             composeRule.waitForIdle()
