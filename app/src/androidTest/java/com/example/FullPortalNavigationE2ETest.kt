@@ -4,7 +4,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -44,9 +44,9 @@ class FullPortalNavigationE2ETest {
         // If the first-run setup button is visible, admin is not yet configured.
         val setupButton =
             composeRule.onNodeWithTag("open_first_run_admin_setup_button")
-        // Null-safe presence check: on later tests the first-run node is absent,
-        // so isDisplayed()/assertIsDisplayed() would throw before setup is skipped.
-        if (setupButton.fetchSemanticsNodeOrNull() != null) {
+        // Compose 1.7 isDisplayed() returns false when no matching node exists,
+        // so later tests skip setup instead of throwing before the real assertions.
+        if (setupButton.isDisplayed()) {
             composeRule.onNodeWithTag("open_first_run_admin_setup_button")
                 .performClick()
             composeRule.waitForIdle()
