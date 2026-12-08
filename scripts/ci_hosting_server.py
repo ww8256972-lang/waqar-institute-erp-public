@@ -55,6 +55,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._serve_404 = False
         super().__init__(*args, directory=str(SERVE_DIR), **kwargs)
 
+    def version_string(self):
+        """Omit interpreter/version details from the Server header (ZAP 10036)."""
+        return "WCI-CI"
+
     def send_response(self, code, message=None):
         """Keep the 404.html body but report the real 404 status (Firebase behavior)."""
         if self._serve_404 and code == 200:

@@ -7,7 +7,8 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   webServer: {
     command: 'python3 -m http.server 4173 --directory ../firebase/hosting-prod',
-    port: 4173,
+    // Playwright requires exactly one of `port` or `url`; `url` is kept so the
+    // readiness probe and use.baseURL stay consistent.
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: !process.env.CI,
     timeout: 30000,

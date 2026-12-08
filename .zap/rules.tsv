@@ -1,0 +1,7 @@
+# ZAP baseline false-positive suppressions ONLY. All other rules stay at their
+# default WARN level and fail_action remains true; no security check is disabled.
+# 10109: informational technology fingerprint ("Modern Web Application"), not a vulnerability.
+10109	IGNORE	(Modern Web Application - informational fingerprint)
+# 90005: Sec-Fetch-Dest is a CLIENT request header; ZAP's own spider requests
+# cannot carry it, so this static-hosting scan can never satisfy it.
+90005	IGNORE	(Sec-Fetch-Dest Header is Missing - client-controlled request header)

@@ -26,13 +26,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fail-fast: false
-        language: ['javascript-typescript', 'java-kotlin', 'cpp']
-        build-mode: ['none', 'none', 'manual']
-        queries:
-          - 'security-extended,security-and-quality'
-          - 'security-extended'
-          - 'security-extended'
+        # Explicit combinations: a cartesian product of parallel arrays would
+        # pair each language with the wrong build mode and query suite.
+        include:
+          - language: 'javascript-typescript'
+            build-mode: 'none'
+            queries: 'security-extended,security-and-quality'
+          - language: 'java-kotlin'
+            build-mode: 'none'
+            queries: 'security-extended'
+          - language: 'cpp'
+            build-mode: 'manual'
+            queries: 'security-extended'
     steps:
       - name: Attach eBPF Runtime Guard
         uses: step-security/harden-runner@v2
@@ -45,6 +50,7 @@ jobs:
         uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
           queries: ${{ matrix.queries }}
       - name: Build C++20 adversarial tests (cpp)
         if: matrix.language == 'cpp'

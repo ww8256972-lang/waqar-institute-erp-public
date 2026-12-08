@@ -44,7 +44,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
       - name: Run Trivy Vulnerability & Misconfiguration Scan
-        uses: aquasecurity/trivy-action@0.29.0
+        uses: aquasecurity/trivy-action@v0.29.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
@@ -69,6 +69,10 @@ jobs:
           cd functions
           npm ci --ignore-scripts
           npm audit --audit-level=high
+      - name: Set up pnpm for MCP Orchestrator audit
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - name: Audit MCP Orchestrator Dependencies
         run: |
           cd mcp-orchestrator
